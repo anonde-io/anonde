@@ -10,14 +10,16 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// ibanRE matches the IBAN structural shape: 2-letter country code, 2 check
-// digits, then 11-30 alphanumeric BBAN characters. Total length 15-34; the
-// real-world IBAN range (Norway NO15 is the shortest, Malta MT31 the
-// longest after Saint Lucia's 32). The previous {4,30} bound allowed an
-// 8-char match like "YA334455" to pass the regex, fail MOD-97, and still
-// emit at score 0.5 → context-boosted to 0.85 when "IBAN" appeared
-// elsewhere in the document. Use the spec-correct length to avoid that.
-var ibanRE = regexp.MustCompile(`\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b`)
+// ibanRE matches IBANs (15-34 chars), unspaced or in print-format groups
+// of four separated by spaces.
+var ibanRE = regexp.MustCompile(
+	`\b[A-Z]{2}\d{2}(?:[A-Z0-9]{11,30}|(?: [A-Z0-9]{4}){2,7}(?: [A-Z0-9]{1,4})?)\b`,
+)
+
+const (
+	ibanMinLen = 15
+	ibanMaxLen = 34
+)
 
 // IBANRecognizer detects IBAN_CODE entities with MOD-97 validation.
 type IBANRecognizer struct{}
@@ -38,21 +40,46 @@ func (r *IBANRecognizer) ContextKeywords() map[string][]string {
 func (r *IBANRecognizer) Analyze(_ context.Context, text string, _ []string, _ string) ([]analyzer.RecognizerResult, error) {
 	var results []analyzer.RecognizerResult
 	for _, m := range ibanRE.FindAllStringIndex(text, -1) {
-		candidate := strings.ReplaceAll(text[m[0]:m[1]], " ", "")
-		score := 0.5
-		if validateIBAN(candidate) {
-			score = 1.0
+		start, end, score, ok := resolveIBANSpan(text, m[0], m[1])
+		if !ok {
+			continue
 		}
 		results = append(results, analyzer.RecognizerResult{
-			Start: m[0], End: m[1], Score: score,
+			Start: start, End: end, Score: score,
 			EntityType: "IBAN_CODE", RecognizerName: "IBANRecognizer",
 		})
 	}
 	return results, nil
 }
 
+// resolveIBANSpan returns the longest group-aligned prefix that passes
+// MOD-97, at 1.0. Otherwise the whole match is emitted at 0.5.
+func resolveIBANSpan(text string, start, end int) (int, int, float64, bool) {
+	match := text[start:end]
+	ends := []int{len(match)}
+	for i := len(match) - 1; i > 0; i-- {
+		if match[i] == ' ' {
+			ends = append(ends, i)
+		}
+	}
+	for _, e := range ends {
+		candidate := strings.ReplaceAll(match[:e], " ", "")
+		if len(candidate) < ibanMinLen {
+			break
+		}
+		if validateIBAN(candidate) {
+			return start, start + e, 1.0, true
+		}
+	}
+	n := len(strings.ReplaceAll(match, " ", ""))
+	if n < ibanMinLen || n > ibanMaxLen {
+		return 0, 0, 0, false
+	}
+	return start, end, 0.5, true
+}
+
 func validateIBAN(iban string) bool {
-	if len(iban) < 5 || len(iban) > 34 {
+	if len(iban) < ibanMinLen || len(iban) > ibanMaxLen {
 		return false
 	}
 	rearranged := iban[4:] + iban[:4]

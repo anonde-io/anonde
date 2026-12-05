@@ -40,6 +40,46 @@ func TestIBANValid(t *testing.T) {
 	}
 }
 
+// IBANs in these tests are published example vectors or synthetic.
+func TestIBANGroupedPrintFormat(t *testing.T) {
+	rec := recognizers.NewIBANRecognizer()
+	tests := []struct {
+		name  string
+		text  string
+		want  string // exact surviving span; "" means no finding
+		score float64
+	}{
+		{"DE grouped", "on account DE89 3704 0044 0532 0130 00. Thanks", "DE89 3704 0044 0532 0130 00", 1.0},
+		{"GB grouped", "pay GB29 NWBK 6016 1331 9268 19 today", "GB29 NWBK 6016 1331 9268 19", 1.0},
+		{"NO grouped (shortest, 15)", "NO93 8601 1117 947", "NO93 8601 1117 947", 1.0},
+		{"DE unspaced unchanged", "DE89370400440532013000", "DE89370400440532013000", 1.0},
+		{"trailing currency trimmed", "DE89 3704 0044 0532 0130 00 EUR due", "DE89 3704 0044 0532 0130 00", 1.0},
+		{"trailing digit group trimmed", "DE89 3704 0044 0532 0130 00 1234", "DE89 3704 0044 0532 0130 00", 1.0},
+		{"bad checksum falls back", "DE00 3704 0044 0532 0130 00", "DE00 3704 0044 0532 0130 00", 0.5},
+		{"too short grouped", "AB12 CDEF GHIJ", "", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			results, _ := rec.Analyze(context.Background(), tt.text, nil, "en")
+			if tt.want == "" {
+				if len(results) != 0 {
+					t.Fatalf("expected no finding, got %q", tt.text[results[0].Start:results[0].End])
+				}
+				return
+			}
+			if len(results) != 1 {
+				t.Fatalf("expected 1 finding, got %d", len(results))
+			}
+			if got := tt.text[results[0].Start:results[0].End]; got != tt.want {
+				t.Errorf("span = %q, want %q", got, tt.want)
+			}
+			if results[0].Score != tt.score {
+				t.Errorf("score = %.2f, want %.2f", results[0].Score, tt.score)
+			}
+		})
+	}
+}
+
 func TestSSNRecognizer(t *testing.T) {
 	rec := recognizers.NewUSSocialSecurityRecognizer()
 	tests := []struct {

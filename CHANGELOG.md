@@ -9,7 +9,17 @@ each such change is called out under a **Changed** or **Removed** heading.
 
 ## [Unreleased]
 
-Nothing yet. Post-v0.2.0 work-in-progress lands here.
+### Fixed
+
+- **IBANs written in groups of four are detected.** The IBAN recognizer
+  only matched the unspaced form, so the usual printed form
+  `DE89 3704 0044 0532 0130 00` was never seen as an IBAN. Other
+  recognizers then took part of it: as `CREDIT_CARD` (the middle 16
+  digits, when words like "card" or "payment" were nearby) or as a
+  German `PHONE_NUMBER`. The country code, check digits and last group
+  stayed in the clear. The whole grouped IBAN is now one `IBAN_CODE`
+  span. A short uppercase token after the IBAN, such as `EUR`, is not
+  included.
 
 ## [0.2.0] - 2026-11-19
 
