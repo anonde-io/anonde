@@ -20,6 +20,15 @@ each such change is called out under a **Changed** or **Removed** heading.
   stayed in the clear. The whole grouped IBAN is now one `IBAN_CODE`
   span. A short uppercase token after the IBAN, such as `EUR`, is not
   included.
+- **IBANs with hyphens, no-break spaces or lowercase letters are
+  detected.** `DE89-3704-0044-0532-0130-00`,
+  `de89 3704 0044 0532 0130 00`, and IBANs whose groups are separated by
+  no-break spaces (common in text copied from PDFs and web pages) were
+  missed, and other recognizers again took part of them. No-break spaces
+  follow the same rules as plain spaces. A hyphenated or lowercase IBAN
+  counts only when its checksum is valid and its length matches the
+  registered IBAN length for its country code, because those shapes
+  otherwise match licence keys, hashes and IDs.
 
 ## [0.2.0] - 2026-11-19
 

@@ -80,6 +80,52 @@ func TestIBANGroupedPrintFormat(t *testing.T) {
 	}
 }
 
+func TestIBANSeparatorsAndCase(t *testing.T) {
+	rec := recognizers.NewIBANRecognizer()
+	tests := []struct {
+		name  string
+		text  string
+		want  string // exact surviving span; "" means no finding
+		score float64
+	}{
+		{"DE no-break spaces", "acct DE89\u00a03704\u00a00044\u00a00532\u00a00130\u00a000.", "DE89\u00a03704\u00a00044\u00a00532\u00a00130\u00a000", 1.0},
+		{"FR narrow no-break spaces", "FR14\u202f2004\u202f1010\u202f0505\u202f0001\u202f3M02\u202f606 ok", "FR14\u202f2004\u202f1010\u202f0505\u202f0001\u202f3M02\u202f606", 1.0},
+		{"no-break bad checksum falls back", "DE00\u00a03704\u00a00044\u00a00532\u00a00130\u00a000", "DE00\u00a03704\u00a00044\u00a00532\u00a00130\u00a000", 0.5},
+		{"DE hyphens", "acct DE89-3704-0044-0532-0130-00.", "DE89-3704-0044-0532-0130-00", 1.0},
+		{"GB hyphens", "GB29-NWBK-6016-1331-9268-19", "GB29-NWBK-6016-1331-9268-19", 1.0},
+		{"DE lowercase grouped", "account de89 3704 0044 0532 0130 00 please", "de89 3704 0044 0532 0130 00", 1.0},
+		{"DE lowercase unspaced", "iban: de89370400440532013000", "de89370400440532013000", 1.0},
+		{"GB lowercase hyphens", "gb29-nwbk-6016-1331-9268-19", "gb29-nwbk-6016-1331-9268-19", 1.0},
+		{"mixed case", "De89 3704 0044 0532 0130 00", "De89 3704 0044 0532 0130 00", 1.0},
+		{"lowercase trailing word trimmed", "de89 3704 0044 0532 0130 00 due today", "de89 3704 0044 0532 0130 00", 1.0},
+		{"hyphen bad checksum", "DE00-3704-0044-0532-0130-00", "", 0},
+		{"lowercase bad checksum", "de00 3704 0044 0532 0130 00", "", 0},
+		{"lowercase wrong country length", "de6537040044053201300012", "", 0},
+		{"licence key shape", "key AB12-CDEF-GHIJ-KLMN-OPQR", "", 0},
+		{"uppercase wrong country length unchanged", "DE6537040044053201300012", "DE6537040044053201300012", 1.0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			results, _ := rec.Analyze(context.Background(), tt.text, nil, "en")
+			if tt.want == "" {
+				if len(results) != 0 {
+					t.Fatalf("expected no finding, got %q", tt.text[results[0].Start:results[0].End])
+				}
+				return
+			}
+			if len(results) != 1 {
+				t.Fatalf("expected 1 finding, got %d", len(results))
+			}
+			if got := tt.text[results[0].Start:results[0].End]; got != tt.want {
+				t.Errorf("span = %q, want %q", got, tt.want)
+			}
+			if results[0].Score != tt.score {
+				t.Errorf("score = %.2f, want %.2f", results[0].Score, tt.score)
+			}
+		})
+	}
+}
+
 func TestSSNRecognizer(t *testing.T) {
 	rec := recognizers.NewUSSocialSecurityRecognizer()
 	tests := []struct {
