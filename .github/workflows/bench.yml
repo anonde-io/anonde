@@ -97,27 +97,33 @@ jobs:
 
       # libonnxruntime.so is needed at runtime by the GLiNER recognizer
       # (yalue/onnxruntime_go is a thin dlopen wrapper). Cache it across
-      # runs — Microsoft's release URL is stable and the tarball is
-      # ~6 MB so the cache hit saves a few seconds, not a lot, but the
-      # cache also doubles as a "we've validated this version" anchor.
+      # runs; the NuGet package is ~130 MB, so a cache hit saves the
+      # download, and the cache doubles as a "we've validated this
+      # version" anchor.
       - name: Cache libonnxruntime
         id: ort-cache
         uses: actions/cache@v6
         with:
           path: ${{ env.ORT_LIB_DIR }}
-          key: libonnxruntime-${{ env.ORT_VERSION }}-linux-x64
+          key: libonnxruntime-${{ env.ORT_VERSION }}-linux-x64-nuget
 
       - name: Download libonnxruntime
         if: steps.ort-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           mkdir -p "$ORT_LIB_DIR"
+          # github.com/microsoft/onnxruntime went offline on 2026-11-18, so
+          # fetch the same library from Microsoft's NuGet package. The hash is
+          # the 1.26.0 linux-x64 library, identical to the one anonde-ner:0.1.1
+          # shipped; update it with ORT_VERSION (see Dockerfile.anonde-ner).
           curl -fsSL \
-            "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-x64-${ORT_VERSION}.tgz" \
-            -o /tmp/ort.tgz
-          tar -xzf /tmp/ort.tgz -C /tmp
-          cp "/tmp/onnxruntime-linux-x64-${ORT_VERSION}/lib/libonnxruntime.so.${ORT_VERSION}" \
-             "$ORT_LIB_DIR/libonnxruntime.so"
+            "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/${ORT_VERSION}/microsoft.ml.onnxruntime.${ORT_VERSION}.nupkg" \
+            -o /tmp/ort.nupkg
+          unzip -p /tmp/ort.nupkg runtimes/linux-x64/native/libonnxruntime.so \
+            > "$ORT_LIB_DIR/libonnxruntime.so"
+          echo "5bd5bedf736fc501692435d0ec4f6e8b2bdf48cd30af8e6d00d61b3ddc9a7ab8  $ORT_LIB_DIR/libonnxruntime.so" \
+            | sha256sum -c -
+          rm -f /tmp/ort.nupkg
           ls -la "$ORT_LIB_DIR"
 
       # Python deps for the bench sidecars + corpus loaders. torch is
