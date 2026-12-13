@@ -3,6 +3,8 @@ package content
 import (
 	"image"
 	"image/color"
+	"regexp"
+	"strings"
 )
 
 // detectVisualPIIHeuristic finds page regions that look like ink (high
@@ -131,7 +133,7 @@ func isLikelyTextOnlyPage(img image.Image, words []OCRWord, opts VisualHeuristic
 			// Tile is inky. Check if covered by any confident OCR word.
 			covered := false
 			for _, w := range words {
-				if w.Conf < opts.TextConfFloor {
+				if !isPrintedText(w, opts.TextConfFloor) {
 					continue
 				}
 				wtx0 := w.Left / opts.TileSize
@@ -200,7 +202,7 @@ func detectVisualPIIHeuristic(img image.Image, words []OCRWord, opts VisualHeuri
 
 	// Subtract tiles overlapping confident OCR words.
 	for _, w := range words {
-		if w.Conf < opts.TextConfFloor {
+		if !isPrintedText(w, opts.TextConfFloor) {
 			continue
 		}
 		tx0 := w.Left / opts.TileSize
@@ -314,6 +316,21 @@ func detectVisualPIIHeuristic(img image.Image, words []OCRWord, opts VisualHeuri
 		rects[i] = k.rect
 	}
 	return rects
+}
+
+// ocrAmount matches a word that reads as a money amount with exactly two
+// decimals, such as "-1.667,56", "478,82" or "1,035.72". It is the same
+// shape the analyzer's NER money guard uses.
+var ocrAmount = regexp.MustCompile(`^[€$£]?[-+−–]?(?:(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}|(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2})[€$£]?$`)
+
+// isPrintedText reports whether the heuristic leaves the ink under w to the
+// text redaction path: tesseract is confident in the word, or the word reads
+// as a money amount. OCR is often unsure of figures in faint or shaded table
+// cells ("1.667,56" at confidence 0, or "-3.729,88" read as "\"3.729,88"),
+// and a signature or stamp does not read as an amount. Quotes, bars and
+// brackets that OCR adds around a word are ignored.
+func isPrintedText(w OCRWord, confFloor float64) bool {
+	return w.Conf >= confFloor || ocrAmount.MatchString(strings.Trim(w.Text, "\"'|()"))
 }
 
 func isDark(c color.Color, threshold uint8) bool {

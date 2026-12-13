@@ -66,6 +66,15 @@ each such change is called out under a **Changed** or **Removed** heading.
   are not affected. Replaying the rule over the benchmark's saved NER
   results drops 120 such findings on 7 of the 29 corpora, and no
   labelled PII span loses coverage.
+- **Scanned PDFs: amounts that OCR reads with low confidence are no
+  longer boxed as possible signatures.** The visual heuristic boxes ink
+  that OCR did not read with at least 55% confidence, to catch
+  signatures and stamps. Figures in faint or shaded table cells often
+  fall below that (`1.667,56` at 0%, or `-3.729,88` read as
+  `"3.729,88`), so whole amounts were hidden. A word that reads as an
+  amount with exactly two decimals now counts as printed text whatever
+  its confidence; quotes, bars and brackets OCR puts around it are
+  ignored. The signature detector model still runs on those pages.
 
 ## [0.2.0] - 2026-11-19
 
