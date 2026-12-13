@@ -151,6 +151,17 @@ each such change is called out under a **Changed** or **Removed** heading.
   initial written on a rule, or a wavy pen line, keeps its box. The same
   check, made stricter in this way, decides when a signature-detector box
   only covers printed text.
+- **Scanned PDFs: rows printed on a shaded bar are read, not hidden.**
+  OCR thresholds a page as a whole, which turns a dark shaded bar, such
+  as the totals row of a statement, completely black. OCR then read the
+  row as noise, and the visual heuristic hid it under a grey box,
+  amounts included. Each region the heuristic would box over unreadable
+  words is now cut out, thresholded on its own pixels and read again.
+  When the new words account for all of the region's ink, they replace
+  the unreadable ones and go through the analyzer like any other text,
+  which redacts what in them is PII, and the box is dropped. Otherwise
+  the region keeps its box. The boxes are still chosen from the first
+  read, so a second read can only remove one.
 
 ## [0.2.0] - 2026-11-19
 

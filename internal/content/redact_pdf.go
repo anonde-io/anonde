@@ -55,6 +55,9 @@ type PageRaster struct {
 	// dimensions; needed when scaling word bboxes to PDF point
 	// coordinates for the output.
 	PixelWidth, PixelHeight int
+	// heuristicBoxes are the visual heuristic's boxes for the page, less
+	// the regions a second OCR read explained (rereadUnclearRegions).
+	heuristicBoxes []image.Rectangle
 }
 
 // RedactPDFOptions controls visual-redaction behavior. The zero value
@@ -163,6 +166,10 @@ func RedactPDFVisual(ctx context.Context, raw []byte, opts RedactPDFOptions) ([]
 	if langs == "" {
 		langs = ocrLangs()
 	}
+	hOpts := opts.VisualHeuristicOpts
+	if hOpts.TileSize == 0 {
+		hOpts = defaultVisualOpts()
+	}
 	for i, p := range pages {
 		words, err := ocrPageTSV(ocrCtx, p.PNGPath, langs)
 		if err != nil {
@@ -171,6 +178,14 @@ func RedactPDFVisual(ctx context.Context, raw []byte, opts RedactPDFOptions) ([]
 		for _, w := range words {
 			w.Page = i
 			pages[i].Words = append(pages[i].Words, w)
+		}
+		img, err := loadPNG(p.PNGPath)
+		if err != nil {
+			return nil, nil, fmt.Errorf("redact: load page %d: %w", i+1, err)
+		}
+		pages[i].Words, pages[i].heuristicBoxes, err = rereadUnclearRegions(ocrCtx, img, pages[i].Words, tmpDir, langs, i, hOpts)
+		if err != nil {
+			return nil, nil, err
 		}
 	}
 
@@ -285,15 +300,12 @@ func RedactPDFVisual(ctx context.Context, raw []byte, opts RedactPDFOptions) ([]
 		}
 		// Visual heuristic; overlay extra boxes over ink regions the
 		// OCR didn't claim as confident text (signatures, stamps,
-		// logos). Runs on the ORIGINAL page raster, not the
-		// already-redacted canvas, so freshly-blacked text boxes don't
-		// register as new "ink."
+		// logos). The boxes were chosen on the ORIGINAL page raster at
+		// OCR time (rereadUnclearRegions), not on the already-redacted
+		// canvas, so freshly-blacked text boxes don't register as new
+		// "ink."
 		if opts.VisualHeuristic {
-			hOpts := opts.VisualHeuristicOpts
-			if hOpts.TileSize == 0 {
-				hOpts = defaultVisualOpts()
-			}
-			for _, rect := range detectVisualPIIHeuristic(img, p.Words, hOpts) {
+			for _, rect := range p.heuristicBoxes {
 				draw.Draw(canvas, rect, filler, image.Point{}, draw.Src)
 			}
 		}
@@ -371,7 +383,13 @@ func rasterizePDF(ctx context.Context, pdfPath, outDir string, dpi int) ([]PageR
 // ocrPageTSV invokes tesseract with TSV output and returns the
 // word-level rows (TSV level 5).
 func ocrPageTSV(ctx context.Context, image, langs string) ([]OCRWord, error) {
-	cmd := exec.CommandContext(ctx, "tesseract", image, "stdout", "-l", langs, "--psm", "3", "tsv")
+	return ocrTSV(ctx, image, langs, "3")
+}
+
+// ocrTSV runs tesseract on image with page segmentation mode psm ("3" for
+// a full page, "6" for one block of text) and returns the words.
+func ocrTSV(ctx context.Context, image, langs, psm string) ([]OCRWord, error) {
+	cmd := exec.CommandContext(ctx, "tesseract", image, "stdout", "-l", langs, "--psm", psm, "tsv")
 	out, err := cmd.Output()
 	if err != nil {
 		stderr := ""
