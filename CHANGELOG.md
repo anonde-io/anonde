@@ -170,6 +170,15 @@ each such change is called out under a **Changed** or **Removed** heading.
   part of an amount, and over digits between the number and a postal
   code on the same line, where OCR splits a number in two. On the bench
   corpora this changes no span.
+- **German phone numbers are redacted with their extension.** The German
+  phone patterns allow two or three digit groups after the area code, so
+  a fourth group or an extension stayed visible: `040 123 456 78` kept
+  `78`, and `040 123456-12` kept `-12`. A match now extends over the
+  groups that end the number on the same line, up to 15 digits, and stops
+  before a group that goes on as an amount or a date, and before a
+  five-digit postal code. On the bench corpora this closes 58 phone
+  leaks, all in the ai4privacy corpora, and adds no new false-positive
+  span: 12 existing false matches, mostly DOI numbers, grow by a group.
 
 ## [0.2.0] - 2026-11-19
 

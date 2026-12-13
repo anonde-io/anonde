@@ -1,6 +1,11 @@
 package recognizers
 
-import "regexp"
+import (
+	"context"
+	"regexp"
+
+	"github.com/anonde-io/anonde/analyzer"
+)
 
 // German phone-number formats observed in real clinical text (GraSCCo_PHI):
 //
@@ -46,11 +51,58 @@ var (
 	)
 )
 
+var (
+	// One more group of the same number on the same line: an extension
+	// after a hyphen ("123456-12", "01 - 0") or a group after a space
+	// ("123 456 78"). A five-digit group after a space is a postal code.
+	dePhoneTailRE = regexp.MustCompile(`^(?:[ \t]?[-–][ \t]?\d{1,5}|[ \t]\d{1,4})\b`)
+	// A group that goes on as an amount or a date is not part of the
+	// number: "12,50", "12.05.2026", "12/2026".
+	dePhoneTailStopRE = regexp.MustCompile(`^[.,/]\d`)
+)
+
+// maxPhoneDigits is the most digits a phone number has, extension
+// included (E.164 allows 15).
+const maxPhoneDigits = 15
+
+// DEPhoneRecognizer detects PHONE_NUMBER entities in German-style formats.
+type DEPhoneRecognizer struct{ *PatternRecognizer }
+
+// Analyze runs the phone patterns and extends each match over the groups
+// that end the same number. The patterns allow two or three groups, so a
+// fourth group or an extension stayed visible: "040 123 456 78" kept
+// "78", and "040 123456-12" kept "-12".
+func (r *DEPhoneRecognizer) Analyze(ctx context.Context, text string, entities []string, language string) ([]analyzer.RecognizerResult, error) {
+	res, err := r.PatternRecognizer.Analyze(ctx, text, entities, language)
+	for i := range res {
+		res[i].End = extendPhoneTail(text, res[i].Start, res[i].End)
+	}
+	return res, err
+}
+
+// extendPhoneTail returns where the phone number text[start:end] really
+// ends: after any further groups of it on the same line, up to
+// maxPhoneDigits digits in all.
+func extendPhoneTail(text string, start, end int) int {
+	digits := countDigits(text[start:end])
+	for {
+		m := dePhoneTailRE.FindStringIndex(text[end:])
+		if m == nil || dePhoneTailStopRE.MatchString(text[end+m[1]:]) {
+			return end
+		}
+		digits += countDigits(text[end : end+m[1]])
+		if digits > maxPhoneDigits {
+			return end
+		}
+		end += m[1]
+	}
+}
+
 // NewDEPhoneRecognizer detects PHONE_NUMBER entities in German-style formats.
 // Registered for language "de" so it complements (does not replace) the
 // language-agnostic English/international PhoneRecognizer.
-func NewDEPhoneRecognizer() *PatternRecognizer {
-	return NewPatternRecognizerWithContext(
+func NewDEPhoneRecognizer() *DEPhoneRecognizer {
+	return &DEPhoneRecognizer{NewPatternRecognizerWithContext(
 		"DEPhoneRecognizer",
 		[]string{"PHONE_NUMBER"},
 		[]string{"de"},
@@ -68,5 +120,5 @@ func NewDEPhoneRecognizer() *PatternRecognizer {
 			"rufnummer", "durchwahl",
 			"erreichbar", "kontakt",
 		},
-	)
+	)}
 }

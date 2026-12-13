@@ -2,6 +2,7 @@ package recognizers
 
 import (
 	"context"
+	"slices"
 	"testing"
 )
 
@@ -46,5 +47,39 @@ func TestDEPhoneRecognizer(t *testing.T) {
 				t.Fatalf("matched %q, want %q", got, tc.wantMatch)
 			}
 		})
+	}
+}
+
+// A phone match extends over the groups that end the same number, and no
+// further. Each case lists the exact spans expected.
+func TestDEPhoneRecognizer_Tail(t *testing.T) {
+	r := NewDEPhoneRecognizer()
+	cases := []struct {
+		name, text string
+		want       []string
+	}{
+		{"fourth group", "Telefon 040 123 456 78", []string{"040 123 456 78"}},
+		{"extension", "T 040 123456-12", []string{"040 123456-12"}},
+		{"extension with spaces", "Telefon (040) 12 34 56 - 0", []string{"(040) 12 34 56 - 0"}},
+		{"two groups after the area", "Fax 0461 708 22 31", []string{"0461 708 22 31"}},
+
+		{"amount after the number", "Tel 040 123456 12,50 EUR", []string{"040 123456"}},
+		{"date after the number", "Tel 040 123456 12.05.2026", []string{"040 123456"}},
+		{"postal code after the number", "Tel 040 123456 12345 Hamburg", []string{"040 123456"}},
+		{"group on the next line", "Tel 040 123456\n-12", []string{"040 123456"}},
+		{"no more than 15 digits", "040 1234 5678 9012 3456", []string{"040 1234 5678 9012"}},
+	}
+	for _, tc := range cases {
+		res, err := r.Analyze(context.Background(), tc.text, nil, "de")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, x := range res {
+			got = append(got, tc.text[x.Start:x.End])
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
