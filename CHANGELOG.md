@@ -29,6 +29,17 @@ each such change is called out under a **Changed** or **Removed** heading.
   counts only when its checksum is valid and its length matches the
   registered IBAN length for its country code, because those shapes
   otherwise match licence keys, hashes and IDs.
+- **Scanned PDFs: a word that starts with a quote no longer breaks
+  redaction for the rest of the page.** `POST /v1/anonymizations/pdf`
+  read tesseract's word list with a CSV parser. When OCR read a word
+  with a leading double quote, often noise next to a number such as
+  `"3.729,88`, the parser took it as the start of a quoted field and
+  joined every following row of the OCR output, up to the next quote,
+  into that one word. PII found after that point on the page got its box
+  in the wrong place and stayed visible, and the OCR output's pixel
+  coordinates and confidence values were scanned as page text, which
+  produced false `ID` findings. The word list is now split on tabs and
+  newlines, which is how tesseract writes it.
 
 ## [0.2.0] - 2026-11-19
 

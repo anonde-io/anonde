@@ -3,7 +3,6 @@ package content
 import (
 	"bytes"
 	"context"
-	"encoding/csv"
 	"fmt"
 	"image"
 	"image/color"
@@ -378,8 +377,7 @@ func rasterizePDF(ctx context.Context, pdfPath, outDir string, dpi int) ([]PageR
 }
 
 // ocrPageTSV invokes tesseract with TSV output and returns the
-// word-level rows (TSV level 5). Confidence below 0 (header row /
-// block / line rows that have no text) is skipped.
+// word-level rows (TSV level 5).
 func ocrPageTSV(ctx context.Context, image, langs string) ([]OCRWord, error) {
 	cmd := exec.CommandContext(ctx, "tesseract", image, "stdout", "-l", langs, "--psm", "3", "tsv")
 	out, err := cmd.Output()
@@ -390,24 +388,26 @@ func ocrPageTSV(ctx context.Context, image, langs string) ([]OCRWord, error) {
 		}
 		return nil, fmt.Errorf("ocr tsv: %w: %s", err, stderr)
 	}
-	r := csv.NewReader(bytes.NewReader(out))
-	r.Comma = '\t'
-	r.FieldsPerRecord = -1
-	r.LazyQuotes = true
-	rows, err := r.ReadAll()
-	if err != nil {
-		return nil, fmt.Errorf("ocr tsv parse: %w", err)
-	}
-	if len(rows) < 2 {
-		return nil, nil
-	}
+	return parseTesseractTSV(out), nil
+}
+
+// parseTesseractTSV returns the word-level rows (level 5) of tesseract's
+// TSV output, skipping the header, the page / block / paragraph / line
+// rows and words with no text.
+//
+// The format is one row per line with tab-separated fields and no
+// quoting or escaping, so it is split on newlines and tabs directly.
+// encoding/csv is not usable here: a word that starts with a double
+// quote (OCR noise next to a number, or „quoted“ text) opens a quoted
+// field even with LazyQuotes set, and every following row up to the next
+// quote is read as part of that one word. Those words then lose their
+// boxes, so PII found in them is not covered, and their pixel
+// coordinates and confidences reach the analyzer as page text.
+func parseTesseractTSV(out []byte) []OCRWord {
 	var words []OCRWord
-	for _, row := range rows[1:] {
-		if len(row) < 12 {
-			continue
-		}
-		level := row[0]
-		if level != "5" {
+	for _, line := range strings.Split(string(out), "\n") {
+		row := strings.Split(strings.TrimSuffix(line, "\r"), "\t")
+		if len(row) < 12 || row[0] != "5" {
 			continue
 		}
 		text := strings.TrimSpace(row[11])
@@ -421,7 +421,7 @@ func ocrPageTSV(ctx context.Context, image, langs string) ([]OCRWord, error) {
 		conf, _ := strconv.ParseFloat(row[10], 64)
 		words = append(words, OCRWord{Text: text, Left: l, Top: t, Width: w, Heigh: h, Conf: conf})
 	}
-	return words, nil
+	return words
 }
 
 func loadPNG(path string) (image.Image, error) {
