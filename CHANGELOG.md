@@ -117,6 +117,15 @@ each such change is called out under a **Changed** or **Removed** heading.
   follows, since "Damm" alone is also an anatomical term and a surname
   followed by a year (`Steinwall 2005`) is not an address. On the
   benchmark corpora this changes no finding.
+- **German flat and floor designations are detected.** A flat number
+  after `Einheit:`, `Whg.` or `Wohnung Nr.`, and a floor such as
+  `1. OG links`, `3. Stock rechts` or `2. Etage`, completes a street
+  address but was never redacted. The new `DEUnitRecognizer` emits the
+  value as `STREET_ADDRESS` and leaves the label readable. It accepts the
+  zero that OCR often reads for the O in `OG` (`01.0G LINKS`), and skips
+  `Einheit` as a unit of measure (`1 Einheit: 8–10 g Alkohol`). On the
+  benchmark corpora it fires once, on a patient's home floor
+  (`4. Etage`) that the gold labels do not mark.
 
 ## [0.2.0] - 2026-11-19
 

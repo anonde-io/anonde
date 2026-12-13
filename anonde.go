@@ -123,6 +123,7 @@ func patternRecognizers() []analyzer.EntityRecognizer {
 		recognizers.NewDEPhoneRecognizer(),
 		recognizers.NewDEPostalCodeRecognizer(),
 		recognizers.NewDEStreetRecognizer(),
+		recognizers.NewDEUnitRecognizer(),
 		recognizers.NewDESteuerIDRecognizer(),
 		recognizers.NewDEAgeRecognizer(),
 		recognizers.NewDEPlaceRecognizer(),
