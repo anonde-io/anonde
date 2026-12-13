@@ -27,12 +27,15 @@ import (
 
 // OCRWord captures a single recognized word; its text plus the
 // page-local pixel bounding box and tesseract confidence (0-100).
+// Block, Par and Line are tesseract's layout numbers for the word: two
+// words share a line only when all three match.
 type OCRWord struct {
-	Page         int
-	Text         string
-	Left, Top    int
-	Width, Heigh int
-	Conf         float64
+	Page             int
+	Text             string
+	Left, Top        int
+	Width, Heigh     int
+	Conf             float64
+	Block, Par, Line int
 }
 
 // CharSpan attaches a character-offset range in the concatenated OCR
@@ -156,10 +159,6 @@ func RedactPDFVisual(ctx context.Context, raw []byte, opts RedactPDFOptions) ([]
 		return nil, nil, fmt.Errorf("redact: no pages rasterized")
 	}
 
-	var (
-		fullText strings.Builder
-		spans    []CharSpan
-	)
 	langs := opts.OCRLangs
 	if langs == "" {
 		langs = ocrLangs()
@@ -169,23 +168,13 @@ func RedactPDFVisual(ctx context.Context, raw []byte, opts RedactPDFOptions) ([]
 		if err != nil {
 			return nil, nil, err
 		}
-		// Concatenate words for this page with single spaces.
-		// Pages separated by \f. Track char ranges per word.
 		for _, w := range words {
 			w.Page = i
-			start := fullText.Len()
-			fullText.WriteString(w.Text)
-			end := fullText.Len()
-			fullText.WriteByte(' ')
 			pages[i].Words = append(pages[i].Words, w)
-			spans = append(spans, CharSpan{Word: w, StartChar: start, EndChar: end})
-		}
-		if i < len(pages)-1 {
-			fullText.WriteByte('\f')
 		}
 	}
 
-	text := fullText.String()
+	text, spans := ocrText(pages)
 	cfg := opts.AnalysisCfg
 	cfg.RemoveConflicts = true
 	if cfg.Language == "" {
@@ -414,14 +403,81 @@ func parseTesseractTSV(out []byte) []OCRWord {
 		if text == "" {
 			continue
 		}
+		block, _ := strconv.Atoi(row[2])
+		par, _ := strconv.Atoi(row[3])
+		line, _ := strconv.Atoi(row[4])
 		l, _ := strconv.Atoi(row[6])
 		t, _ := strconv.Atoi(row[7])
 		w, _ := strconv.Atoi(row[8])
 		h, _ := strconv.Atoi(row[9])
 		conf, _ := strconv.ParseFloat(row[10], 64)
-		words = append(words, OCRWord{Text: text, Left: l, Top: t, Width: w, Heigh: h, Conf: conf})
+		words = append(words, OCRWord{
+			Text: text, Left: l, Top: t, Width: w, Heigh: h, Conf: conf,
+			Block: block, Par: par, Line: line,
+		})
 	}
 	return words
+}
+
+// ocrText joins the OCR words of every page into the text the analyzer
+// reads, and records where each word sits in that text so findings can
+// be mapped back to word boxes. Words are separated as ocrWordSeparator
+// decides; pages are separated by a form feed.
+func ocrText(pages []PageRaster) (string, []CharSpan) {
+	var (
+		b     strings.Builder
+		spans []CharSpan
+	)
+	for i, p := range pages {
+		for j, w := range p.Words {
+			if j > 0 {
+				b.WriteByte(ocrWordSeparator(p.Words[j-1], w))
+			}
+			start := b.Len()
+			b.WriteString(w.Text)
+			spans = append(spans, CharSpan{Word: w, StartChar: start, EndChar: b.Len()})
+		}
+		if i < len(pages)-1 {
+			b.WriteByte('\f')
+		}
+	}
+	return b.String(), spans
+}
+
+// ocrColumnGap is how far apart, in multiples of the taller word's
+// height, two words on one OCR line must be to count as separate table
+// cells or columns. Word spacing in body text stays below about one word
+// height; the gaps between table columns are wider.
+const ocrColumnGap = 1.5
+
+// ocrWordSeparator returns the byte to write between two consecutive OCR
+// words of one page when building the text the analyzer reads: a newline
+// where the page has a line break or a column gap, a space otherwise.
+//
+// The recognizers rely on line breaks to bound their matches. The
+// German name heuristic chains runs of capitalised words, and the
+// postal-code recognizer takes up to three capitalised words after the
+// code as the city; both stop at a newline. Joining every OCR word with
+// a space turned table headers and labels ("Abrechnungsposten
+// Gesamtkosten Kosten Gesamt") into PERSON findings and grew
+// "12345 Hamburg" into "12345 Hamburg Einheit".
+//
+// A word ending in a colon keeps a space after it, however wide the gap,
+// so a form label stays on one line with its value ("Kontoinhaber:" and
+// the name after it) and recognizers that use the label still see it.
+func ocrWordSeparator(prev, cur OCRWord) byte {
+	if prev.Block != cur.Block || prev.Par != cur.Par || prev.Line != cur.Line {
+		return '\n'
+	}
+	if strings.HasSuffix(prev.Text, ":") {
+		return ' '
+	}
+	h := max(prev.Heigh, cur.Heigh)
+	gap := cur.Left - (prev.Left + prev.Width)
+	if h > 0 && float64(gap) > ocrColumnGap*float64(h) {
+		return '\n'
+	}
+	return ' '
 }
 
 func loadPNG(path string) (image.Image, error) {

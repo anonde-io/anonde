@@ -40,6 +40,19 @@ each such change is called out under a **Changed** or **Removed** heading.
   coordinates and confidence values were scanned as page text, which
   produced false `ID` findings. The word list is now split on tabs and
   newlines, which is how tesseract writes it.
+- **Scanned PDFs: fewer table labels redacted as names.**
+  `POST /v1/anonymizations/pdf` joined every OCR word on a page with a
+  space, so the analyzer read each page as one long line. The German
+  name heuristic, which takes a run of capitalised words for a name,
+  then matched table headers such as
+  `Abrechnungsposten Gesamtkosten Kosten Gesamt`, and a postal code took
+  the next word into the city (`12345 Hamburg Einheit`). Words are now
+  separated by a line break where the page has one, and where the gap
+  between two words on a line is wider than one and a half word heights,
+  as between table columns. A word ending in a colon keeps a space after
+  it, so a form label such as `Kontoinhaber:` stays on one line with the
+  name it introduces. A label of two capitalised words on one line, such
+  as `Grundsteuer Wohnungen`, can still be read as a name.
 
 ## [0.2.0] - 2026-11-19
 
