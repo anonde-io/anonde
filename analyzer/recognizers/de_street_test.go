@@ -2,6 +2,7 @@ package recognizers
 
 import (
 	"context"
+	"slices"
 	"testing"
 )
 
@@ -85,4 +86,42 @@ func contains(haystack, needle string) bool {
 		}
 	}
 	return false
+}
+
+// A street match extends over the rest of its house number, and no
+// further. Each case lists the exact spans expected.
+func TestDEStreetRecognizer_HouseNumberRest(t *testing.T) {
+	r := NewDEStreetRecognizer()
+	cases := []struct {
+		name, text string
+		want       []string
+	}{
+		{"range", "Anschrift: Musterstraße 12-14, 12345 Musterstadt", []string{"Musterstraße 12-14"}},
+		{"range with en dash and spaces", "Musterweg 3 – 5 in 12345 Musterstadt", []string{"Musterweg 3 – 5"}},
+		{"pair with plus", "Grundstück Musterstraße 21+23", []string{"Musterstraße 21+23"}},
+		{"slash with a letter", "Musterallee 5/7a", []string{"Musterallee 5/7a"}},
+		{"number split by OCR before a postal code", "Musterstraße 21+2 3, 12345 Musterstadt", []string{"Musterstraße 21+2 3"}},
+		{"digits split off before a postal code", "Musterstraße 1 03 12345 Musterstadt", []string{"Musterstraße 1 03"}},
+
+		{"dash before a postal code", "Glockenwall 19 - 12345 Musterstadt", []string{"Glockenwall 19"}},
+		{"amount after the number", "Musterstraße 12 -3.729,88", []string{"Musterstraße 12"}},
+		{"decimal after the number", "Musterstraße 12 - 3,50 EUR", []string{"Musterstraße 12"}},
+		{"postal code right after the number", "Musterstraße 12, 12345 Musterstadt", []string{"Musterstraße 12"}},
+		{"year range", "Musterstraße 2021–2024", []string{"Musterstraße 2021"}},
+		{"no house number", "in der Musterstraße - 3 Häuser weiter", []string{"Musterstraße"}},
+		{"range on the next line", "Musterstraße 12\n-14,00", []string{"Musterstraße 12"}},
+	}
+	for _, tc := range cases {
+		res, err := r.Analyze(context.Background(), tc.text, nil, "de")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, x := range res {
+			got = append(got, tc.text[x.Start:x.End])
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
 }

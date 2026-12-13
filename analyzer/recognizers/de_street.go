@@ -1,6 +1,11 @@
 package recognizers
 
-import "regexp"
+import (
+	"context"
+	"regexp"
+
+	"github.com/anonde-io/anonde/analyzer"
+)
 
 // German street-address patterns. Real GraSCCo examples:
 //
@@ -83,11 +88,58 @@ var (
 	)
 )
 
-// NewDEStreetRecognizer detects German street-address spans.
+// The rest of a house number after the one a pattern matched.
+var (
+	// The match ends on a house number: digits and an optional letter.
+	deHouseNumberEndRE = regexp.MustCompile(`\d[ \t]?[a-z]?$`)
+	// A range or pair on the same line: "12-14", "12 – 14", "21+23",
+	// "5/7", "3 & 5". The second number has at most three digits, so a
+	// year range ("2021–2024") after a false match does not grow it.
+	deHouseNumberRangeRE = regexp.MustCompile(`^[ \t]?[-–+/&][ \t]?\d{1,3}[a-z]?\b`)
+	// The second number of a "range" that is really an amount or a date:
+	// "12 -3.729,88", "12 - 3,50".
+	deDecimalRestRE = regexp.MustCompile(`^[.,]\d`)
+	// Digits between the number and a postal code on the same line,
+	// such as the end of a number OCR split in two: "21+2 3, 12345".
+	// The pattern may already have taken the space after the number.
+	deDigitsBeforePostalCodeRE = regexp.MustCompile(`^([ \t]*\d{1,3})[ \t]*,?[ \t]*\d{5}\b`)
+)
+
+// DEStreetRecognizer detects German street-address spans.
 // Emits STREET_ADDRESS; distinct from LOCATION so downstream operators
 // can redact street + number while preserving city information.
-func NewDEStreetRecognizer() *PatternRecognizer {
-	return NewPatternRecognizerWithContext(
+type DEStreetRecognizer struct{ *PatternRecognizer }
+
+// Analyze runs the street patterns and extends each match that ends on a
+// house number over the rest of the number: the second number of a range
+// or pair, and any digits left before a postal code on the same line.
+// Without this, "Musterstraße 12-14" kept "-14" visible.
+func (r *DEStreetRecognizer) Analyze(ctx context.Context, text string, entities []string, language string) ([]analyzer.RecognizerResult, error) {
+	res, err := r.PatternRecognizer.Analyze(ctx, text, entities, language)
+	for i := range res {
+		res[i].End = extendHouseNumber(text, res[i].Start, res[i].End)
+	}
+	return res, err
+}
+
+// extendHouseNumber returns where the house number of the street match
+// text[start:end] really ends.
+func extendHouseNumber(text string, start, end int) int {
+	if !deHouseNumberEndRE.MatchString(text[start:end]) {
+		return end
+	}
+	if m := deHouseNumberRangeRE.FindStringIndex(text[end:]); m != nil && !deDecimalRestRE.MatchString(text[end+m[1]:]) {
+		end += m[1]
+	}
+	if m := deDigitsBeforePostalCodeRE.FindStringSubmatchIndex(text[end:]); m != nil {
+		end += m[3]
+	}
+	return end
+}
+
+// NewDEStreetRecognizer returns the German street recognizer.
+func NewDEStreetRecognizer() *DEStreetRecognizer {
+	return &DEStreetRecognizer{NewPatternRecognizerWithContext(
 		"DEStreetRecognizer",
 		[]string{"STREET_ADDRESS"},
 		[]string{"de"},
@@ -102,5 +154,5 @@ func NewDEStreetRecognizer() *PatternRecognizer {
 			"anschrift", "adresse", "wohnhaft", "wohnort",
 			"hausarzt", "patient",
 		},
-	)
+	)}
 }

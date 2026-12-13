@@ -162,6 +162,14 @@ each such change is called out under a **Changed** or **Removed** heading.
   which redacts what in them is PII, and the box is dropped. Otherwise
   the region keeps its box. The boxes are still chosen from the first
   read, so a second read can only remove one.
+- **German street addresses with a house-number range are redacted in
+  full.** The street recognizer matched the first house number only, so
+  in `Musterstraße 12-14` or `Musterstraße 21+23` the second number
+  stayed visible. A match now extends over the range or pair (`-`, `–`,
+  `+`, `/`, `&`, second number up to three digits) unless that number is
+  part of an amount, and over digits between the number and a postal
+  code on the same line, where OCR splits a number in two. On the bench
+  corpora this changes no span.
 
 ## [0.2.0] - 2026-11-19
 
