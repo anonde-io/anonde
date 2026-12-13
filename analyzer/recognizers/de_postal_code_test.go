@@ -26,6 +26,11 @@ func TestDEPostalCodeRecognizer(t *testing.T) {
 
 		// Negative; bare number with no context.
 		{"bare number no context", "Befund 12345 in der Reihe.", nil},
+
+		// Negative; five digits that are part of a longer number.
+		{"dotted id before a name", "7731.20488 Max Muster\nTage 365/365", nil},
+		{"amount near an address", "Musterstraße 1: 12345,67 EUR", nil},
+		{"spaced id is still a plz", "Musterstraße 1, 7731 / 12345 Berlin", []string{"12345 Berlin"}},
 	}
 
 	for _, tc := range cases {

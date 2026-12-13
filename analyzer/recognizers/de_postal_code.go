@@ -88,6 +88,9 @@ func (r *DEPostalCodeRecognizer) Analyze(_ context.Context, text string, _ []str
 
 	// 1. High-confidence: PLZ + city on same line.
 	for _, m := range dePLZWithCityRE.FindAllStringIndex(text, -1) {
+		if inLongerNumber(text, m[0], m[0]+5) {
+			continue
+		}
 		out = append(out, analyzer.RecognizerResult{
 			Start:          m[0],
 			End:            m[1],
@@ -112,7 +115,7 @@ func (r *DEPostalCodeRecognizer) Analyze(_ context.Context, text string, _ []str
 	lower := strings.ToLower(text)
 	for _, m := range dePLZBareRE.FindAllStringIndex(text, -1) {
 		// Skip if already inside a high-confidence match.
-		if covered(out, m[0], m[1]) {
+		if covered(out, m[0], m[1]) || inLongerNumber(text, m[0], m[1]) {
 			continue
 		}
 		winStart := max(m[0]-dePLZContextWindow, 0)
@@ -135,6 +138,16 @@ func (r *DEPostalCodeRecognizer) Analyze(_ context.Context, text string, _ []str
 		}
 	}
 	return out, nil
+}
+
+// inLongerNumber reports whether the digits at text[start:end] are joined
+// by a dot or comma to more digits, as in the tenant number "7731.20488"
+// or the amount "12345,67": part of another number, not a postal code.
+func inLongerNumber(text string, start, end int) bool {
+	if start >= 2 && (text[start-1] == '.' || text[start-1] == ',') && isASCIIDigit(text[start-2]) {
+		return true
+	}
+	return end+1 < len(text) && (text[end] == '.' || text[end] == ',') && isASCIIDigit(text[end+1])
 }
 
 // covered returns true if any existing finding fully contains [start,end].

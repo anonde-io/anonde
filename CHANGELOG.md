@@ -91,6 +91,15 @@ each such change is called out under a **Changed** or **Removed** heading.
   new spans overlap 47 labelled PII spans that the saved production
   results leave uncovered (44 in `ai4privacy_de`, 3 in `finance_de`), and
   add 2 spans on unlabelled text.
+- **Five digits inside a longer number are no longer a postal code.** The
+  German postal code recognizer read `7731.20488 Max Muster` as the postal
+  code `20488` in the city `Max Muster`. That finding overlapped the
+  tenant number `7731.20488`, conflict resolution kept the postal code,
+  and `7731.` stayed visible. Five digits joined to more digits by a dot
+  or comma, as in `7731.20488` or `12345,67`, are no longer matched. On
+  the benchmark corpora this removes 6 postal code findings; the 4 of them
+  on labelled PII lie inside phone numbers that other findings still
+  cover.
 
 ## [0.2.0] - 2026-11-19
 
