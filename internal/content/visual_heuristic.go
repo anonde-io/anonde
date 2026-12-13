@@ -338,3 +338,94 @@ func isDark(c color.Color, threshold uint8) bool {
 	luma := uint32(0.299*float64(r>>8) + 0.587*float64(g>>8) + 0.114*float64(b>>8))
 	return luma < uint32(threshold)
 }
+
+// isPrintedTextBox reports whether a box from the visual detector covers
+// only printed text, so drawing it would hide nothing but text the
+// analyzer has already judged. The detector can take a column of italic
+// print for handwriting ("62,55 EUR" set in italics); the text path
+// redacts what in it is PII.
+//
+// The box is printed text when it holds ink and all of it lies inside
+// words OCR reads as printed, or on table rules crossing the box. Ink
+// outside both, even a short stroke, keeps the box: a small initial beside
+// a printed name is still a signature. A box with no dark ink at all
+// (faint pencil) is kept too, since there is nothing to judge it by.
+func isPrintedTextBox(img image.Image, box image.Rectangle, words []OCRWord, opts VisualHeuristicOptions) bool {
+	box = box.Intersect(img.Bounds())
+	w, h := box.Dx(), box.Dy()
+	if w == 0 || h == 0 {
+		return false
+	}
+	// One tile's worth of ink at the heuristic's density floor: less than
+	// this is scan noise, more is a mark worth hiding.
+	minInk := int(opts.TileDensityFloor * float64(opts.TileSize*opts.TileSize))
+
+	dark := make([]bool, w*h)
+	total := 0
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			if isDark(img.At(box.Min.X+x, box.Min.Y+y), opts.DarkThreshold) {
+				dark[y*w+x] = true
+				total++
+			}
+		}
+	}
+	if total <= minInk {
+		return false
+	}
+	for _, word := range words {
+		if !isPrintedText(word, opts.TextConfFloor) {
+			continue
+		}
+		r := image.Rect(word.Left, word.Top, word.Left+word.Width, word.Top+word.Heigh).Intersect(box)
+		for y := r.Min.Y; y < r.Max.Y; y++ {
+			for x := r.Min.X; x < r.Max.X; x++ {
+				dark[(y-box.Min.Y)*w+(x-box.Min.X)] = false
+			}
+		}
+	}
+
+	// Group what is left into strokes. Pixels join along a row or a column
+	// across gaps up to half a tile, since a scan breaks a thin rule into
+	// pieces. A stroke spanning most of the box and no thicker than a few
+	// pixels plus its skew (about 2 degrees) is a table rule. A flat
+	// signature is thicker than that, and anything else counts.
+	gap := max(1, opts.TileSize/2)
+	unexplained := 0
+	queue := make([]int, 0, 64)
+	for i := range dark {
+		if !dark[i] {
+			continue
+		}
+		dark[i] = false
+		queue = append(queue[:0], i)
+		minX, minY, maxX, maxY := w, h, -1, -1
+		for n := 0; n < len(queue); n++ {
+			x, y := queue[n]%w, queue[n]/w
+			minX, maxX = min(minX, x), max(maxX, x)
+			minY, maxY = min(minY, y), max(maxY, y)
+			for dy := -gap; dy <= gap; dy++ {
+				for dx := -gap; dx <= gap; dx++ {
+					if dx*dx > 1 && dy*dy > 1 {
+						continue
+					}
+					nx, ny := x+dx, y+dy
+					if nx < 0 || ny < 0 || nx >= w || ny >= h || !dark[ny*w+nx] {
+						continue
+					}
+					dark[ny*w+nx] = false
+					queue = append(queue, ny*w+nx)
+				}
+			}
+		}
+		sw, sh := maxX-minX+1, maxY-minY+1
+		isRule := (sw*10 >= w*6 && sh <= 4+sw/30) || (sh*10 >= h*6 && sw <= 4+sh/30)
+		if !isRule {
+			unexplained += len(queue)
+			if unexplained >= minInk {
+				return false
+			}
+		}
+	}
+	return true
+}

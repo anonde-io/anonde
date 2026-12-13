@@ -317,6 +317,9 @@ func RedactPDFVisual(ctx context.Context, raw []byte, opts RedactPDFOptions) ([]
 					return nil, nil, fmt.Errorf("redact: visual detector on page %d: %w", i+1, derr)
 				}
 				for _, rect := range boxes {
+					if isPrintedTextBox(img, rect, p.Words, hOpts) {
+						continue
+					}
 					draw.Draw(canvas, rect.Intersect(canvas.Bounds()), filler, image.Point{}, draw.Src)
 				}
 			}

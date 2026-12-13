@@ -100,6 +100,15 @@ each such change is called out under a **Changed** or **Removed** heading.
   the benchmark corpora this removes 6 postal code findings; the 4 of them
   on labelled PII lie inside phone numbers that other findings still
   cover.
+- **Scanned PDFs: printed text that the signature detector takes for
+  handwriting is no longer boxed.** The signature detector model can
+  mistake a column of italic print, such as amounts set in italics, for a
+  signature, and its box hid the figures. A detector box is now skipped
+  when it holds dark ink and all of that ink lies either inside words OCR
+  reads as printed text (the same test the visual heuristic uses) or on
+  thin straight lines across most of the box, such as table rules. A box
+  with any other ink, even a short stroke beside a printed name, is kept,
+  and so is a box with no dark ink at all.
 
 ## [0.2.0] - 2026-11-19
 
