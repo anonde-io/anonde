@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"math"
 	"reflect"
 	"testing"
 )
@@ -104,6 +105,20 @@ func TestIsPrintedTextBox(t *testing.T) {
 			}
 		}
 	}
+	// A small initial, 18 pixels tall, standing on the skewed rule.
+	initialOnRule := func(img *image.Gray) {
+		for x := 220; x < 250; x++ {
+			fill(image.Rect(x, 145+(x%6)*2, x+2, 163), 0)(img)
+		}
+	}
+	// A wavy pen line: one thin stroke, 3 pixels thick in every column,
+	// rising and falling 30 pixels across the box.
+	wavyLine := func(img *image.Gray) {
+		for x := 110; x < 290; x++ {
+			y := 150 + int(15+15*math.Sin(float64(x)/20))
+			fill(image.Rect(x, y, x+1, y+3), 0)(img)
+		}
+	}
 	// A scribble no OCR word covers: short strokes up and down.
 	initial := func(img *image.Gray) {
 		for x := 120; x < 170; x++ {
@@ -122,6 +137,8 @@ func TestIsPrintedTextBox(t *testing.T) {
 		{"printed words and a broken rule", page(glyphs, brokenRule), printed, true},
 		{"printed words and an initial", page(glyphs, skewedRule, initial), printed, false},
 		{"printed words and a flat signature", page(glyphs, flatSignature), printed, false},
+		{"printed words and an initial on the rule", page(glyphs, skewedRule, initialOnRule), printed, false},
+		{"printed words and a wavy pen line", page(glyphs, wavyLine), printed, false},
 		{"ink no word covers", page(glyphs), nil, false},
 		{"words read with low confidence", page(glyphs), []OCRWord{
 			{Text: "Mxk", Left: 110, Top: 110, Width: 150, Heigh: 30, Conf: 20},
@@ -155,5 +172,28 @@ func TestDetectVisualPIIHeuristic_CapIsDeterministic(t *testing.T) {
 		if got := detectVisualPIIHeuristic(img, nil, defaultVisualOpts()); !reflect.DeepEqual(got, want) {
 			t.Fatalf("run %d: got %v, want %v", run, got, want)
 		}
+	}
+}
+
+// A table rule fills a row of tiles but hides nothing, so it gets no box;
+// a small initial written on the rule keeps one.
+func TestDetectVisualPIIHeuristic_TableRule(t *testing.T) {
+	page := func(initial bool) *image.Gray {
+		img := image.NewGray(image.Rect(0, 0, 1600, 1200))
+		draw.Draw(img, img.Bounds(), &image.Uniform{C: color.White}, image.Point{}, draw.Src)
+		draw.Draw(img, image.Rect(48, 100, 1552, 103), &image.Uniform{C: color.Black}, image.Point{}, draw.Src)
+		if initial { // a zigzag 20 pixels tall, touching the rule
+			for x := 600; x < 660; x++ {
+				y := 81 + (x%10)*2
+				draw.Draw(img, image.Rect(x, y, x+2, 101), &image.Uniform{C: color.Black}, image.Point{}, draw.Src)
+			}
+		}
+		return img
+	}
+	if boxes := detectVisualPIIHeuristic(page(false), nil, defaultVisualOpts()); len(boxes) != 0 {
+		t.Errorf("rule alone: got boxes %v, want none", boxes)
+	}
+	if boxes := detectVisualPIIHeuristic(page(true), nil, defaultVisualOpts()); len(boxes) == 0 {
+		t.Error("initial on the rule: got no box, want one")
 	}
 }

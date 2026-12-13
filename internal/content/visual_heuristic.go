@@ -315,9 +315,16 @@ func detectVisualPIIHeuristic(img image.Image, words []OCRWord, opts VisualHeuri
 		}
 		keep = keep[:opts.MaxBoxes]
 	}
-	rects := make([]image.Rectangle, len(keep))
-	for i, k := range keep {
-		rects[i] = k.rect
+	// A box whose ink is only table rules (and printed words) hides
+	// nothing; MinBoxHeight cannot catch it, because a box spans whole
+	// tiles. This runs after the cap so that dropping a box never lets
+	// another candidate in.
+	rects := make([]image.Rectangle, 0, len(keep))
+	for _, k := range keep {
+		if isPrintedTextBox(img, k.rect, words, opts) {
+			continue
+		}
+		rects = append(rects, k.rect)
 	}
 	return rects
 }
@@ -335,6 +342,30 @@ var ocrAmount = regexp.MustCompile(`^[€$£]?[-+−–]?(?:(?:\d{1,3}(?:\.\d{3}
 // brackets that OCR adds around a word are ignored.
 func isPrintedText(w OCRWord, confFloor float64) bool {
 	return w.Conf >= confFloor || ocrAmount.MatchString(strings.Trim(w.Text, "\"'|()"))
+}
+
+// strokeThickness returns how thick a stroke is at its thickest point:
+// the tallest column of a horizontal stroke, or the widest row of a
+// vertical one. pixels are indexes into a box w pixels wide.
+func strokeThickness(pixels []int, w int, horizontal bool) int {
+	lo, hi := map[int]int{}, map[int]int{}
+	for _, i := range pixels {
+		along, across := i%w, i/w
+		if !horizontal {
+			along, across = across, along
+		}
+		if v, ok := lo[along]; !ok || across < v {
+			lo[along] = across
+		}
+		if v, ok := hi[along]; !ok || across > v {
+			hi[along] = across
+		}
+	}
+	most := 0
+	for k, l := range lo {
+		most = max(most, hi[k]-l+1)
+	}
+	return most
 }
 
 func isDark(c color.Color, threshold uint8) bool {
@@ -391,10 +422,14 @@ func isPrintedTextBox(img image.Image, box image.Rectangle, words []OCRWord, opt
 
 	// Group what is left into strokes. Pixels join along a row or a column
 	// across gaps up to half a tile, since a scan breaks a thin rule into
-	// pieces. A stroke spanning most of the box and no thicker than a few
-	// pixels plus its skew (about 2 degrees) is a table rule. A flat
-	// signature is thicker than that, and anything else counts.
+	// pieces. A table rule spans most of the box, tilts no more than a
+	// scan skews (about 2 degrees), and is at most two thirds of a tile
+	// thick at every point along it, so a doubled rule still is one. An
+	// initial written on a long rule fits within the skew but makes the
+	// stroke as thick as the initial where they touch, so it counts; a
+	// wavy pen line is thin everywhere but tilts too far, and counts too.
 	gap := max(1, opts.TileSize/2)
+	thick := max(4, opts.TileSize*2/3)
 	unexplained := 0
 	queue := make([]int, 0, 64)
 	for i := range dark {
@@ -423,7 +458,8 @@ func isPrintedTextBox(img image.Image, box image.Rectangle, words []OCRWord, opt
 			}
 		}
 		sw, sh := maxX-minX+1, maxY-minY+1
-		isRule := (sw*10 >= w*6 && sh <= 4+sw/30) || (sh*10 >= h*6 && sw <= 4+sh/30)
+		isRule := (sw*10 >= w*6 && sh <= 4+sw/30 && strokeThickness(queue, w, true) <= thick) ||
+			(sh*10 >= h*6 && sw <= 4+sh/30 && strokeThickness(queue, w, false) <= thick)
 		if !isRule {
 			unexplained += len(queue)
 			if unexplained >= minInk {

@@ -141,6 +141,16 @@ each such change is called out under a **Changed** or **Removed** heading.
   cross a word of up to three characters with no digit, as long as it
   starts and ends on an amount. On the bench corpora this changes no
   finding.
+- **Scanned PDFs: no grey box over a table rule.** The visual heuristic
+  boxes ink that OCR did not read as words, to catch signatures and
+  stamps. A table rule fills a row of its tiles, so statements got boxes
+  over the lines between rows that hid nothing but cut through the
+  amounts printed next to them. A box whose ink is only printed words and
+  straight rules is now dropped. A rule counts as one only if it is thin
+  at every point along it and tilts no more than a scan skews, so an
+  initial written on a rule, or a wavy pen line, keeps its box. The same
+  check, made stricter in this way, decides when a signature-detector box
+  only covers printed text.
 
 ## [0.2.0] - 2026-11-19
 
