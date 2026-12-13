@@ -1,6 +1,9 @@
 package recognizers
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestSpanFilterDisabledIsNoOp confirms the zero value never rejects.
 func TestSpanFilterDisabledIsNoOp(t *testing.T) {
@@ -148,6 +151,51 @@ func TestMoneyGuardUniversal(t *testing.T) {
 				t.Errorf("money guard WRONGLY rejected bare %s %q (leak risk)", c.typ, c.s)
 			}
 		}
+	}
+}
+
+// TestMoneyGuardDropsPiecesOfAmounts covers ID / POSTAL_CODE spans that lie
+// inside money amounts with no currency marker, such as the cells of a
+// statement table. The span is marked with [ ] in text.
+func TestMoneyGuardDropsPiecesOfAmounts(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		typ  string
+		text string
+		want bool
+	}{
+		{"piece of an amount", "ID", "Hausmeister -[287],56", true},
+		{"thousands group of an amount", "ID", "Wartung -[4.038],72", true},
+		{"decimals of an amount", "POSTAL_CODE", "Nettomiete € 1.035,[72]", true},
+		{"across two table cells", "ID", "Beleuchtung -478,[82\n-478],82 2.452,1400", true},
+		{"whole amount", "ID", "Betrag [1.035,72]", true},
+		{"amount with currency symbol", "ID", "Summe €[1.035,72]", true},
+		{"unicode minus", "ID", "−[478],82", true},
+		{"point-decimal form", "ID", "Total [1,035].72 USD", true},
+		{"surface money rule still applies", "ID", "Miete [8.750 EUR]", true},
+
+		{"identifier with five decimals", "POSTAL_CODE", "Mieternummer [7731].20488", false},
+		{"key with four decimals", "POSTAL_CODE", "Schlüssel [72],1800", false},
+		{"span also on a non-amount word", "ID", "Ref [7731 -478],82", false},
+		{"register number", "ID", "HRB [151388]", false},
+		{"PO box", "POSTAL_CODE", "Postfach [10 64 25]", false},
+		{"creditor ID", "ID", "Gläubiger-ID: [DE60ZZZ00000255357]", false},
+		{"date", "ID", "am [12].05.2026", false},
+		{"not an ID or postal code", "PERSON", "Herr [478],82", false},
+	}
+	for _, c := range cases {
+		start := strings.Index(c.text, "[")
+		end := strings.Index(c.text, "]") - 1
+		text := strings.Replace(strings.Replace(c.text, "[", "", 1), "]", "", 1)
+		if got := MoneyGuardFilter().rejectSpan(c.typ, text, start, end); got != c.want {
+			t.Errorf("%s: rejectSpan(%s, %q) = %v, want %v", c.name, c.typ, text[start:end], got, c.want)
+		}
+	}
+
+	var off SpanFilterConfig
+	if off.rejectSpan("ID", "Hausmeister -287,56", 13, 16) {
+		t.Error("filter with MoneyGuard off dropped a piece of an amount")
 	}
 }
 

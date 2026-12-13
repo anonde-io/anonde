@@ -25,6 +25,7 @@ package recognizers
 import (
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // spanFilterFuzzyTypes is the set of name-like types the filter may reject on.
@@ -107,6 +108,13 @@ var (
 	// fragments) still match no shape and stay redacted. Universal — an
 	// amount is never PII whatever the label set; applied to ID/POSTAL_CODE.
 	reMoney = regexp.MustCompile(`^\s*(?:(?:EUR|USD|GBP|CHF|€|\$|£)\s*\d[\d.,]*|\d[\d.,]*\s*(?:EUR|USD|GBP|CHF|€|\$|£))\s*$`)
+
+	// One word that is an amount with exactly two decimals, in the
+	// comma-decimal form ("-1.035,72", "478,82") or the point-decimal form
+	// ("1,035.72"), with an optional sign and currency symbol. Exactly two
+	// decimals, so identifiers such as "7731.20488" or "72,1800" do not
+	// match. Used by withinAmounts on the words around a span.
+	reAmountWord = regexp.MustCompile(`^[€$£]?[-+−–]?(?:(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}|(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2})[€$£]?$`)
 
 	// Statute / code reference: "§ 29 ZPO", "§§ 330 ff. ZPO". A section sign
 	// anywhere, or a bare German-code abbreviation. Legal-only.
@@ -477,6 +485,41 @@ func ClinicalSpanFilter(extra ...string) SpanFilterConfig {
 // the unexported method directly.
 func (f SpanFilterConfig) Reject(entityType, surface string) bool {
 	return f.rejectSpanSurface(entityType, surface)
+}
+
+// rejectSpan reports whether the decoded span text[start:end] should be
+// dropped: rejectSpanSurface on its surface, and, with MoneyGuard on, an ID
+// or POSTAL_CODE span that lies inside money amounts. start and end are byte
+// offsets with start < end <= len(text).
+func (f SpanFilterConfig) rejectSpan(entityType, text string, start, end int) bool {
+	if f.rejectSpanSurface(entityType, text[start:end]) {
+		return true
+	}
+	return f.MoneyGuard && (entityType == "ID" || entityType == "POSTAL_CODE") &&
+		withinAmounts(text, start, end)
+}
+
+// withinAmounts reports whether every whitespace-separated word that
+// text[start:end] touches is a money amount (reAmountWord). NER models tag
+// pieces of amounts as IDs or postal codes: "287" out of "-287,56", or
+// "82\n-478" across two table cells "-478,82" and "-478,82". Such a piece
+// has no currency marker of its own, so reMoney does not match it.
+func withinAmounts(text string, start, end int) bool {
+	from := strings.LastIndexFunc(text[:start], unicode.IsSpace) + 1
+	to := len(text)
+	if i := strings.IndexFunc(text[end:], unicode.IsSpace); i >= 0 {
+		to = end + i
+	}
+	words := strings.Fields(text[from:to])
+	if len(words) == 0 {
+		return false
+	}
+	for _, w := range words {
+		if !reAmountWord.MatchString(w) {
+			return false
+		}
+	}
+	return true
 }
 
 // rejectSpanSurface reports whether a decoded (type, surface) span should be

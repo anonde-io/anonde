@@ -432,7 +432,7 @@ func (r *GLiNERFlatRecognizer) Analyze(ctx context.Context, text string, entitie
 			// Span post-filter: universal money guard + (opt-in) shape rules.
 			// No-op unless Active.
 			if r.cfg.SpanFilter.Active() && absStart >= 0 && absEnd <= len(text) && absStart < absEnd {
-				if r.cfg.SpanFilter.rejectSpanSurface(canonical, text[absStart:absEnd]) {
+				if r.cfg.SpanFilter.rejectSpan(canonical, text, absStart, absEnd) {
 					if GLiNERDebug {
 						debugLog("FlatAnalyze: shape-filter dropped %s %q\n", canonical, text[absStart:absEnd])
 					}

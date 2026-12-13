@@ -53,6 +53,19 @@ each such change is called out under a **Changed** or **Removed** heading.
   it, so a form label such as `Kontoinhaber:` stays on one line with the
   name it introduces. A label of two capitalised words on one line, such
   as `Grundsteuer Wohnungen`, can still be read as a name.
+- **Pieces of money amounts are no longer redacted as IDs or postal
+  codes.** The NER model sometimes tags part of an amount as an `ID` or
+  `POSTAL_CODE`: `287` out of `-287,56`, `72` out of `1.035,72`, or
+  `82 -478` across two table cells that read `-478,82`. The money guard
+  only recognised amounts with a currency marker on them, so in
+  statements and invoices, where the currency usually sits in the column
+  header, these pieces were boxed. An `ID` or `POSTAL_CODE` from the NER
+  model is now dropped when every word it touches is an amount with
+  exactly two decimals, such as `-1.035,72`, `478,82` or `1,035.72`.
+  Identifiers with any other number of decimals, such as `7731.20488`,
+  are not affected. Replaying the rule over the benchmark's saved NER
+  results drops 120 such findings on 7 of the 29 corpora, and no
+  labelled PII span loses coverage.
 
 ## [0.2.0] - 2026-11-19
 
