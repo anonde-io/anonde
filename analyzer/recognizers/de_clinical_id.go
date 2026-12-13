@@ -3,6 +3,9 @@ package recognizers
 import (
 	"context"
 	"regexp"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/anonde-io/anonde/analyzer"
 )
@@ -157,6 +160,21 @@ var (
 	deStandaloneCustomerIDRE = regexp.MustCompile(
 		`\b(?:KD|KDNR|KND|KU|KUNR|KN|VTR|VTRG|RG|BST|ORD)[-\s]?\d{6,12}\b`,
 	)
+
+	// A German compound ending in "nummer" or "-Nr." names an identifier:
+	// Mieternummer, Mieter-Nr., Objektnummer, Mitgliedsnummer. The value may
+	// continue after a dot in groups of three or more digits, as in
+	// "7731.20488"; shorter groups would take in a date or an amount.
+	// Capturing group 1 is the value.
+	deCompoundNumberLabelRE = regexp.MustCompile(
+		`\b[A-ZÄÖÜ][a-zäöüß]+(?:nummer|-Nr\b)[\s.:;,\t]*` +
+			`([A-Z]{0,4}-?\d[\dA-Z-]{1,14}(?:\.\d{3,})*)\b`,
+	)
+
+	// A bare group of digits right after a value: the value is the first
+	// group of a spaced number (a phone or account number), which other
+	// recognizers cover whole. A following date is not such a group.
+	deNextDigitGroupRE = regexp.MustCompile(`^[ \t]+\d+(?:\s|$)`)
 )
 
 // DEClinicalIDRecognizer is the concrete recognizer type.
@@ -269,6 +287,27 @@ func (r *DEClinicalIDRecognizer) Analyze(_ context.Context, text string, _ []str
 		})
 	}
 
+	// 6. Value after a "-nummer" / "-Nr." compound label. A value followed
+	// by another digit group is skipped: emitting only its first group
+	// could win the conflict against the whole phone or account number.
+	for _, m := range deCompoundNumberLabelRE.FindAllStringSubmatchIndex(text, -1) {
+		if deNextDigitGroupRE.MatchString(text[m[3]:]) {
+			continue
+		}
+		out = append(out, analyzer.RecognizerResult{
+			Start:          m[2],
+			End:            m[3],
+			Score:          0.85,
+			EntityType:     "ID",
+			RecognizerName: r.Name(),
+		})
+	}
+
+	// 7. Other copies of an ID found above. A letter footer or a table cell
+	// repeats the number without its label ("7731.20488 Max Muster" at the
+	// foot of every page); the same string is the same ID.
+	out = append(out, r.otherCopies(text, out)...)
+
 	// Within-recognizer dedupe. Pattern 1 (keyword-anchored) and pattern
 	// 4 (case-number) can both fire on the same start offset; e.g.
 	// "Az.: 10 Ls 296/22" produces the keyword anchor's "10" capture AND
@@ -277,6 +316,84 @@ func (r *DEClinicalIDRecognizer) Analyze(_ context.Context, text string, _ []str
 	// does this across recognizers; doing it here keeps the recognizer's
 	// own output clean and makes unit tests order-stable.
 	return dedupeOverlappingIDs(out), nil
+}
+
+// Values shorter than minRepeatedIDLen, or with fewer than minRepeatedIDDigits
+// digits, are not searched for elsewhere: a short number such as "7731"
+// recurs in a document by chance (an amount, a year, a house number).
+const (
+	minRepeatedIDLen    = 6
+	minRepeatedIDDigits = 5
+)
+
+// otherCopies returns a finding for every other occurrence, as a whole
+// token, of a value in found that is long enough to identify someone.
+func (r *DEClinicalIDRecognizer) otherCopies(text string, found []analyzer.RecognizerResult) []analyzer.RecognizerResult {
+	covered := make(map[int]bool, len(found))
+	values := make(map[string]bool)
+	for _, f := range found {
+		covered[f.Start] = true
+		v := text[f.Start:f.End]
+		if len(v) >= minRepeatedIDLen && countDigits(v) >= minRepeatedIDDigits {
+			values[v] = true
+		}
+	}
+	var out []analyzer.RecognizerResult
+	for v := range values {
+		for from := 0; ; {
+			i := strings.Index(text[from:], v)
+			if i < 0 {
+				break
+			}
+			start, end := from+i, from+i+len(v)
+			from = end
+			if covered[start] || !isWholeToken(text, start, end) {
+				continue
+			}
+			covered[start] = true
+			out = append(out, analyzer.RecognizerResult{
+				Start:          start,
+				End:            end,
+				Score:          0.80,
+				EntityType:     "ID",
+				RecognizerName: r.Name(),
+			})
+		}
+	}
+	return out
+}
+
+func countDigits(s string) int {
+	n := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] >= '0' && s[i] <= '9' {
+			n++
+		}
+	}
+	return n
+}
+
+// isWholeToken reports whether text[start:end] is not part of a longer
+// word or number: no letter or digit touches it, and no "." or "," joins
+// it to more digits ("7731.20488" inside "7731.20488.2").
+func isWholeToken(text string, start, end int) bool {
+	if prev, n := utf8.DecodeLastRuneInString(text[:start]); n > 0 {
+		if unicode.IsLetter(prev) || unicode.IsDigit(prev) {
+			return false
+		}
+		if (prev == '.' || prev == ',') && start-n > 0 && isASCIIDigit(text[start-n-1]) {
+			return false
+		}
+	}
+	if next, n := utf8.DecodeRuneInString(text[end:]); n > 0 {
+		if unicode.IsLetter(next) || unicode.IsDigit(next) {
+			return false
+		}
+		if (next == '.' || next == ',') && end+n < len(text) && isASCIIDigit(text[end+n]) {
+			return false
+		}
+	}
+	return true
 }
 
 // dedupeOverlappingIDs keeps the longest finding per overlapping cluster.

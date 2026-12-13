@@ -75,6 +75,22 @@ each such change is called out under a **Changed** or **Removed** heading.
   amount with exactly two decimals now counts as printed text whatever
   its confidence; quotes, bars and brackets OCR puts around it are
   ignored. The signature detector model still runs on those pages.
+- **German IDs after any "-nummer" or "-Nr." label are detected, and so
+  are other copies of an ID.** The ID recognizer knew only a fixed list of
+  labels such as `Kundennummer` and `Vertragsnummer`, so the value after
+  `Mieternummer:` or `Mieter-Nr.:` was missed, and a value stopped at its
+  first dot: `Vertragsnummer: 7731.20488` redacted only `7731`. A
+  capitalised German word ending in `nummer` or `-Nr.` now anchors the
+  value after it, and the value continues across a dot followed by three
+  or more digits. A value followed by a bare group of digits, such as the
+  first group of a spaced phone number, is left to the recognizers that
+  match the whole number. Once the recognizer finds an ID of at least six
+  characters with at least five digits, it also redacts the other copies
+  of that string in the same text, such as a tenant number printed again
+  without its label in every page footer. On the benchmark corpora the
+  new spans overlap 47 labelled PII spans that the saved production
+  results leave uncovered (44 in `ai4privacy_de`, 3 in `finance_de`), and
+  add 2 spans on unlabelled text.
 
 ## [0.2.0] - 2026-11-19
 

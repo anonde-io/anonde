@@ -53,6 +53,24 @@ func TestDEClinicalIDRecognizer(t *testing.T) {
 		{"Aktenzeichen", "Aktenzeichen: 25 VIII 24/22 vom", []string{"25 VIII 24/22"}},
 		{"Az with citation", "Beweis: Vorlage der Rechnung Nr. 4 VII 532/21 vom", []string{"4 VII 532/21"}},
 
+		// Compound "-nummer" / "-Nr." labels. A dotted value is one ID.
+		{"Mieternummer", "Ihre Mieternummer: 7731 / 20488 .", []string{"7731"}},
+		{"Mieter-Nr dotted", "Mieter-Nr.: 7731.20488\nMietanpassung", []string{"7731.20488"}},
+		{"Vertragsnummer dotted", "Vertragsnummer: 7731.20488\nMieterhöhung", []string{"7731.20488"}},
+		{"Objektnummer", "Objektnummer 77120-3 vom", []string{"77120-3"}},
+		{"dotted value stops before a date", "Mieter-Nr.: 7731 01.02.2027", []string{"7731"}},
+		{"spaced phone after a nummer label", "Telefonnummer: 040 123 456 78", nil},
+		{"nummer label without a value", "Ihre Mieternummer bitte angeben.", nil},
+
+		// A labelled value found again elsewhere without its label.
+		{"labelled value repeated in a footer",
+			"Mieter-Nr.: 7731.20488\nSeite 1\f7731.20488 Max Muster",
+			[]string{"7731.20488", "7731.20488"}},
+		{"labelled value repeated inside a longer number",
+			"Kundennummer: 9988776655\nRef 19988776655 und 9988776655.12", []string{"9988776655"}},
+		{"short labelled value is not searched for",
+			"Mieternummer: 7731 / 20488\nGrundstück: 7731 Musterweg", []string{"7731"}},
+
 		// Must NOT match; short standalone numbers, lab values, dates.
 		{"date should not match", "vom 12.05.2023 bis 24.06.2023", nil},
 		{"lab value", "Leukozyten 8700", nil},
