@@ -27,6 +27,12 @@ func TestDEStreetRecognizer(t *testing.T) {
 		{"Vorgang must not match", "Operativer Vorgang abgeschlossen.", nil},
 		{"Anstieg must not match", "Anstieg der Leukozyten.", nil},
 		{"Ohrring must not match", "Schmuck wie Ohrring entfernt.", nil},
+		// -damm, -wall and other endings need a house number.
+		{"compound damm", "Musterdamm 15 · 12345 Musterstadt", []string{"Musterdamm 15"}},
+		{"compound wall", "Glockenwall 19 - 12345 Musterstadt", []string{"Glockenwall 19"}},
+		{"compound ufer", "Am Hafen: Spreeufer 6", []string{"Spreeufer 6"}},
+		{"damm without a number", "Hämatom am Damm, Dammriss 2. Grades", nil},
+		{"wall with a year", "wie bei Steinwall 2005 beschrieben", nil},
 	}
 
 	for _, tc := range cases {

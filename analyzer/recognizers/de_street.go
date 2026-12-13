@@ -52,6 +52,17 @@ var (
 			`\s+\d{1,4}\s?[a-z]?\b`,
 	)
 
+	// -damm, -wall, -deich, -ufer, -stieg and -twiete end street names too
+	// (Ballindamm 15, Holstenwall 4, Schiffbauerdamm 6). They need a house
+	// number, since "Damm" alone is also the perineum in clinical text, and
+	// the number has at most three digits, so a surname with a year
+	// ("Steinwall 2005" in a citation) does not match.
+	deStreetCompoundShortNumberedRE = regexp.MustCompile(
+		`\b[A-ZÄÖÜ][a-zäöüß-]{2,30}` +
+			`(?:damm|wall|deich|ufer|stieg|twiete)` +
+			`\s+\d{1,3}\s?[a-z]?\b`,
+	)
+
 	// Separated, two-token: "Friesische Str. 21", "Rote Allee 5", etc.
 	deStreetSeparatedRE = regexp.MustCompile(
 		`\b[A-ZÄÖÜ][a-zäöüß-]{2,30}\s+` +
@@ -83,6 +94,7 @@ func NewDEStreetRecognizer() *PatternRecognizer {
 		[]namedPattern{
 			{re: deStreetCompoundRE, score: 0.80},
 			{re: deStreetCompoundNumberedRE, score: 0.82},
+			{re: deStreetCompoundShortNumberedRE, score: 0.82},
 			{re: deStreetSeparatedRE, score: 0.85},
 			{re: deStreetPrepNumberedRE, score: 0.80},
 		},

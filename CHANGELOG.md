@@ -109,6 +109,14 @@ each such change is called out under a **Changed** or **Removed** heading.
   thin straight lines across most of the box, such as table rules. A box
   with any other ink, even a short stroke beside a printed name, is kept,
   and so is a box with no dark ink at all.
+- **German street names ending in -damm, -wall, -deich, -ufer, -stieg or
+  -twiete are detected.** The street recognizer had no such endings, so
+  addresses such as `Ballindamm 15` or `Glockengießerwall 19` stayed in
+  the clear while the postal code and city next to them were redacted.
+  They now count as streets when a house number of up to three digits
+  follows, since "Damm" alone is also an anatomical term and a surname
+  followed by a year (`Steinwall 2005`) is not an address. On the
+  benchmark corpora this changes no finding.
 
 ## [0.2.0] - 2026-11-19
 
