@@ -26,6 +26,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // spanFilterFuzzyTypes is the set of name-like types the filter may reject on.
@@ -504,6 +505,10 @@ func (f SpanFilterConfig) rejectSpan(entityType, text string, start, end int) bo
 // pieces of amounts as IDs or postal codes: "287" out of "-287,56", or
 // "82\n-478" across two table cells "-478,82" and "-478,82". Such a piece
 // has no currency marker of its own, so reMoney does not match it.
+//
+// Between two amounts the span may also cross a short word with no digit,
+// such as the unit column in "0,00 M 1.035,72": such a word holds no digit
+// of an ID or postal code. The first and last words must be amounts.
 func withinAmounts(text string, start, end int) bool {
 	from := strings.LastIndexFunc(text[:start], unicode.IsSpace) + 1
 	to := len(text)
@@ -514,13 +519,22 @@ func withinAmounts(text string, start, end int) bool {
 	if len(words) == 0 {
 		return false
 	}
-	for _, w := range words {
-		if !reAmountWord.MatchString(w) {
+	last := len(words) - 1
+	for i, w := range words {
+		if reAmountWord.MatchString(w) {
+			continue
+		}
+		if i == 0 || i == last || utf8.RuneCountInString(w) > maxAmountUnitLen ||
+			strings.ContainsFunc(w, unicode.IsDigit) {
 			return false
 		}
 	}
 	return true
 }
+
+// maxAmountUnitLen is the longest word withinAmounts lets a span cross
+// between two amounts: a unit or currency column such as "M" or "EUR".
+const maxAmountUnitLen = 3
 
 // rejectSpanSurface reports whether a decoded (type, surface) span should be
 // dropped. Pure function of (config, type, surface) — the single decision

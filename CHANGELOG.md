@@ -133,6 +133,14 @@ each such change is called out under a **Changed** or **Removed** heading.
   The same document could then show a box over a table cell on one run
   and not on the next. Ties now go to the region that comes first on the
   page.
+- **Money amounts across a unit column stay visible.** The money guard
+  drops ID and postal-code spans that the NER model finds inside amounts,
+  but only when every word the span touches is an amount. A table row
+  such as `0,00 M 1.035,72` has a unit column between the amounts, so a
+  span across it was kept and both amounts were redacted. A span may now
+  cross a word of up to three characters with no digit, as long as it
+  starts and ends on an amount. On the bench corpora this changes no
+  finding.
 
 ## [0.2.0] - 2026-11-19
 
