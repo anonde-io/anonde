@@ -263,7 +263,11 @@ func detectVisualPIIHeuristic(img image.Image, words []OCRWord, opts VisualHeuri
 		area int
 	}
 	var keep []sized
-	for _, comp := range components {
+	// Visit components in label order, which is the page's scan order, so
+	// the cap below breaks ties between equal areas the same way on every
+	// run. Ranging over the map would make the kept boxes random.
+	for label := 1; label <= curLabel; label++ {
+		comp := components[label]
 		if len(comp) < opts.MinComponentTiles {
 			continue
 		}

@@ -126,6 +126,13 @@ each such change is called out under a **Changed** or **Removed** heading.
   `Einheit` as a unit of measure (`1 Einheit: 8–10 g Alkohol`). On the
   benchmark corpora it fires once, on a patient's home floor
   (`4. Etage`) that the gold labels do not mark.
+- **Scanned PDFs: the visual heuristic draws the same boxes on every
+  run.** When a page had more candidate regions than the heuristic's
+  limit of six boxes, it kept the smallest, but it collected the regions
+  from a Go map, so regions of equal size were kept or dropped at random.
+  The same document could then show a box over a table cell on one run
+  and not on the next. Ties now go to the region that comes first on the
+  page.
 
 ## [0.2.0] - 2026-11-19
 

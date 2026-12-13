@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"reflect"
 	"testing"
 )
 
@@ -134,5 +135,25 @@ func TestIsPrintedTextBox(t *testing.T) {
 				t.Errorf("isPrintedTextBox = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// With more candidate blobs than MaxBoxes and equal areas, the cap keeps
+// the first ones in scan order, on every run.
+func TestDetectVisualPIIHeuristic_CapIsDeterministic(t *testing.T) {
+	img := image.NewGray(image.Rect(0, 0, 960, 960))
+	draw.Draw(img, img.Bounds(), &image.Uniform{C: color.White}, image.Point{}, draw.Src)
+	var want []image.Rectangle
+	for i := 0; i < 9; i++ {
+		blob := image.Rect(48+(i%3)*288, 48+(i/3)*288, 48+(i%3)*288+72, 48+(i/3)*288+24)
+		draw.Draw(img, blob, &image.Uniform{C: color.Black}, image.Point{}, draw.Src)
+		if i < defaultVisualOpts().MaxBoxes {
+			want = append(want, blob)
+		}
+	}
+	for run := 0; run < 20; run++ {
+		if got := detectVisualPIIHeuristic(img, nil, defaultVisualOpts()); !reflect.DeepEqual(got, want) {
+			t.Fatalf("run %d: got %v, want %v", run, got, want)
+		}
 	}
 }
