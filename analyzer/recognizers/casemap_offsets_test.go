@@ -279,12 +279,39 @@ func TestEmailRecognizer_NoSpaceScriptsStayOutOfTheLocalPart(t *testing.T) {
 		{"メールアドレスはtaro.yamada@example.jpです", "taro.yamada@example.jp"},
 		{"ติดต่อสมชายที่somchai@example.co.th", "somchai@example.co.th"},
 		{"联系人：李雷 léi.li@exemple.fr", "léi.li@exemple.fr"},
+		{"サーバーadmin@example.jp", "admin@example.jp"},
+		{"ｻｰﾊﾞｰadmin@example.jp", "admin@example.jp"},
 	}
 
 	for _, tc := range cases {
 		got := casemapSurfaces(tc.text, casemapRun(t, rec, tc.text, "en"), "EMAIL_ADDRESS")
 		if len(got) != 1 || got[0] != tc.want {
 			t.Errorf("EmailRecognizer(%q) = %q, want [%q]", tc.text, got, tc.want)
+		}
+	}
+}
+
+// A recognizer of the parity_intl_b lane drops its finding when an address
+// in the same token overlaps it (intlbEmbedded, which uses emailRE). The
+// address it checks against is the ASCII one, so a phone number glued to a
+// non-ASCII local part is not dropped: "030 " is not part of any address and
+// would stay in clear.
+func TestEmailRE_IntlBKeepsAGluedPhoneNumber(t *testing.T) {
+	t.Parallel()
+	za := recognizers.NewZAPhoneRecognizer()
+	for _, text := range []string{
+		"Tel. 030 1234567-anna.müller@praxis.de",
+		"Tel. 030 1234567\u0301joerg@praxis.de",
+	} {
+		s := strings.Index(text, "030")
+		covered := false
+		for _, r := range casemapRun(t, za, text, "en") {
+			if r.Start <= s && r.End >= s+len("030 1234567") {
+				covered = true
+			}
+		}
+		if !covered {
+			t.Errorf("ZAPhoneRecognizer(%q): %q not covered", text, "030 1234567")
 		}
 	}
 }
@@ -342,6 +369,7 @@ func TestDEClinicalID_NumberLabelAnchors(t *testing.T) {
 		{"KVNR then count", recognizers.NewDEHealthInsuranceRecognizer(), "KVNR: Q482073155 2 Kinder", "Q482073155"},
 		{"RVNR then count", recognizers.NewDESocialSecurityRecognizer(), "RVNR 65170892W539 12 Beitragsjahre", "65170892W539"},
 		{"LANR then count", recognizers.NewDELANRRecognizer(), "LANR 381624501 2 Praxen", "381624501"},
+		{"RVNR grouped then count", recognizers.NewDESocialSecurityRecognizer(), "RVNR 65 170892 W 539 12 Jahre", "65 170892 W 539"},
 	}
 	for _, tc := range cases {
 		if l5 := casemapRun(t, tc.l5, tc.text, "de"); len(l5) != 0 {
@@ -378,6 +406,15 @@ func TestDEClinicalID_NumberLabelAnchors(t *testing.T) {
 		"BSNR (030) 1234567",
 		"KVNR folgt",
 		"Arztnummer (siehe oben) folgt",
+		// A description of the number, not the number.
+		"LANR (9-stellig)",
+		"KVNR (10 Stellen)",
+		"KVNR 2024 eingeführt",
+		`{"bsnr": 12}`,
+		// The head of a longer number that is not a full LANR/BSNR/KVNR/RVNR.
+		"BSNR 030-123 4567",
+		"LANR: 030-1234567 89",
+		"KVNR Q482073155-030 1234567",
 		"https://kasse.example.de/u?kvnr=Q482073155&geb=1",
 		"https://praxis.example.de/team#LANR=381624501",
 	} {

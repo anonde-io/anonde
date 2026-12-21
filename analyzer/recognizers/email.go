@@ -22,11 +22,13 @@ const emailASCIIPattern = `\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b`
 // and "-" of any script, and the top-level domain stays ASCII.
 //
 // The local part takes no letter, mark or digit of a script written without
-// spaces between words (Han, Hiragana, Katakana, Thai, Lao, Khmer, Myanmar):
-// there a run of letters before an address is the sentence in front of it,
-// as in "我的邮箱是abc@qq.com", not part of the address.
+// spaces between words (Han, Hiragana, Katakana, Thai, Lao, Khmer, Myanmar,
+// and the kana length and voicing marks U+30FC, U+FF70, U+FF9E, U+FF9F, which
+// Unicode files under the Common script): there a run of letters before an
+// address is the sentence in front of it, as in "我的邮箱是abc@qq.com", not
+// part of the address.
 var emailIntlPattern = func() string {
-	const noSpace = `\p{Han}\p{Hiragana}\p{Katakana}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}`
+	const noSpace = `\p{Han}\p{Hiragana}\p{Katakana}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}\x{30FC}\x{FF70}\x{FF9E}\x{FF9F}`
 	letter := `[^\P{L}` + noSpace + `]`
 	mark := `[^\P{M}` + noSpace + `]`
 	digit := `[^\P{N}` + noSpace + `]`
@@ -40,11 +42,12 @@ var (
 	emailASCIIRE = regexp.MustCompile(`(?i)` + emailASCIIPattern)
 	emailIntlRE  = regexp.MustCompile(`(?i)` + emailIntlPattern)
 
-	// emailRE is both patterns as one regex, for callers that need a single
-	// regex (parity_intl_b.go checks whether a finding overlaps an address
-	// in the same token). EmailRecognizer reports the merged matches of the
-	// two patterns instead, which cover at least as much.
-	emailRE = regexp.MustCompile(`(?i)` + emailIntlPattern + `|` + emailASCIIPattern)
+	// emailRE is the ASCII pattern alone, for parity_intl_b.go: it drops a
+	// finding of its own that overlaps an address in the same token, before
+	// the conflict resolver runs. A wider regex there would only drop more:
+	// "Tel. 030 1234567-anna.müller@praxis.de" would lose the phone number,
+	// and the e-mail span does not cover "030 ".
+	emailRE = emailASCIIRE
 )
 
 // EmailRecognizer detects EMAIL_ADDRESS entities. It reports the matches of
@@ -71,7 +74,7 @@ func NewEmailRecognizer() *EmailRecognizer {
 		"EmailRecognizer",
 		[]string{"EMAIL_ADDRESS"},
 		[]string{"*"},
-		[]namedPattern{{re: emailRE, score: 1.0}},
+		[]namedPattern{{re: emailASCIIRE, score: 1.0}}, // Analyze below replaces the pattern loop
 		[]string{"email", "e-mail", "mail", "address", "sender", "recipient"},
 	)}
 }
