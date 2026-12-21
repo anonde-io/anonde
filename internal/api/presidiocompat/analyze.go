@@ -8,13 +8,11 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/anonde-io/anonde/analyzer"
 	"github.com/anonde-io/anonde/internal/metrics"
@@ -471,18 +469,19 @@ func (c *conflictLog) replay(rec metrics.Recorder) {
 	}
 }
 
-// mergeFindings resolves overlapping findings with anonde's conflict
-// rules, then gives back every stretch of text an input finding covered
-// that no surviving finding covers. analyzer.RemoveConflicts drops a
-// partly overlapping loser whole; on its own that would leave the part
-// of the loser outside the winner in the clear. Each uncovered stretch
-// goes to the strongest loser that covers it (highest score, then
-// longest, then leftmost) and is returned as a finding of that loser
-// (its type, score and recognizer), trimmed of surrounding white space.
+// mergeFindings resolves overlapping findings with the engine's conflict
+// resolution (analyzer.RemoveConflictsWithCallback): the same type and
+// score decisions, and a loser is not dropped whole. Each stretch of a
+// loser that no surviving finding covers comes back as a finding of that
+// loser (its type, score and recognizer), and when several losers cover a
+// stretch it goes to the one the engine would pick, a UUID or coordinate
+// pair last. A stretch that is only white space is dropped. Each output is
+// then matched back to the input finding it came from, so its display
+// name, explanation and ad-hoc pattern are that input's.
 //
 // Invariant: the bytes covered by the output are a superset of the bytes
-// covered by the input (white space at the edges of a give-back aside).
-// It runs in O(n log n) and checks the request's budget as it goes.
+// covered by the input, except leftover stretches that are only white
+// space. It runs in O(n log n) and checks the request's budget.
 func mergeFindings(text string, in []finding, b *matchBudget, cb func(winner, loser analyzer.RecognizerResult)) ([]finding, error) {
 	if len(in) == 0 {
 		return nil, nil
@@ -491,54 +490,31 @@ func mergeFindings(text string, in []finding, b *matchBudget, cb func(winner, lo
 	for i, f := range in {
 		results[i] = f.res
 	}
-	kept := analyzer.RemoveConflictsWithCallback(results, cb)
+	resolved := analyzer.RemoveConflictsWithCallback(results, cb)
 	if err := b.spend(len(in)); err != nil {
 		return nil, err
 	}
 
-	// Match survivors back to their findings, by identity; equal results
-	// are interchangeable.
+	// Outputs equal to an input are that input (equal results are
+	// interchangeable); the rest are leftover stretches of a loser.
 	byKey := make(map[analyzer.RecognizerResult][]int, len(in))
 	for i, f := range in {
 		byKey[f.res] = append(byKey[f.res], i)
 	}
-	used := make([]bool, len(in))
-	out := make([]finding, 0, len(kept))
-	covered := make([][2]int, 0, len(kept))
-	for _, r := range kept {
-		idx := byKey[r]
-		if len(idx) == 0 {
-			continue // not reachable: RemoveConflicts returns its inputs
+	out := make([]finding, 0, len(resolved))
+	var pieces []analyzer.RecognizerResult
+	for _, r := range resolved {
+		if idx := byKey[r]; len(idx) > 0 {
+			byKey[r] = idx[1:]
+			out = append(out, in[idx[0]])
+			continue
 		}
-		used[idx[0]] = true
-		byKey[r] = idx[1:]
-		out = append(out, in[idx[0]])
-		covered = append(covered, [2]int{r.Start, r.End})
+		if onlySpace(text, r.Start, r.End) {
+			continue
+		}
+		pieces = append(pieces, r)
 	}
-	covered = unionSpans(covered)
-
-	// Losers, strongest first; rank is the index in this order.
-	var losers []int
-	for i := range in {
-		if !used[i] {
-			losers = append(losers, i)
-		}
-	}
-	sort.SliceStable(losers, func(a, b int) bool {
-		ra, rb := in[losers[a]].res, in[losers[b]].res
-		if ra.Score != rb.Score {
-			return ra.Score > rb.Score
-		}
-		if la, lb := ra.End-ra.Start, rb.End-rb.Start; la != lb {
-			return la > lb
-		}
-		return ra.Start < rb.Start
-	})
-	pieces, err := backfill(text, in, losers, covered, b)
-	if err != nil {
-		return nil, err
-	}
-	out = append(out, pieces...)
+	out = append(out, leftoverSources(in, pieces)...)
 	sort.SliceStable(out, func(a, b int) bool {
 		if out[a].res.Start != out[b].res.Start {
 			return out[a].res.Start < out[b].res.Start
@@ -548,126 +524,100 @@ func mergeFindings(text string, in []finding, b *matchBudget, cb func(winner, lo
 	return out, nil
 }
 
-// backfill sweeps the text once: between consecutive span boundaries,
-// a stretch no survivor covers goes to the strongest loser over it, and
-// consecutive stretches of one loser join into one piece.
-func backfill(text string, in []finding, losers []int, covered [][2]int, b *matchBudget) ([]finding, error) {
-	if len(losers) == 0 {
-		return nil, nil
+// leftoverSources returns a finding for each leftover stretch, copied from
+// the input it came from: among the inputs of the same type, score and
+// recognizer that contain the stretch, the longest, then the leftmost (the
+// engine's own order among such losers). Pieces of one kind never overlap,
+// so one sweep per kind, with a heap of the inputs open at each piece, finds
+// them all: O(n log n).
+func leftoverSources(in []finding, pieces []analyzer.RecognizerResult) []finding {
+	if len(pieces) == 0 {
+		return nil
 	}
-	points := make([]int, 0, 2*len(losers)+2*len(covered))
-	for _, li := range losers {
-		points = append(points, in[li].res.Start, in[li].res.End)
+	type kind struct {
+		entity, recognizer string
+		score              float64
 	}
-	for _, c := range covered {
-		points = append(points, c[0], c[1])
+	kindOf := func(r analyzer.RecognizerResult) kind { return kind{r.EntityType, r.RecognizerName, r.Score} }
+	inputs := make(map[kind][]int)
+	for i, f := range in {
+		inputs[kindOf(f.res)] = append(inputs[kindOf(f.res)], i)
 	}
-	sort.Ints(points)
-	points = slices.Compact(points)
-	byStart := make([]int, len(losers)) // ranks, by loser start
-	for i := range byStart {
-		byStart[i] = i
-	}
-	sort.Slice(byStart, func(a, c int) bool { return in[losers[byStart[a]]].res.Start < in[losers[byStart[c]]].res.Start })
-
-	var out []finding
-	active := &rankHeap{}
-	next, ci := 0, 0
-	run, runStart, runEnd := -1, 0, 0
-	flush := func() {
-		if run < 0 {
-			return
+	byKind := make(map[kind][]analyzer.RecognizerResult)
+	var order []kind
+	for _, p := range pieces {
+		k := kindOf(p)
+		if _, ok := byKind[k]; !ok {
+			order = append(order, k)
 		}
-		piece := trimSpaceSpan(text, [2]int{runStart, runEnd})
-		if piece[1] > piece[0] {
-			g := in[losers[run]]
-			g.res.Start, g.res.End = piece[0], piece[1]
+		byKind[k] = append(byKind[k], p)
+	}
+
+	out := make([]finding, 0, len(pieces))
+	for _, k := range order {
+		ps, idx := byKind[k], inputs[k]
+		sort.Slice(ps, func(a, b int) bool { return ps[a].Start < ps[b].Start })
+		sort.Slice(idx, func(a, b int) bool { return in[idx[a]].res.Start < in[idx[b]].res.Start })
+		open := &sourceHeap{in: in}
+		next := 0
+		for _, p := range ps {
+			for next < len(idx) && in[idx[next]].res.Start <= p.Start {
+				heap.Push(open, idx[next])
+				next++
+			}
+			// An input that ends before this piece cannot contain a later
+			// one either: pieces of one kind do not overlap.
+			for open.Len() > 0 && in[open.idx[0]].res.End < p.End {
+				heap.Pop(open)
+			}
+			var g finding
+			if open.Len() > 0 {
+				g = in[open.idx[0]]
+			} else {
+				// Not reachable: every stretch lies inside its loser. Keep
+				// the coverage anyway.
+				g = finding{display: p.RecognizerName, originalScore: p.Score}
+			}
+			g.res = p
 			g.backfill = true
 			out = append(out, g)
 		}
-		run = -1
-	}
-	for k := 0; k+1 < len(points); k++ {
-		if k%4096 == 4095 {
-			if err := b.spend(4096); err != nil {
-				return nil, err
-			}
-		}
-		lo, hi := points[k], points[k+1]
-		for next < len(byStart) && in[losers[byStart[next]]].res.Start <= lo {
-			heap.Push(active, byStart[next])
-			next++
-		}
-		for active.Len() > 0 && in[losers[(*active)[0]]].res.End <= lo {
-			heap.Pop(active)
-		}
-		for ci < len(covered) && covered[ci][1] <= lo {
-			ci++
-		}
-		owner := -1
-		if active.Len() > 0 && !(ci < len(covered) && covered[ci][0] <= lo) {
-			owner = (*active)[0]
-		}
-		if owner == run && runEnd == lo {
-			runEnd = hi
-			continue
-		}
-		flush()
-		if owner >= 0 {
-			run, runStart, runEnd = owner, lo, hi
-		}
-	}
-	flush()
-	return out, nil
-}
-
-// rankHeap is a min-heap of loser ranks (strongest first).
-type rankHeap []int
-
-func (h rankHeap) Len() int           { return len(h) }
-func (h rankHeap) Less(i, j int) bool { return h[i] < h[j] }
-func (h rankHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
-func (h *rankHeap) Push(x any)        { *h = append(*h, x.(int)) }
-func (h *rankHeap) Pop() any {
-	old := *h
-	x := old[len(old)-1]
-	*h = old[:len(old)-1]
-	return x
-}
-
-// unionSpans sorts spans and merges the ones that overlap or touch.
-func unionSpans(spans [][2]int) [][2]int {
-	sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
-	out := spans[:0]
-	for _, s := range spans {
-		if n := len(out); n > 0 && s[0] <= out[n-1][1] {
-			if s[1] > out[n-1][1] {
-				out[n-1][1] = s[1]
-			}
-			continue
-		}
-		out = append(out, s)
 	}
 	return out
 }
 
-// trimSpaceSpan narrows a span by the Unicode white space at its edges.
-func trimSpaceSpan(text string, s [2]int) [2]int {
-	for s[0] < s[1] {
-		r, size := utf8.DecodeRuneInString(text[s[0]:s[1]])
-		if !unicode.IsSpace(r) {
-			break
-		}
-		s[0] += size
+// sourceHeap holds indexes into in, longest span first, then leftmost.
+type sourceHeap struct {
+	in  []finding
+	idx []int
+}
+
+func (h *sourceHeap) Len() int { return len(h.idx) }
+func (h *sourceHeap) Less(i, j int) bool {
+	a, b := h.in[h.idx[i]].res, h.in[h.idx[j]].res
+	if la, lb := a.End-a.Start, b.End-b.Start; la != lb {
+		return la > lb
 	}
-	for s[0] < s[1] {
-		r, size := utf8.DecodeLastRuneInString(text[s[0]:s[1]])
-		if !unicode.IsSpace(r) {
-			break
-		}
-		s[1] -= size
+	if a.Start != b.Start {
+		return a.Start < b.Start
 	}
-	return s
+	return a.End < b.End
+}
+func (h *sourceHeap) Swap(i, j int) { h.idx[i], h.idx[j] = h.idx[j], h.idx[i] }
+func (h *sourceHeap) Push(x any)    { h.idx = append(h.idx, x.(int)) }
+func (h *sourceHeap) Pop() any {
+	x := h.idx[len(h.idx)-1]
+	h.idx = h.idx[:len(h.idx)-1]
+	return x
+}
+
+// onlySpace reports whether text[start:end] is all Unicode white space. A
+// span outside text is not.
+func onlySpace(text string, start, end int) bool {
+	if start < 0 || end > len(text) || start > end {
+		return false
+	}
+	return strings.TrimFunc(text[start:end], unicode.IsSpace) == ""
 }
 
 // conflictKind labels a finding for anonde_conflicts_resolved_total, as
