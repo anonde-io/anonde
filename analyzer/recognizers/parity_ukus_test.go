@@ -1,0 +1,184 @@
+package recognizers
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/anonde-io/anonde/analyzer"
+)
+
+// Shared helpers for the lane-L6 (UK + US) recognizer tests. Every ID in these
+// tests is synthetic: ABA numbers are generated from the checksum, driver
+// numbers are built field by field from INS57P's layout, and postcodes are
+// the format examples published in the UPU and ESFA sheets (postcodes name
+// delivery areas, not people).
+
+// ukusCase is one recognizer input. want lists the exact spans (as text) that
+// must be reported, in order; an empty want means "no finding".
+type ukusCase struct {
+	name  string
+	text  string
+	want  []string
+	score float64 // expected score of every reported span; 0 skips the check
+}
+
+func ukusRun(t *testing.T, r analyzer.EntityRecognizer, entity string, cases []ukusCase) {
+	t.Helper()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := r.Analyze(context.Background(), tc.text, nil, "en")
+			if err != nil {
+				t.Fatalf("analyze: %v", err)
+			}
+			var got []string
+			for _, f := range out {
+				if f.EntityType != entity {
+					t.Errorf("entity = %q, want %q", f.EntityType, entity)
+				}
+				if f.RecognizerName != r.Name() {
+					t.Errorf("recognizer name = %q, want %q", f.RecognizerName, r.Name())
+				}
+				if tc.score != 0 && f.Score != tc.score {
+					t.Errorf("score for %q = %v, want %v", tc.text[f.Start:f.End], f.Score, tc.score)
+				}
+				got = append(got, tc.text[f.Start:f.End])
+			}
+			if strings.Join(got, "|") != strings.Join(tc.want, "|") {
+				t.Fatalf("spans = %q, want %q (text %q)", got, tc.want, tc.text)
+			}
+		})
+	}
+}
+
+func TestParityUKUS_ConstructsAll(t *testing.T) {
+	recs := ParityUKUS()
+	if len(recs) != 11 {
+		t.Fatalf("ParityUKUS() returned %d recognizers, want 11", len(recs))
+	}
+	seen := map[string]bool{}
+	for _, r := range recs {
+		if seen[r.Name()] {
+			t.Errorf("duplicate Name() %q", r.Name())
+		}
+		seen[r.Name()] = true
+		if strings.HasSuffix(r.Name(), "NERRecognizer") {
+			t.Errorf("%s: pattern recognizer must not carry the NER name suffix", r.Name())
+		}
+		if len(r.SupportedEntities()) != 1 || len(r.SupportedLanguages()) == 0 {
+			t.Errorf("%s: entities %v languages %v", r.Name(), r.SupportedEntities(), r.SupportedLanguages())
+		}
+		// No engine context boost: scores are fixed so conflict winners are
+		// predictable (see ukusRecognizer).
+		if _, ok := r.(analyzer.ContextProvider); ok {
+			t.Errorf("%s implements ContextProvider; L6 scores are meant to be fixed", r.Name())
+		}
+	}
+}
+
+// TestUKUS_ScoresOnGrid guards the bench's silent-fallback canary, which
+// treats any score off the 0.05 grid as NER output.
+func TestUKUS_ScoresOnGrid(t *testing.T) {
+	for _, rec := range ParityUKUS() {
+		r := rec.(*ukusRecognizer)
+		for i, p := range r.patterns {
+			x := p.score * 20
+			if d := x - float64(int(x+0.5)); d > 1e-9 || d < -1e-9 {
+				t.Errorf("%s pattern %d: score %v is off the 0.05 grid", r.name, i, p.score)
+			}
+			if p.score < 0.3 || p.score > 1.0 {
+				t.Errorf("%s pattern %d: score %v outside [0.3, 1.0] (server threshold is 0.3)", r.name, i, p.score)
+			}
+		}
+	}
+}
+
+func TestUKUS_InURL(t *testing.T) {
+	cases := []struct {
+		text, sub string
+		want      bool
+	}{
+		{"see https://bank.example/routing/019174008 now", "019174008", true},
+		{"see www.example.com/a/019174008", "019174008", true},
+		{"routing number 019174008 now", "019174008", false},
+		{"routing:019174008", "019174008", false},
+	}
+	for _, tc := range cases {
+		s := strings.Index(tc.text, tc.sub)
+		if got := ukusInURL(tc.text, s, s+len(tc.sub)); got != tc.want {
+			t.Errorf("ukusInURL(%q, %q) = %v, want %v", tc.text, tc.sub, got, tc.want)
+		}
+	}
+}
+
+func TestUKUS_Fragment(t *testing.T) {
+	cases := []struct {
+		text, sub string
+		want      bool
+	}{
+		// Parts of longer tokens.
+		{"Telephone: +86 122527522", "122527522", true},
+		{"Telephone: 0080.918965549", "918965549", true},
+		{"tel 0034 613013445", "613013445", true},
+		{"call (0) 123456789", "123456789", true},
+		{"call +123456789", "123456789", true},
+		{"ID: XYZ123456789-01", "XYZ123456789", true},
+		{"file 123456789.pdf", "123456789", true},
+		{"ref 2024/123456789", "123456789", true},
+		{"ref XYZ-123456789", "123456789", true},
+		// Whole tokens.
+		{"Passport: 123456789", "123456789", false},
+		{"Passport: 123456789.", "123456789", false},
+		{"Passport (123456789)", "123456789", false},
+		{"routing 019174008 / 112975502", "112975502", false},
+		{"routing 019174008 / 112975502", "019174008", false},
+		{"Postcodes: DN55 1PT, DN55 1PU", "DN55 1PU", false},
+		{"passport 1234567 123456789", "123456789", false}, // 7-digit group is not a prefix
+		{"Nr2 123456789", "123456789", false},
+		{"Passport No.123456789", "123456789", false},
+		{"Passport no._123456789", "123456789", false},
+	}
+	for _, tc := range cases {
+		s := strings.Index(tc.text, tc.sub)
+		if got := ukusFragment(tc.text, s, s+len(tc.sub)); got != tc.want {
+			t.Errorf("ukusFragment(%q, %q) = %v, want %v", tc.text, tc.sub, got, tc.want)
+		}
+	}
+}
+
+func TestUKUS_ListGap(t *testing.T) {
+	for _, g := range []string{", ", ",", "; ", " / ", " & ", " and ", ", and ", " or ", " und ", " oder ", "\", \"", " "} {
+		if !ukusListGap(g) {
+			t.Errorf("ukusListGap(%q) = false, want true", g)
+		}
+	}
+	for _, g := range []string{"", "\n", ",\n", " then ", "and", " and", ",and ", " - ", ", see ", "         "} {
+		if ukusListGap(g) {
+			t.Errorf("ukusListGap(%q) = true, want false", g)
+		}
+	}
+}
+
+// TestUKUS_MultibyteOffsets checks spans land on the right bytes after
+// multi-byte runes (German umlauts, CJK) in the cue window and before the span.
+func TestUKUS_MultibyteOffsets(t *testing.T) {
+	cases := []struct {
+		r    analyzer.EntityRecognizer
+		text string
+		want string
+	}{
+		{NewUSABARoutingRecognizer(), "Überweisung, Größe egal, Routingnummer 019174008 ✓", "019174008"},
+		{NewUKDrivingLicenceRecognizer(), "Führerschein: WALKE803214JD9AB (Fahrerlaubnis)", "WALKE803214JD9AB"},
+		{NewUKPostcodeRecognizer(), "Anschrift: 東京 → London EC1A 1BB", "EC1A 1BB"},
+		{NewUKPassportRecognizer(), "Reisepass № 673293803", "673293803"},
+	}
+	for _, tc := range cases {
+		out, err := tc.r.Analyze(context.Background(), tc.text, nil, "de")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(out) != 1 || tc.text[out[0].Start:out[0].End] != tc.want {
+			t.Errorf("%s on %q: got %+v, want one span %q", tc.r.Name(), tc.text, out, tc.want)
+		}
+	}
+}
