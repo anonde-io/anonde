@@ -72,6 +72,12 @@ Presidio (https://github.com/data-privacy-stack/presidio)
       passport recognizers; some context word lists, in this and the other
       files above, follow Presidio's.
 
+  Text normalization, in analyzer/normalize.go
+    - The removed invisible characters and the full-width fold rules follow
+      Presidio's FullWidthAndInvisibleCharsNormalizer
+      (docs/analyzer/text_normalization.md), with the differences that file
+      documents. No code is reproduced.
+
   Presidio-compatible REST API, in internal/api/presidiocompat/
     - The request and response format of Presidio's analyzer and anonymizer
       REST API, and Presidio's error message texts (operators.go,

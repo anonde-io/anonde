@@ -22,10 +22,12 @@ community-maintained project at `data-privacy-stack/presidio`.
   before can now produce one. To turn a recognizer off, list its name
   under `disable` in a recognizer config file (see below); to turn
   normalization off, set `ANONDE_TEXT_NORMALIZATION=off`.
-- **New built-in recognizer names are taken.** A custom recognizer in an
-  `ANONDE_RECOGNIZERS_CONFIG` file may not use the name of a built-in
-  recognizer, and the server refuses to boot if one does. The names
-  added in this release:
+- **New built-in recognizer names.** Go library: a recognizer you register
+  with `Registry.Add` under one of these names now runs next to the
+  built-in one, and `Registry.Remove(name)` removes both. In the new
+  `ANONDE_RECOGNIZERS_CONFIG` file, a custom recognizer with the name of
+  a built-in is rejected and the server refuses to boot. The names added
+  in this release:
   `DEIDCardRecognizer`, `DEPassportRecognizer`,
   `DESocialSecurityRecognizer`, `DEHealthInsuranceRecognizer`,
   `DEVATIDRecognizer`, `DELANRRecognizer`, `DEBSNRRecognizer`,
@@ -99,9 +101,11 @@ community-maintained project at `data-privacy-stack/presidio`.
   custom findings under `CUSTOM`, so your type names never leave the
   host. Schema and examples: `docs/CONFIG.md`, `examples/config/`.
 - **51 new pattern recognizers, on by default** (127 in total). Entity
-  types use Presidio's names. A recognizer whose match is proven by a
-  checksum reports without context; the others need a context word
-  nearby. Per-recognizer rules: `docs/RECOGNIZERS.md`.
+  types use Presidio's names. To keep false positives down, most report
+  only next to a context word, even when the number passes its checksum;
+  `DE_ID_CARD`, `DE_SOCIAL_SECURITY`, `DE_HEALTH_INSURANCE` and
+  `ZA_ID_NUMBER` are among the few that need none. Per-recognizer rules:
+  `docs/RECOGNIZERS.md`.
   - Germany: `DE_ID_CARD`, `DE_PASSPORT`, `DE_SOCIAL_SECURITY`,
     `DE_HEALTH_INSURANCE`, `DE_VAT_ID`, `DE_LANR`, `DE_BSNR`,
     `DE_TAX_NUMBER`, `DE_KFZ`, `DE_HANDELSREGISTER`, `DE_FUEHRERSCHEIN`.

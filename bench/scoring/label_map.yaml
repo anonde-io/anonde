@@ -410,6 +410,8 @@ presidio:
   US_PRESCRIPTION_NUMBER: ID
   US_REFERRAL_NUMBER: ID
   US_PROVIDER_TAX_ID: ID
+  # Dropped, as in the anonde section, so both engines score UUIDs alike.
+  UUID: ~
 
 # Python sidecar GLiNER PII output (see bench/runners/gliner.py).
 # Already canonicalised at runner level; pass-through with anonde-style

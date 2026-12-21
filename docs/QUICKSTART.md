@@ -326,9 +326,10 @@ and Prometheus on `:9090`.
 The NER image runs offline once built; the ONNX model is baked into
 `/models` during build. No HuggingFace Hub calls at runtime.
 
-First request after a cold NER container is slow (5–30 s) because the
-ONNX session loads into memory on first inference. Subsequent calls are
-~10–100 ms each.
+The server loads the NER model at boot, when it verifies the backend.
+With a pool (`GLINER_POOL_SIZE` ≥ 2), set `WARMUP_ON_START=1` so every
+instance is loaded before traffic; otherwise the first requests that
+reach a cold instance can take 5–30 s. Warm calls take ~10–100 ms each.
 
 In-memory vault and store are cleared on each restart, so a token
 issued under one variant cannot be revealed after switching to the

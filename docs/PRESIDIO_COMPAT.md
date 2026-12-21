@@ -318,7 +318,7 @@ The country recognizers use Presidio's names directly (`UK_PASSPORT`,
 `ABA_ROUTING_NUMBER`, `SE_PERSONNUMMER`, `ZA_ID_NUMBER`, …; the full
 list is in
 [RECOGNIZERS.md](RECOGNIZERS.md#country-and-generic-recognizers-added-for-presidio-parity)),
-so they need no alias. Two emit anonde's generic types instead: UK and
+so they need no alias. Three recognizers emit anonde's generic types instead: UK and
 Canadian postcodes are `POSTAL_CODE` (covered by the aliases above), and
 South African phone numbers are `PHONE_NUMBER`. Presidio's
 `ZA_MOBILE_NUMBER` and `ZA_TELEPHONE_NUMBER` have no alias: `entities`

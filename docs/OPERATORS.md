@@ -141,9 +141,10 @@ listed in `findings`, but stays in the text verbatim, with no token and no
 vault entry. Logs and JSON payloads often carry thousands of request and
 object IDs, and tokenizing each one would fill the vault with low-value
 entries. To redact UUIDs, call the Go library with your own operator map.
-In the Go library nothing changes: `UUID` gets whatever operator the map
-assigns, and `DetectOnlyTypes: map[string]bool{"UUID": true}` reproduces
-the server's behaviour.
+In the Go library, `DefaultAnalyzerEngine()` now detects UUIDs too, and
+they get whatever operator the map assigns (with `"*": &operators.Replace{}`,
+a UUID becomes `<UUID>`). `DetectOnlyTypes: map[string]bool{"UUID": true}`
+reproduces the server's behaviour.
 
 ## Reversibility
 

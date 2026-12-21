@@ -60,7 +60,7 @@ anonde/
 
 ## Conflict resolution (the non-obvious part)
 
-When two findings overlap, `RemoveConflicts` decides which one labels the shared text. It keeps the highest-scoring span, **except** for entity types where NER is more reliable than heuristic patterns (PERSON, ORGANIZATION, LOCATION, AGE, PROFESSION, NRP). For those, an NER finding beats a pattern finding regardless of score.
+When two findings overlap, `RemoveConflicts` decides which one labels the shared text. It keeps the highest-scoring span, **except** when an NER finding and a pattern finding have the same type and it is one where NER is more reliable than heuristic patterns (PERSON, ORGANIZATION, LOCATION, AGE, PROFESSION, NRP). Then the NER finding wins regardless of score, unless the pattern span strictly contains it. Overlaps between different types are decided by score, after the exceptions below.
 
 Why: pattern recognizers like `DEAnomalyRecognizer` produce fixed scores (0.85); GLiNER produces sigmoid floats (0.4–0.85). Without this rule, patterns always won and the NER's contextual judgement was wasted.
 

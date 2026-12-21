@@ -28,7 +28,7 @@ For Kubernetes, see [Kubernetes (Helm)](#kubernetes-helm).
 - Bakes the GLiNER FP32 ONNX (`GLINER_ONNX_FILE=onnx/model.onnx`) and tokenizer, and the YOLOS signature model, into `/models/`, so startup needs no outbound network.
 - At boot the server verifies that the model loads and detects (fail-closed, see `ANONDE_ALLOW_NER_FALLBACK` below). The image does not set `WARMUP_ON_START`; set `WARMUP_ON_START=1` to also prime every pool instance before the first request.
 
-First request after a cold NER deploy is slow (5–30 s) because the ONNX session loads into memory on first inference. Subsequent calls are ~10–100 ms each.
+The boot verification runs the NER recognizer once, which loads its ONNX session before the server listens. With a pool (`GLINER_POOL_SIZE` ≥ 2), set `WARMUP_ON_START=1` so every instance is loaded before traffic; otherwise the first requests that reach a cold instance can take 5–30 s. Warm calls take ~10–100 ms each.
 
 In-memory vault and store are cleared on each redeploy, so a token issued under one variant cannot be revealed after switching to the other.
 
@@ -72,7 +72,7 @@ Each `GLiNERRecognizer` serialises its `Analyze()` calls on an internal mutex (t
 | `GLINER_POOL_SIZE` | 1 (single recognizer) | Integer ≥ 2 → builds an N-instance pool for the BASE recognizer (`gliner`) or the FLAT recognizer (`gliner-flat`). |
 | `WARMUP_ON_START` | unset | `1` fires a startup Analyze + pre-warms every pool instance in parallel, so the first user requests don't pay 5–30 s cold init per instance. |
 
-Memory cost is the binding constraint: about 900 MiB per FP32 BASE instance (measured on the 0.2.0 image) and ~1.4 GB per LARGE (flat) instance, on top of the server's own memory and the in-flight requests below. The Helm chart's [memory plan](../deploy/helm/anonde/README.md#sizing) adds these terms up, with factors measured on the 0.2.0 images; its formula works for any host.
+Memory cost is the binding constraint: about 900 MiB per FP32 BASE instance (measured on the 0.2.0 image; a LARGE flat instance needs more and was not measured), on top of the server's own memory and the in-flight requests below. The Helm chart's [memory plan](../deploy/helm/anonde/README.md#sizing) adds these terms up, with factors measured on the 0.2.0 images; its formula works for any host.
 
 ### HTTP concurrency budget
 
@@ -297,6 +297,7 @@ the `X-Anonde-Tenant` header or `?tenant=<id>`.
 | `mask_char` | `#` | Character used by the `mask` operator. |
 | `ocr_langs` | _(empty → server `ANONDE_OCR_LANGS`)_ | Tesseract languages, plus-separated. URL-encode as `eng%2Bdeu`. |
 | `entities` | _(empty → all)_ | Repeated; detector allow-list, e.g. `entities=PERSON&entities=LOCATION`. |
+| `allow_list` / `deny_list` | _(empty)_ | Repeated; the request allow and deny lists, as `options.allow_list` / `options.deny_list` on `/v1/anonymizations` ([QUICKSTART.md](QUICKSTART.md#8-allow-and-deny-lists)), applied to the text the PDF yields. |
 | `score_threshold` + `score_threshold_set` | analyzer default | Set both to override the boot-time score floor. `score_threshold_set` lets the wire format distinguish "field absent" from "field present and 0". |
 | `disable_ner` | `false` | Skip NER recognizers in the analyzer pipeline for this request. |
 | `dpi` | `200` | Visual-mode rasterisation DPI. |

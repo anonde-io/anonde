@@ -53,17 +53,23 @@ context word nearby decides whether they report.
 ## Country and generic recognizers added for Presidio parity
 
 Entity types use Presidio's `supported_entity` names, so a client written
-for Presidio gets the names it expects. Three exceptions reuse anonde's
-generic types: UK and Canadian postcodes emit `POSTAL_CODE`, and South
+for Presidio gets the names it expects. Three recognizers reuse anonde's
+generic types instead: UK and Canadian postcodes emit `POSTAL_CODE`, and South
 African phone numbers emit `PHONE_NUMBER`.
 
-Presidio ships its German and South African recognizers, and several of its
-UK and US ones, disabled. anonde turns all of these on. A recognizer whose
-match is proven by a published checksum reports without context; a
-format-only one, or one whose checksum source was not available from the
-issuing authority, reports only when one of its context words is nearby
-(the "Context word" column). Each recognizer's source file cites the
-specification its format and checksum come from.
+Presidio ships every country recognizer in this table disabled by default;
+anonde turns them all on. To keep false positives down, most of them report
+only when one of their context words is nearby, even when the number passes
+its checksum: one random number in ten or so passes a single check digit,
+so the checksum alone does not prove what the number is. Four identifier types report without context:
+`DE_ID_CARD` (10-character form with a valid check digit),
+`DE_SOCIAL_SECURITY`, `DE_HEALTH_INSURANCE` and `ZA_ID_NUMBER`. So do a few
+specific forms: `+27` / `0027` South African phone numbers, the separator
+form of `SE_PERSONNUMMER` in a Swedish (`sv`) request, and a Canadian postal
+code right after a province symbol; and the two generic types, `UUID` and
+`GEO_COORDINATES` (except a bare decimal pair). The "Context word" column
+has each rule. Each recognizer's source file cites the specification its
+format and checksum come from.
 
 | Recognizer | Entity | Validation | Context word |
 |---|---|---|---|
@@ -71,13 +77,13 @@ specification its format and checksum come from.
 | `DEPassportRecognizer` | `DE_PASSPORT` | as the ID card, plus the passport MRZ line | as the ID card; a number is a passport when a passport word is nearer than an ID-card word |
 | `DESocialSecurityRecognizer` | `DE_SOCIAL_SECURITY` | VKVV § 2 check digit | not needed |
 | `DEHealthInsuranceRecognizer` | `DE_HEALTH_INSURANCE` | KVNR check digit | not needed |
-| `DEVATIDRecognizer` | `DE_VAT_ID` | `DE` + 9 digits; the check digit only sets the score | always |
-| `DELANRRecognizer` | `DE_LANR` | LANR check digit | always (a bare 9-digit number) |
-| `DEBSNRRecognizer` | `DE_BSNR` | KV region code | always |
-| `DETaxNumberRecognizer` | `DE_TAX_NUMBER` | ELSTER printed and 13-digit formats | always |
-| `DEKFZRecognizer` | `DE_KFZ` | FZV plate format | always |
-| `DEHandelsregisterRecognizer` | `DE_HANDELSREGISTER` | `HRA` / `HRB` + number | always |
-| `DEFuehrerscheinRecognizer` | `DE_FUEHRERSCHEIN` | 11-character layout; the check digit raises the score | always |
+| `DEVATIDRecognizer` | `DE_VAT_ID` | `DE` + 9 digits; the check digit only sets the score | required |
+| `DELANRRecognizer` | `DE_LANR` | LANR check digit | required (a bare 9-digit number) |
+| `DEBSNRRecognizer` | `DE_BSNR` | KV region code | required |
+| `DETaxNumberRecognizer` | `DE_TAX_NUMBER` | ELSTER printed and 13-digit formats | required |
+| `DEKFZRecognizer` | `DE_KFZ` | FZV plate format | required |
+| `DEHandelsregisterRecognizer` | `DE_HANDELSREGISTER` | `HRA` / `HRB` + number | required |
+| `DEFuehrerscheinRecognizer` | `DE_FUEHRERSCHEIN` | 11-character layout; the check digit raises the score | required |
 | `UKPostcodeRecognizer` | `POSTAL_CODE` | UPU UK formats, upper case | an address or region word |
 | `UKVehicleRegistrationRecognizer` | `UK_VEHICLE_REGISTRATION` | DVLA current and legacy formats | a vehicle or registration word |
 | `UKPassportRecognizer` | `UK_PASSPORT` | 9 digits | a passport word |
@@ -89,32 +95,32 @@ specification its format and checksum come from.
 | `USPrescriptionNumberRecognizer` | `US_PRESCRIPTION_NUMBER` | digits, optional `RX-` prefix | a label, or the prefix and a cue word |
 | `USReferralNumberRecognizer` | `US_REFERRAL_NUMBER` | digits, optional `REF-` / `INF-` prefix | a label, or the prefix and a cue word |
 | `USProviderTaxIDRecognizer` | `US_PROVIDER_TAX_ID` | EIN format; without a label, a valid IRS prefix | a provider tax label, or a tax / TIN / EIN word |
-| `CASINRecognizer` | `CA_SIN` | Luhn | always |
+| `CASINRecognizer` | `CA_SIN` | Luhn | required |
 | `CAPostalCodeRecognizer` | `POSTAL_CODE` | Canada Post area letters | not needed right after a province symbol (`ON M5V 3L9`); otherwise a postal word |
-| `SEPersonnummerRecognizer` | `SE_PERSONNUMMER` | Luhn + a real birth date | not needed for the separator form in a Swedish (`sv`) request; otherwise always |
-| `SEOrganisationsnummerRecognizer` | `SE_ORGANISATIONSNUMMER` | Luhn | always |
-| `TRNationalIDRecognizer` | `TR_NATIONAL_ID` | both check digits | always |
-| `TRLicensePlateRecognizer` | `TR_LICENSE_PLATE` | province code + letter/digit groups | always |
-| `THTNINRecognizer` | `TH_TNIN` | mod-11 check digit | always |
-| `ESPassportRecognizer` | `ES_PASSPORT` | 3 letters + 6 digits (older: 2 + 6) | always |
-| `INGSTINRecognizer` | `IN_GSTIN` | state code, PAN shape, check character | always |
-| `KRBRNRecognizer` | `KR_BRN` | NTS number ranges; the check rule only sets the score | always |
-| `KRFRNRecognizer` | `KR_FRN` | real birth date, foreigner gender digit | always |
-| `KRDriverLicenseRecognizer` | `KR_DRIVER_LICENSE` | region code | always |
-| `KRPassportRecognizer` | `KR_PASSPORT` | passport type letter + number | always |
-| `NGNINRecognizer` | `NG_NIN` | 11 digits | always |
-| `NGVehicleRegistrationRecognizer` | `NG_VEHICLE_REGISTRATION` | current and pre-2011 plate formats | always |
-| `PHPassportRecognizer` | `PH_PASSPORT` | current and 2005-2016 formats | always |
-| `PHTINRecognizer` | `PH_TIN` | 9 digits + optional branch code | always |
-| `PHUMIDRecognizer` | `PH_UMID` | CRN format or 12 digits | always |
+| `SEPersonnummerRecognizer` | `SE_PERSONNUMMER` | Luhn + a real birth date | not needed for the separator form in a Swedish (`sv`) request; otherwise required |
+| `SEOrganisationsnummerRecognizer` | `SE_ORGANISATIONSNUMMER` | Luhn | required |
+| `TRNationalIDRecognizer` | `TR_NATIONAL_ID` | both check digits | required |
+| `TRLicensePlateRecognizer` | `TR_LICENSE_PLATE` | province code + letter/digit groups | required |
+| `THTNINRecognizer` | `TH_TNIN` | mod-11 check digit | required |
+| `ESPassportRecognizer` | `ES_PASSPORT` | 3 letters + 6 digits (older: 2 + 6) | required |
+| `INGSTINRecognizer` | `IN_GSTIN` | state code, PAN shape, check character | required |
+| `KRBRNRecognizer` | `KR_BRN` | NTS number ranges; the check rule only sets the score | required |
+| `KRFRNRecognizer` | `KR_FRN` | real birth date, foreigner gender digit | required |
+| `KRDriverLicenseRecognizer` | `KR_DRIVER_LICENSE` | region code | required |
+| `KRPassportRecognizer` | `KR_PASSPORT` | passport type letter + number | required |
+| `NGNINRecognizer` | `NG_NIN` | 11 digits | required |
+| `NGVehicleRegistrationRecognizer` | `NG_VEHICLE_REGISTRATION` | current and pre-2011 plate formats | required |
+| `PHPassportRecognizer` | `PH_PASSPORT` | current and 2005-2016 formats | required |
+| `PHTINRecognizer` | `PH_TIN` | 9 digits + optional branch code | required |
+| `PHUMIDRecognizer` | `PH_UMID` | CRN format or 12 digits | required |
 | `ZAIDNumberRecognizer` | `ZA_ID_NUMBER` | birth date, citizenship digit, Luhn | not needed |
-| `ZAPassportRecognizer` | `ZA_PASSPORT` | type letter + 8 digits | always |
-| `ZAIncomeTaxNumberRecognizer` | `ZA_INCOME_TAX_NUMBER` | leading digit + Luhn | always (a bare 10-digit number) |
-| `ZAVATNumberRecognizer` | `ZA_VAT_NUMBER` | 10 digits starting with 4 | always |
-| `ZADriverLicenseRecognizer` | `ZA_DRIVER_LICENSE` | 10-14 characters, at least one letter | always |
-| `ZACompanyRegistrationRecognizer` | `ZA_COMPANY_REGISTRATION` | `YYYY/NNNNNN/NN` and older forms | always |
-| `ZATrafficRegisterNumberRecognizer` | `ZA_TRAFFIC_REGISTER_NUMBER` | 13 digits that are not a valid ZA ID | always |
-| `ZALicensePlateRecognizer` | `ZA_LICENSE_PLATE` | provincial formats | always |
+| `ZAPassportRecognizer` | `ZA_PASSPORT` | type letter + 8 digits | required |
+| `ZAIncomeTaxNumberRecognizer` | `ZA_INCOME_TAX_NUMBER` | leading digit + Luhn | required (a bare 10-digit number) |
+| `ZAVATNumberRecognizer` | `ZA_VAT_NUMBER` | 10 digits starting with 4 | required |
+| `ZADriverLicenseRecognizer` | `ZA_DRIVER_LICENSE` | 10-14 characters, at least one letter | required |
+| `ZACompanyRegistrationRecognizer` | `ZA_COMPANY_REGISTRATION` | `YYYY/NNNNNN/NN` and older forms | required |
+| `ZATrafficRegisterNumberRecognizer` | `ZA_TRAFFIC_REGISTER_NUMBER` | 13 digits that are not a valid ZA ID | required |
+| `ZALicensePlateRecognizer` | `ZA_LICENSE_PLATE` | provincial formats | required |
 | `ZAPhoneRecognizer` | `PHONE_NUMBER` | ICASA numbering plan | not needed for `+27` / `0027` numbers; national forms need a phone word |
 | `UUIDRecognizer` | `UUID` | RFC 9562 version and variant digits; the nil and max UUIDs are not reported | not needed |
 | `GeoCoordinatesRecognizer` | `GEO_COORDINATES` | WGS 84 ranges, five notations (decimal, hemisphere, DMS, `geo:` URI, keyed lat/lon) | only for a bare decimal pair |
