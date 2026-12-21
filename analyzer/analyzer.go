@@ -119,9 +119,12 @@ type AnalysisConfig struct {
 	// like fixture emails.
 	AllowList []string
 	// DenyList forces findings for the given strings even if no recognizer
-	// fired. Matches are emitted with EntityType="DENY_LIST" and score 1.0.
-	// Use sparingly; for code-names / brand strings that must always be
-	// redacted regardless of recognizer coverage.
+	// fired. Matching is case-insensitive and by substring. Matches are
+	// emitted with EntityType="DENY_LIST" and score 1.0; occurrences that
+	// overlap or touch are emitted as one finding over their union. A term
+	// that is also on AllowList is not matched. Use sparingly; for code-names
+	// / brand strings that must always be redacted regardless of recognizer
+	// coverage.
 	DenyList []string
 
 	// ContextEnhancement overrides defaults for the context-keyword score
@@ -247,7 +250,7 @@ func NewAnalyzerEngine(registry *RecognizerRegistry) *AnalyzerEngine {
 //  4. Merge results.
 //  5. Apply context-keyword score boost (so a weak pattern hit can clear a
 //     score threshold when "phone:" / "ssn:" / etc. appears nearby).
-//  6. Apply DenyList (forced findings) and AllowList (drop false positives).
+//  6. Apply AllowList (drop false positives) and DenyList (forced findings).
 //  7. Filter below ScoreThreshold.
 //  8. Resolve span conflicts (keep highest score, then longest).
 //  9. Map offsets back through normalization and ANSI stripping to the
@@ -592,12 +595,15 @@ func refineFindings(text string, all []RecognizerResult, candidates []EntityReco
 		all = EnhanceWithContext(text, all, keywords, ctxCfg)
 	}
 
-	// 6. DenyList (forced redaction) and AllowList (drop false positives).
-	if len(denyList) > 0 {
-		all = append(all, scanDenyList(text, denyList)...)
-	}
+	// 6. AllowList (drop false positives), then DenyList (forced
+	// redaction). The deny scan skips a term that is also allowed, which is
+	// what the allow list did to such a term's hits when it ran second; a
+	// merged deny span is never dropped by the allow list.
 	if len(allowList) > 0 {
 		all = applyAllowList(text, all, allowList)
+	}
+	if len(denyList) > 0 {
+		all = append(all, scanDenyList(text, denyList, allowList)...)
 	}
 
 	// 7. ScoreThreshold filter.
@@ -645,56 +651,99 @@ func analyzeSourcePass(ctx context.Context, r EntityRecognizer, src string, cfg 
 	return res, true
 }
 
-// scanDenyList returns a finding for every case-insensitive occurrence of
-// any denylisted string in text, overlapping occurrences included, at byte
-// offsets into text. Each finding lands at score 1.0 and is tagged
-// DENY_LIST so callers can route it to a default operator. Matching is the
-// same as internal/content's DenyListMatcher: terms are trimmed and
-// lower-cased, duplicates dropped, and each is searched for as a substring
-// of the lower-cased text.
+// scanDenyList returns DENY_LIST findings (score 1.0, recognizer
+// DenyListScanner) that cover every case-insensitive occurrence of any
+// denylisted string in text, overlapping occurrences included, at byte
+// offsets into text. Terms are trimmed and lower-cased, duplicates dropped,
+// and each is searched for as a substring of the lower-cased text, as in
+// internal/content's DenyListMatcher. A term that is also on the allow list
+// (same comparison as applyAllowList) is not searched, so a term in both
+// lists is not redacted.
+//
+// Occurrences that overlap or touch are merged into one finding as they are
+// found: "aa" in "aaaa" is one finding over all four bytes, not three. The
+// covered bytes are the same, and memory grows with the number of separate
+// spans, not with the number of hits; a periodic run with a long term would
+// otherwise produce a finding per byte. There is deliberately no hit cap: a
+// cap would leave the occurrences past it in clear text.
 //
 // Lower-casing can change a rune's UTF-8 length ("ẞ" -> "ß", "İ" -> "i"),
 // so a hit's offsets in the lower-cased copy are mapped back to text through
 // lowerWithOffsets; used as they are, they drift after such a rune and the
 // finding covers the wrong bytes.
-func scanDenyList(text string, deny []string) []RecognizerResult {
+func scanDenyList(text string, deny, allow []string) []RecognizerResult {
 	if text == "" || len(deny) == 0 {
 		return nil
 	}
+	skip := make(map[string]struct{}, len(deny)+len(allow))
+	for _, a := range allow {
+		skip[strings.ToLower(strings.TrimSpace(a))] = struct{}{}
+	}
 	lower, m := lowerWithOffsets(text)
-	seen := make(map[string]struct{}, len(deny))
 	var out []RecognizerResult
+	emit := func(start, end int) {
+		s, e := m.span(start, end)
+		out = append(out, RecognizerResult{
+			Start:          s,
+			End:            e,
+			Score:          1.0,
+			EntityType:     "DENY_LIST",
+			RecognizerName: "DenyListScanner",
+		})
+	}
+	needles := 0
 	for _, raw := range deny {
 		needle := strings.ToLower(strings.TrimSpace(raw))
 		if needle == "" {
 			continue
 		}
-		if _, dup := seen[needle]; dup {
-			continue
+		if _, dup := skip[needle]; dup {
+			continue // a duplicate, or also allowed
 		}
-		seen[needle] = struct{}{}
+		skip[needle] = struct{}{}
+		needles++
+		runStart, runEnd := -1, -1 // the current merged run, in lower offsets
 		for from := 0; from < len(lower); {
 			i := strings.Index(lower[from:], needle)
 			if i < 0 {
 				break
 			}
 			pos := from + i
-			start, end := m.span(pos, pos+len(needle))
-			out = append(out, RecognizerResult{
-				Start:          start,
-				End:            end,
-				Score:          1.0,
-				EntityType:     "DENY_LIST",
-				RecognizerName: "DenyListScanner",
-			})
+			if runEnd >= pos {
+				runEnd = pos + len(needle) // overlaps or touches the run
+			} else {
+				if runEnd >= 0 {
+					emit(runStart, runEnd)
+				}
+				runStart, runEnd = pos, pos+len(needle)
+			}
 			// Advance one byte, not len(needle): "aa" occurs in "aaa" at 0
 			// and at 1, and skipping the second would leave the last "a" in
 			// clear text. lower and needle are valid UTF-8, so a match can
 			// only start on a rune boundary.
 			from = pos + 1
 		}
+		if runEnd >= 0 {
+			emit(runStart, runEnd)
+		}
 	}
-	return out
+	if needles < 2 || len(out) < 2 {
+		return out
+	}
+	// Runs of different terms can overlap or touch too.
+	sort.Slice(out, func(i, j int) bool { return out[i].Start < out[j].Start })
+	merged := out[:1]
+	for _, r := range out[1:] {
+		last := &merged[len(merged)-1]
+		if r.Start <= last.End {
+			if r.End > last.End {
+				last.End = r.End
+			}
+			continue
+		}
+		merged = append(merged, r)
+	}
+	return merged
 }
 
 // lowerEdit records that bytes [dst, dst+dstLen) of a lower-cased copy came

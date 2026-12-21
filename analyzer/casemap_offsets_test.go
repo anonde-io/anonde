@@ -64,7 +64,7 @@ func TestScanDenyList_ExactOffsetsAfterLengthChangingRunes(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := scanDenyList(tc.text, tc.deny)
+			got := scanDenyList(tc.text, tc.deny, nil)
 			for _, r := range got {
 				if r.Start < 0 || r.End > len(tc.text) || r.Start >= r.End {
 					t.Fatalf("hit [%d:%d] out of range for %q", r.Start, r.End, tc.text)
@@ -83,18 +83,19 @@ func TestScanDenyList_ExactOffsetsAfterLengthChangingRunes(t *testing.T) {
 	}
 }
 
-// Overlapping occurrences are all reported, as in internal/content's
-// DenyListMatcher: "aa" occurs in "aaa" at 0 and at 1, and reporting only the
-// first would leave the last "a" in clear text.
+// Overlapping occurrences are all covered, as in internal/content's
+// DenyListMatcher: "aa" occurs in "aaa" at 0 and at 1, and covering only the
+// first would leave the last "a" in clear text. They are reported as one
+// merged finding over both.
 func TestScanDenyList_OverlappingOccurrences(t *testing.T) {
 	t.Parallel()
-	got := scanDenyList("x aaa y", []string{"aa"})
-	if len(got) != 2 || got[0].Start != 2 || got[0].End != 4 || got[1].Start != 3 || got[1].End != 5 {
-		t.Fatalf("scanDenyList overlapping = %+v, want [2:4] and [3:5]", got)
+	got := scanDenyList("x aaa y", []string{"aa"}, nil)
+	if len(got) != 1 || got[0].Start != 2 || got[0].End != 5 {
+		t.Fatalf("scanDenyList overlapping = %+v, want one finding [2:5]", got)
 	}
-	got = scanDenyList("ẞ ababab", []string{"BAB"})
-	if s := spansOf("ẞ ababab", got); strings.Join(s, "|") != "bab|bab" {
-		t.Fatalf("overlapping after a shift = %q, want two \"bab\"", s)
+	got = scanDenyList("ẞ ababab", []string{"BAB"}, nil)
+	if s := spansOf("ẞ ababab", got); strings.Join(s, "|") != "babab" {
+		t.Fatalf("overlapping after a shift = %q, want \"babab\"", s)
 	}
 }
 
@@ -102,7 +103,7 @@ func TestScanDenyList_OverlappingOccurrences(t *testing.T) {
 // yields one hit per occurrence, not one per entry.
 func TestScanDenyList_DuplicateTermsReportOnce(t *testing.T) {
 	t.Parallel()
-	got := scanDenyList("codename STARFLEET", []string{"starfleet", " STARFLEET ", "StarFleet"})
+	got := scanDenyList("codename STARFLEET", []string{"starfleet", " STARFLEET ", "StarFleet"}, nil)
 	if len(got) != 1 {
 		t.Fatalf("got %d hits, want 1: %+v", len(got), got)
 	}
