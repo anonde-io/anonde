@@ -100,6 +100,11 @@ type ServiceClient interface {
 	// needs no tenant_id. The analyzer runs exactly as it does for
 	// CreateAnonymization (same segmenting, sanitising, deny_list merge and
 	// adjacent same-type merge), so both endpoints detect the same spans.
+	// One exception: in JSON, AnalyzeContent also reports string values that
+	// a later duplicate key shadows. CreateAnonymization drops those values
+	// from its output (JSON keeps the last one), but they are still in the
+	// submitted content. Object keys are not analyzed, as in
+	// CreateAnonymization.
 	//
 	// Offsets are byte offsets into the submitted content and, unlike the
 	// general caveat on Finding, they are EXACT: they are mapped back
@@ -336,6 +341,11 @@ type ServiceServer interface {
 	// needs no tenant_id. The analyzer runs exactly as it does for
 	// CreateAnonymization (same segmenting, sanitising, deny_list merge and
 	// adjacent same-type merge), so both endpoints detect the same spans.
+	// One exception: in JSON, AnalyzeContent also reports string values that
+	// a later duplicate key shadows. CreateAnonymization drops those values
+	// from its output (JSON keeps the last one), but they are still in the
+	// submitted content. Object keys are not analyzed, as in
+	// CreateAnonymization.
 	//
 	// Offsets are byte offsets into the submitted content and, unlike the
 	// general caveat on Finding, they are EXACT: they are mapped back

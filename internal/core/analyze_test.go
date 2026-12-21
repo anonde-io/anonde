@@ -688,3 +688,79 @@ func TestListEntities_DefaultEngineCoversEveryRegisteredType(t *testing.T) {
 		t.Fatalf("default engine should list EMAIL_ADDRESS, got %+v", cat.Entities)
 	}
 }
+
+// TestLines_CallbackErrorDoesNotFallBackToText: in logs and ndjson, an
+// error raised while analyzing a JSON line's values (here the deny-list
+// nesting limit) fails the request. Re-running that line as text would
+// leave the email hidden by the \u0040 escape in the output and drop the
+// token already minted for it.
+func TestLines_CallbackErrorDoesNotFallBackToText(t *testing.T) {
+	line := `{"e":"alice\u0040example.com","x":"` + strings.Repeat(`\u001b[`, 14) + "1m" + strings.Repeat("1m", 13) + `ok"}`
+	for _, format := range []string{"logs", "ndjson"} {
+		vault := newTestVault()
+		svc := NewService(anonde.DefaultAnalyzerEngine(), anonde.DefaultAnonymizerEngine(), vault, newTestStore(), allowAllPolicy{}, metrics.NewNoop())
+		doc := line + "\n"
+		resp, err := svc.Ingest(context.Background(), IngestRequest{TenantID: "t", ContentFormat: format, Language: "en", Content: doc, DenyList: []string{"zzz"}})
+		if !errors.Is(err, content.ErrDenyListNestedEscapes) {
+			out := ""
+			if resp != nil {
+				out = resp.AnonymizedContent
+			}
+			t.Fatalf("%s Ingest err = %v (output %q), want ErrDenyListNestedEscapes", format, err, out)
+		}
+		if strings.Contains(err.Error(), "not valid JSON") {
+			t.Fatalf("%s: a callback error was reported as a JSON parse error: %v", format, err)
+		}
+		if left := vaultKeySet(vault); len(left) != 0 {
+			t.Fatalf("%s: failed ingest left %d vault entries behind: %v", format, len(left), left)
+		}
+		if _, err := svc.Synthesize(context.Background(), SynthesizeRequest{ContentFormat: format, Language: "en", Content: doc, DenyList: []string{"zzz"}}); !errors.Is(err, content.ErrDenyListNestedEscapes) {
+			t.Fatalf("%s Synthesize err = %v, want ErrDenyListNestedEscapes", format, err)
+		}
+		if _, err := svc.Analyze(context.Background(), AnalyzeRequest{ContentFormat: format, Language: "en", Content: doc, DenyList: []string{"zzz"}}); !errors.Is(err, content.ErrDenyListNestedEscapes) {
+			t.Fatalf("%s Analyze err = %v, want ErrDenyListNestedEscapes", format, err)
+		}
+	}
+
+	// A logs line that only looks like JSON still falls back to text.
+	svc := newListsTestService()
+	resp, err := svc.Ingest(context.Background(), IngestRequest{TenantID: "t", ContentFormat: "logs", Language: "en", Content: "{not json alice@example.com\n"})
+	if err != nil {
+		t.Fatalf("logs fallback: %v", err)
+	}
+	if strings.Contains(resp.AnonymizedContent, "alice@example.com") {
+		t.Fatalf("logs fallback left the email in place: %q", resp.AnonymizedContent)
+	}
+}
+
+// TestAnalyze_SeesValuesShadowedByDuplicateKeys: JSON keeps the last
+// value of a duplicate key, but the earlier value is still in the
+// submitted bytes, so Analyze reports it with its exact span.
+func TestAnalyze_SeesValuesShadowedByDuplicateKeys(t *testing.T) {
+	svc := newListsTestService()
+	cases := []struct {
+		format, doc string
+		want        []string
+	}{
+		{"json", `{"level":"info","user":"alice@example.com","user":"bob@example.com"}`, []string{"alice@example.com", "bob@example.com"}},
+		{"json", `{"email":"alice@example.com","email":"x"}`, []string{"alice@example.com"}},
+		{"json", `{"a":{"m":["alice\u0040example.com"]},"a":1}`, []string{`alice\u0040example.com`}},
+		{"ndjson", `{"u":"alice@example.com","u":"bob@example.com"}` + "\n", []string{"alice@example.com", "bob@example.com"}},
+		{"logs", "INFO start\n" + `{"u":"alice@example.com","u":"x"}` + "\n", []string{"alice@example.com"}},
+	}
+	for _, tc := range cases {
+		resp, err := svc.Analyze(context.Background(), AnalyzeRequest{Content: tc.doc, ContentFormat: tc.format, Language: "en"})
+		if err != nil {
+			t.Fatalf("%s %q: %v", tc.format, tc.doc, err)
+		}
+		var got []string
+		for _, f := range resp.Findings {
+			if f.EntityType == "EMAIL_ADDRESS" {
+				got = append(got, tc.doc[f.Start:f.End])
+			}
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("%s %q: email spans = %q, want %q", tc.format, tc.doc, got, tc.want)
+		}
+	}
+}

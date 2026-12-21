@@ -19,7 +19,7 @@
   "paths": {
     "/v1/analyses": {
       "post": {
-        "summary": "AnalyzeContent runs detection only: it returns the PII findings for\nthe submitted content and anonymizes nothing. It never reads or writes\nthe vault or the anonymization store and never mints tokens, so it\nneeds no tenant_id. The analyzer runs exactly as it does for\nCreateAnonymization (same segmenting, sanitising, deny_list merge and\nadjacent same-type merge), so both endpoints detect the same spans.",
+        "summary": "AnalyzeContent runs detection only: it returns the PII findings for\nthe submitted content and anonymizes nothing. It never reads or writes\nthe vault or the anonymization store and never mints tokens, so it\nneeds no tenant_id. The analyzer runs exactly as it does for\nCreateAnonymization (same segmenting, sanitising, deny_list merge and\nadjacent same-type merge), so both endpoints detect the same spans.\nOne exception: in JSON, AnalyzeContent also reports string values that\na later duplicate key shadows. CreateAnonymization drops those values\nfrom its output (JSON keeps the last one), but they are still in the\nsubmitted content. Object keys are not analyzed, as in\nCreateAnonymization.",
         "description": "Offsets are byte offsets into the submitted content and, unlike the\ngeneral caveat on Finding, they are EXACT: they are mapped back\nthrough JSON string escapes, ANSI escape sequences, UTF-8 repair and\nthe per-line split. A span that starts or ends inside an escape is\nwidened to cover the whole escape, so slicing the submitted content\nby [start, end) always covers the detected text.\n\nREST: POST /v1/analyses",
         "operationId": "Service_AnalyzeContent",
         "responses": {

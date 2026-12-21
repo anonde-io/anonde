@@ -163,16 +163,17 @@ func (s *Service) Analyze(ctx context.Context, req AnalyzeRequest) (_ *AnalyzeRe
 		return nil
 	}
 	// jsonLeaves analyzes every string leaf of doc, a JSON document whose
-	// own offsets map to req.Content through docChain.
+	// own offsets map to req.Content through docChain. It includes values
+	// a later duplicate key shadows: Ingest drops those from its output,
+	// but they are still in the submitted bytes the caller asked about.
 	jsonLeaves := func(doc string, docChain content.OffsetChain) error {
-		_, err := content.TransformJSONStringLeavesAt(doc, func(value string, leafBase int) (string, error) {
+		return content.VisitAllJSONStringLeaves(doc, func(value string, leafBase int) error {
 			decoded, leafMap, err := content.DecodeJSONStringMapped(doc, leafBase)
 			if err != nil || decoded != value {
-				return "", fmt.Errorf("analyze content: cannot map offsets of JSON string at byte %d", leafBase)
+				return fmt.Errorf("analyze content: cannot map offsets of JSON string at byte %d", leafBase)
 			}
-			return value, analyzeValue(value, append(content.OffsetChain{leafMap}, docChain...))
+			return analyzeValue(value, append(content.OffsetChain{leafMap}, docChain...))
 		})
-		return err
 	}
 	// lineChain recovers the raw line TransformLinesAt cleaned and returns
 	// the map from the cleaned line back to req.Content.
