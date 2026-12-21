@@ -101,7 +101,10 @@ func (e *AnonymizerEngine) Anonymize(text string, results []analyzer.RecognizerR
 		}
 		return sorted[i].Score > sorted[j].Score
 	})
-	sorted = analyzer.RemoveConflicts(sorted)
+	// The text-aware resolver drops a loser's leftover stretch with no
+	// letter or digit, so a lone "\n" between two findings is not replaced
+	// and the line break survives.
+	sorted = analyzer.RemoveConflictsInText(text, sorted)
 	sorted = MergeAdjacentSameType(sorted, text)
 
 	// RemoveConflicts + MergeAdjacentSameType leave `sorted` non-overlapping;
