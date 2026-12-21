@@ -8,11 +8,11 @@ import (
 
 func TestSEPersonnummerRecognizer(t *testing.T) {
 	rec := recognizers.NewSEPersonnummerRecognizer()
-	d := intlaTestLuhn("811228987")        // 1981-12-28, synthetic
+	d := intlaTestLuhn("730417562")        // 1973-04-17, made up
 	coord := intlaTestLuhn("850769123")    // samordningsnummer: day 09 + 60
 	leap := intlaTestLuhn("000229123")     // Feb 29, year 00
 	noLeap := intlaTestLuhn("010229123")   // Feb 29, year 01: not a date
-	badMonth := intlaTestLuhn("811328987") // month 13
+	badMonth := intlaTestLuhn("731317562") // month 13
 	sep := d[:6] + "-" + d[6:]
 	// Under Swedish the separator-written form needs no keyword.
 	intlaTestRunIn(t, rec, "sv", []intlaTestCase{

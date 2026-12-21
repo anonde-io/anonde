@@ -204,8 +204,8 @@ func TestParityIntlA_ScoresOnGrid(t *testing.T) {
 	texts := []string{
 		"SIN: " + intlaTestLuhn("71234567"),
 		"Toronto ON M5V 3L9", "postal code: M5V 3L9",
-		"Kund " + intlaTestLuhn("811228987")[:6] + "-" + intlaTestLuhn("811228987")[6:],
-		"personnummer " + intlaTestLuhn("811228987"),
+		"Kund " + intlaTestLuhn("730417562")[:6] + "-" + intlaTestLuhn("730417562")[6:],
+		"personnummer " + intlaTestLuhn("730417562"),
 		"orgnr " + intlaTestLuhn("556123456"),
 		"TCKN " + intlaTestTCKN("234567891"),
 		"plaka 34 ABC 123",
@@ -255,7 +255,7 @@ func TestParityIntlA_ContextWindow(t *testing.T) {
 // recognizer already claims; it does outscore format-only overlaps.
 func TestParityIntlA_EngineOverlaps(t *testing.T) {
 	eng := anonde.DefaultAnalyzerEngine()
-	pnr := intlaTestLuhn("811228987")
+	pnr := intlaTestLuhn("730417562")
 	cases := []struct {
 		name, text, span, want string
 	}{
@@ -316,7 +316,7 @@ func TestParityIntlA_EngineOverlaps(t *testing.T) {
 // after multi-byte text (umlauts, CJK, emoji, Thai) in the full engine.
 func TestParityIntlA_EngineMultibyteOffsets(t *testing.T) {
 	eng := anonde.DefaultAnalyzerEngine()
-	pnr := intlaTestLuhn("811228987")
+	pnr := intlaTestLuhn("730417562")
 	tnin := intlaTestTNIN("310100123456")
 	gstin := intlaTestGSTIN("27ABCPK1234F1Z")
 	cases := []struct{ text, id, want string }{
