@@ -78,9 +78,9 @@ func TestParseRecognizers_Valid(t *testing.T) {
 	}
 }
 
-// TestParseRecognizers_EmptyLists: the Helm chart's default content is
-// "version: 1" plus an empty recognizers list. It must load and change
-// nothing.
+// TestParseRecognizers_EmptyLists: a file with only a version, or with
+// empty lists, is valid and changes nothing (the minimal content for a
+// mounted config such as the Helm chart's).
 func TestParseRecognizers_EmptyLists(t *testing.T) {
 	for _, src := range []string{"version: 1\n", "version: 1\nrecognizers: []\n", "version: 1\nrecognizers: []\ndisable: []\n"} {
 		cfg := mustParse(t, src)

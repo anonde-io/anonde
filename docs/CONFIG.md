@@ -24,7 +24,7 @@ mkdir -p anonde-config
 cat > anonde-config/recognizers.yaml <<'EOF'
 version: 1
 recognizers:
-  - name: EmployeeIDRecognizer
+  - name: Acme employee ID
     supported_entity: EMPLOYEE_ID
     supported_language: "*"
     patterns:
@@ -47,7 +47,7 @@ docker run --rm -p 8081:8080 \
 The boot log says what was applied:
 
 ```text
-recognizers config /etc/anonde/recognizers/recognizers.yaml: added 1 custom recognizer(s) [EmployeeIDRecognizer], disabled 0 built-in(s) []
+recognizers config /etc/anonde/recognizers/recognizers.yaml: added 1 custom recognizer(s) ["Acme employee ID"], disabled 0 built-in(s) []
 ```
 
 Your entity type is now detected and tokenized like any built-in one:
@@ -59,7 +59,7 @@ curl -sS -X POST http://localhost:8081/v1/anonymizations \
 ```
 
 ```json
-{"tenant_id":"demo", "id":"anon_a112204fa6528577", "anonymized_content":"Badge <EMPLOYEE_ID_DEMO_000001> was used at gate 4.", "detected_entity_size":1, "findings":[{"start":6, "end":16, "score":0.9, "entity_type":"EMPLOYEE_ID", "recognizer_name":"EmployeeIDRecognizer"}], "tokens":[{"token":"<EMPLOYEE_ID_DEMO_000001>", "entity_type":"EMPLOYEE_ID", "start":6, "end":16}]}
+{"tenant_id":"demo", "id":"anon_6241d48d7c244add", "anonymized_content":"Badge <EMPLOYEE_ID_DEMO_000001> was used at gate 4.", "detected_entity_size":1, "findings":[{"start":6, "end":16, "score":0.9, "entity_type":"EMPLOYEE_ID", "recognizer_name":"Acme employee ID"}], "tokens":[{"token":"<EMPLOYEE_ID_DEMO_000001>", "entity_type":"EMPLOYEE_ID", "start":6, "end":16}]}
 ```
 
 The file is read at boot only. To change it, edit the file and restart
@@ -80,13 +80,14 @@ at `/etc/anonde/recognizers` and sets the variable.
 
 ## Schema reference
 
-A complete file using every key:
+A complete file using every key (the `disable` entry is commented out;
+see [Turning built-in recognizers off](#turning-built-in-recognizers-off)):
 
 ```yaml
 version: 1
 
 recognizers:
-  - name: EmployeeIDRecognizer
+  - name: Acme employee ID
     type: custom
     supported_entity: EMPLOYEE_ID
     supported_language: "*"
@@ -105,9 +106,9 @@ recognizers:
     deny_list: [Bluebird, Nordlicht]
     deny_list_score: 0.6
 
-# Turns username detection off. Delete this if you want to keep it.
-disable:
-  - UsernameRecognizer
+# Uncomment to turn username detection off:
+# disable:
+#   - UsernameRecognizer
 ```
 
 ### Top level
@@ -124,7 +125,7 @@ A file with only `version: 1` is valid and changes nothing.
 
 | Key | Required | What |
 |---|---|---|
-| `name` | yes | Unique name. It appears as `recognizer_name` on every finding. It may not be the name of a built-in recognizer, and may not end in `NERRecognizer` or start with `GLiNER` (the engine treats those names as NER models). |
+| `name` | yes | Unique name. It appears as `recognizer_name` on every finding. It may not be the name of a built-in recognizer, and may not end in `NERRecognizer` or start with `GLiNER` (the engine treats those names as NER models). Built-in names end in `Recognizer` and new ones arrive with upgrades, and a clash stops the server at boot: give yours a name in your own style, e.g. `Acme employee ID`, not `EmployeeIDRecognizer`. |
 | `type` | no | Only `custom` is accepted (Presidio files sometimes carry it). |
 | `supported_entity` | yes | The entity type the recognizer emits, e.g. `EMPLOYEE_ID`. Upper-case letters, digits and underscores, starting with a letter, at most 64 characters. It becomes part of the token: `<EMPLOYEE_ID_DEMO_000001>`. You can also emit a built-in type such as `PHONE_NUMBER`. |
 | `supported_language` | one of the two | The language the recognizer runs for: a two-letter lower-case ISO 639-1 code (`en`, `de`, ...), or `"*"` for every language. Quote the star: a bare `*` is YAML alias syntax. See [Languages](#languages). |
@@ -138,7 +139,7 @@ A file with only `version: 1` is valid and changes nothing.
 
 | Key | Required | What |
 |---|---|---|
-| `name` | yes | A label for the pattern, used in error messages. |
+| `name` | yes | A label for the pattern. Required, as in Presidio; it does not change matching. |
 | `regex` | yes | A Go RE2 regular expression. See [Regexes](#regexes). |
 | `score` | yes | Confidence of a match: greater than 0, at most 1. |
 
@@ -164,9 +165,11 @@ A file with only `version: 1` is valid and changes nothing.
 A recognizer runs for a request whose language is one of its
 `supported_language(s)`, or for every request with `"*"`. A request sets
 its language with `"options": {"language": "fr"}`. A request without one
-is auto-detected as `de` or `en` only, so a recognizer for any other
-language runs only for requests that send that code. Use `"*"` when the
-recognizer should run whatever the language.
+is auto-detected as `de` or `en` only, and text the detector cannot
+place (short snippets, for example) is treated as `en`. So a recognizer
+for any language but `en` can miss requests that do not send a
+language. Use `"*"` for identifiers that should be found whatever the
+language.
 
 ### Scores, threshold and context
 
@@ -187,10 +190,12 @@ recognizer should run whatever the language.
 ### Deny lists
 
 A deny-list term matches case-insensitively, as a whole word on each side
-where the term starts or ends with a letter, digit or underscore: `Acme`
-does not match inside `Acmecorp`. A term that starts or ends with
-punctuation (`Dr.`, `@acme`) matches without a word boundary on that
-side. These are the same rules as anonde's request-level deny list.
+where the term starts or ends with an ASCII letter, digit or underscore:
+`Acme` does not match inside `Acmecorp`. On a side where the term starts
+or ends with anything else, there is no word boundary: `Dr.` and `@acme`
+match next to any character, and so do terms with non-ASCII letters at
+the edge (`Öl` matches inside `Erdöl`). These are the rules of the Go
+library's `recognizers.NewDenyListRecognizer`.
 
 Each term is a separate scan of the text. Lists of tens to a few
 hundred terms cost little; a list of many thousands of terms slows
@@ -204,23 +209,35 @@ an NER finding of the same type wins over a pattern finding, unless the
 pattern span strictly contains it.
 
 The winner replaces the loser entirely; the two spans are not merged.
-So if your finding sits inside a wider finding and scores higher, the
-rest of the wider span is no longer redacted. Example: with
-`deny_list: [Bluebird]` at the default score `1.0`,
+So if your finding sits inside a wider finding, or starts where it
+starts, and scores higher, the rest of the wider span is no longer
+redacted. Two examples:
 
-```text
-https://bluebird.example.org/patients/4711
-```
+- `deny_list: [Bluebird]` at the default score `1.0`: the URL
+  `https://bluebird.example.org/patients/4711` used to be one URL
+  finding (score `0.6`); now only `bluebird` is replaced and the rest of
+  the URL stays in clear.
+- A deny list of first names with `supported_entity: PERSON` at `1.0`:
+  in "Die Patientin Anna Schulz wurde aufgenommen." the built-in finding
+  `Anna Schulz` (score `0.85`) loses to `Anna`, and `Schulz` stays in
+  clear.
 
-was redacted as one URL finding (score `0.6`), and now comes out as
-`https://<PROJECT_CODENAME_...>.example.org/patients/4711`. The same holds
-for a pattern that matches inside a URL, a file path or a longer ID, and
-for a finding that only partly overlaps a lower-scoring one.
+The same holds for a pattern that matches inside a URL, a name, an
+address, a file path or a longer ID, and for a finding that only partly
+overlaps a lower-scoring one.
 
-Before you rely on a custom recognizer, run sample text from your own
-traffic through `POST /v1/anonymizations` and check `findings`. If your
-values occur inside URLs, give them a score of `0.6` or lower (the URL
-recognizer's score), so the URL finding keeps covering the whole URL.
+So:
+
+- Keep custom scores no higher than the findings your values can sit
+  inside. A score equal to or below the wider finding's score leaves the
+  wider finding in place (the URL recognizer scores `0.6`).
+- Context words lift a score by `0.35`, and they apply per entity type,
+  including context words from other recognizers of the same type. A
+  context word next to a value can therefore push a score you kept low
+  over the wider finding's score.
+- Run sample text from your own traffic through
+  `POST /v1/anonymizations` and check `findings` before you rely on a
+  custom recognizer.
 
 Custom recognizers are pattern recognizers: the per-request
 `disable_ner` option does not skip them.

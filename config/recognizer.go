@@ -16,9 +16,10 @@ type fileRecognizer struct {
 	languages []string
 	patterns  []filePattern
 	context   []string
-	// deny matches the deny-list terms with the same rules as the
-	// request-level deny list (case-insensitive, whole word where a term
-	// starts or ends with a word character). Nil without a deny_list.
+	// deny matches the deny-list terms with the rules of
+	// recognizers.NewDenyListRecognizer: case-insensitive, whole word on
+	// a side where the term starts or ends with an ASCII word character.
+	// Nil without a deny_list.
 	deny      *recognizers.DenyListRecognizer
 	denyScore float64
 }

@@ -9,7 +9,7 @@ recognizers:
   # A regex recognizer. Regexes use Go RE2 syntax with Presidio's default
   # flags: case-insensitive, multi-line, dot matches newline. Switch a
   # flag off inside the regex, e.g. (?-i) for case-sensitive.
-  - name: EmployeeIDRecognizer
+  - name: Acme employee ID
     supported_entity: EMPLOYEE_ID      # the token becomes <EMPLOYEE_ID_...>
     supported_language: "*"            # every language; quote the star
     patterns:
