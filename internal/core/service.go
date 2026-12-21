@@ -255,6 +255,9 @@ func (s *Service) Synthesize(ctx context.Context, req SynthesizeRequest) (_ *Syn
 	if req.Content == "" {
 		return nil, fmt.Errorf("content is required")
 	}
+	if err := validateTermLists(req.AllowList, req.DenyList); err != nil {
+		return nil, err
+	}
 	format := content.NormalizeFormat(req.ContentFormat)
 	if format == "" {
 		return nil, fmt.Errorf("unsupported content_format %q", req.ContentFormat)
@@ -268,23 +271,14 @@ func (s *Service) Synthesize(ctx context.Context, req SynthesizeRequest) (_ *Syn
 		return nil, err
 	}
 
-	resolvedLang := req.Language
-	if resolvedLang == "" {
-		resolvedLang = content.DetectLanguage(analyzableContent)
-	}
-	if resolvedLang == "" {
-		resolvedLang = s.defaultLang
-	}
-	analysisCfg := analyzer.AnalysisConfig{
-		Language:        resolvedLang,
-		ScoreThreshold:  req.ScoreThreshold,
-		RemoveConflicts: true,
-		Entities:        req.Entities,
-		DisableNER:      req.DisableNER,
-	}
-	if req.ScoreThreshold == 0 {
-		analysisCfg.ScoreThreshold = s.defaultScore
-	}
+	analysisCfg := s.analysisConfigFor(analyzerOverrides{
+		Language:       req.Language,
+		Entities:       req.Entities,
+		ScoreThreshold: req.ScoreThreshold,
+		DisableNER:     req.DisableNER,
+		AllowList:      req.AllowList,
+		DenyList:       req.DenyList,
+	}, analyzableContent)
 
 	syn := &operators.Synthesize{
 		Consistent:     req.Consistent,
@@ -303,6 +297,9 @@ func (s *Service) Synthesize(ctx context.Context, req SynthesizeRequest) (_ *Syn
 		input = content.SanitizeUTF8(content.StripANSI(input))
 		if strings.TrimSpace(input) == "" {
 			return input, nil
+		}
+		if err := content.CheckDenyListPlacement(input, analysisCfg.DenyList); err != nil {
+			return "", err
 		}
 		anlStart := time.Now()
 		findings, err := s.analyzer.Analyze(ctx, input, analysisCfg)
@@ -370,6 +367,9 @@ func (s *Service) Ingest(ctx context.Context, req IngestRequest) (_ *IngestRespo
 	if err := validateIdentifier("id", req.ID); err != nil {
 		return nil, err
 	}
+	if err := validateTermLists(req.AllowList, req.DenyList); err != nil {
+		return nil, err
+	}
 	// Caller-supplied ID is the round-trip key (replayable from logs);
 	// empty means the caller doesn't care, so mint a Stripe-style
 	// `anon_<hex>` ID and return it. Either way the response always
@@ -421,27 +421,14 @@ func (s *Service) Ingest(ctx context.Context, req IngestRequest) (_ *IngestRespo
 		}
 	}()
 
-	// Language resolution: explicit request value wins. Otherwise auto-
-	// detect from the document's analyzable text. Fall back to the
-	// configured default only when detection returns "" (very short or
-	// stopword-free input).
-	resolvedLang := req.Language
-	if resolvedLang == "" {
-		resolvedLang = content.DetectLanguage(analyzableContent)
-	}
-	if resolvedLang == "" {
-		resolvedLang = s.defaultLang
-	}
-	analysisCfg := analyzer.AnalysisConfig{
-		Language:        resolvedLang,
-		ScoreThreshold:  req.ScoreThreshold,
-		RemoveConflicts: true,
-		Entities:        req.Entities,
-		DisableNER:      req.DisableNER,
-	}
-	if req.ScoreThreshold == 0 {
-		analysisCfg.ScoreThreshold = s.defaultScore
-	}
+	analysisCfg := s.analysisConfigFor(analyzerOverrides{
+		Language:       req.Language,
+		Entities:       req.Entities,
+		ScoreThreshold: req.ScoreThreshold,
+		DisableNER:     req.DisableNER,
+		AllowList:      req.AllowList,
+		DenyList:       req.DenyList,
+	}, analyzableContent)
 
 	// anonymizeText anonymizes one input segment. base is the byte offset of
 	// that segment within the submitted document, used to translate the
@@ -458,6 +445,9 @@ func (s *Service) Ingest(ctx context.Context, req IngestRequest) (_ *IngestRespo
 		input = content.SanitizeUTF8(content.StripANSI(input))
 		if strings.TrimSpace(input) == "" {
 			return input, nil, nil
+		}
+		if err := content.CheckDenyListPlacement(input, analysisCfg.DenyList); err != nil {
+			return "", nil, err
 		}
 		anlStart := time.Now()
 		localFindings, err := s.analyzer.Analyze(ctx, input, analysisCfg)

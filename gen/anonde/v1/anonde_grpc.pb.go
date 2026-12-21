@@ -42,6 +42,8 @@ const (
 	Service_DetokenizeTokens_FullMethodName    = "/anonde.v1.Service/DetokenizeTokens"
 	Service_RevealContent_FullMethodName       = "/anonde.v1.Service/RevealContent"
 	Service_SynthesizeContent_FullMethodName   = "/anonde.v1.Service/SynthesizeContent"
+	Service_AnalyzeContent_FullMethodName      = "/anonde.v1.Service/AnalyzeContent"
+	Service_ListEntities_FullMethodName        = "/anonde.v1.Service/ListEntities"
 	Service_DeleteAnonymization_FullMethodName = "/anonde.v1.Service/DeleteAnonymization"
 	Service_GetVersion_FullMethodName          = "/anonde.v1.Service/GetVersion"
 	Service_HealthCheck_FullMethodName         = "/anonde.v1.Service/HealthCheck"
@@ -92,6 +94,25 @@ type ServiceClient interface {
 	//
 	// REST: POST /v1/synthesize
 	SynthesizeContent(ctx context.Context, in *SynthesizeContentRequest, opts ...grpc.CallOption) (*SynthesizeContentResponse, error)
+	// AnalyzeContent runs detection only: it returns the PII findings for
+	// the submitted content and anonymizes nothing. It never reads or writes
+	// the vault or the anonymization store and never mints tokens, so it
+	// needs no tenant_id. Findings use the same document-relative byte
+	// offsets as CreateAnonymization (see Finding), and adjacent same-type
+	// spans are merged exactly as CreateAnonymization merges them, so the
+	// two endpoints report the same findings for the same input and
+	// options.
+	//
+	// REST: POST /v1/analyses
+	AnalyzeContent(ctx context.Context, in *AnalyzeContentRequest, opts ...grpc.CallOption) (*AnalyzeContentResponse, error)
+	// ListEntities lists the entity types the running server can detect,
+	// with the recognizers that emit each one. It is read from the live
+	// recognizer registry on every call (never a hard-coded list), so it
+	// reflects the build (patterns-only vs NER) and any recognizer added
+	// or removed at runtime.
+	//
+	// REST: GET /v1/entities?language={language}
+	ListEntities(ctx context.Context, in *ListEntitiesRequest, opts ...grpc.CallOption) (*ListEntitiesResponse, error)
 	// DeleteAnonymization removes the stored anonymization and every
 	// vault entry it linked. Idempotent: returns OK even if nothing
 	// existed (deleted=false in that case).
@@ -191,6 +212,26 @@ func (c *serviceClient) SynthesizeContent(ctx context.Context, in *SynthesizeCon
 	return out, nil
 }
 
+func (c *serviceClient) AnalyzeContent(ctx context.Context, in *AnalyzeContentRequest, opts ...grpc.CallOption) (*AnalyzeContentResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AnalyzeContentResponse)
+	err := c.cc.Invoke(ctx, Service_AnalyzeContent_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *serviceClient) ListEntities(ctx context.Context, in *ListEntitiesRequest, opts ...grpc.CallOption) (*ListEntitiesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListEntitiesResponse)
+	err := c.cc.Invoke(ctx, Service_ListEntities_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *serviceClient) DeleteAnonymization(ctx context.Context, in *DeleteAnonymizationRequest, opts ...grpc.CallOption) (*DeleteAnonymizationResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(DeleteAnonymizationResponse)
@@ -284,6 +325,25 @@ type ServiceServer interface {
 	//
 	// REST: POST /v1/synthesize
 	SynthesizeContent(context.Context, *SynthesizeContentRequest) (*SynthesizeContentResponse, error)
+	// AnalyzeContent runs detection only: it returns the PII findings for
+	// the submitted content and anonymizes nothing. It never reads or writes
+	// the vault or the anonymization store and never mints tokens, so it
+	// needs no tenant_id. Findings use the same document-relative byte
+	// offsets as CreateAnonymization (see Finding), and adjacent same-type
+	// spans are merged exactly as CreateAnonymization merges them, so the
+	// two endpoints report the same findings for the same input and
+	// options.
+	//
+	// REST: POST /v1/analyses
+	AnalyzeContent(context.Context, *AnalyzeContentRequest) (*AnalyzeContentResponse, error)
+	// ListEntities lists the entity types the running server can detect,
+	// with the recognizers that emit each one. It is read from the live
+	// recognizer registry on every call (never a hard-coded list), so it
+	// reflects the build (patterns-only vs NER) and any recognizer added
+	// or removed at runtime.
+	//
+	// REST: GET /v1/entities?language={language}
+	ListEntities(context.Context, *ListEntitiesRequest) (*ListEntitiesResponse, error)
 	// DeleteAnonymization removes the stored anonymization and every
 	// vault entry it linked. Idempotent: returns OK even if nothing
 	// existed (deleted=false in that case).
@@ -354,6 +414,12 @@ func (UnimplementedServiceServer) RevealContent(context.Context, *RevealContentR
 }
 func (UnimplementedServiceServer) SynthesizeContent(context.Context, *SynthesizeContentRequest) (*SynthesizeContentResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SynthesizeContent not implemented")
+}
+func (UnimplementedServiceServer) AnalyzeContent(context.Context, *AnalyzeContentRequest) (*AnalyzeContentResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AnalyzeContent not implemented")
+}
+func (UnimplementedServiceServer) ListEntities(context.Context, *ListEntitiesRequest) (*ListEntitiesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListEntities not implemented")
 }
 func (UnimplementedServiceServer) DeleteAnonymization(context.Context, *DeleteAnonymizationRequest) (*DeleteAnonymizationResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeleteAnonymization not implemented")
@@ -459,6 +525,42 @@ func _Service_SynthesizeContent_Handler(srv interface{}, ctx context.Context, de
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(ServiceServer).SynthesizeContent(ctx, req.(*SynthesizeContentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Service_AnalyzeContent_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AnalyzeContentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ServiceServer).AnalyzeContent(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Service_AnalyzeContent_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ServiceServer).AnalyzeContent(ctx, req.(*AnalyzeContentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Service_ListEntities_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListEntitiesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ServiceServer).ListEntities(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Service_ListEntities_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ServiceServer).ListEntities(ctx, req.(*ListEntitiesRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -575,6 +677,14 @@ var Service_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SynthesizeContent",
 			Handler:    _Service_SynthesizeContent_Handler,
+		},
+		{
+			MethodName: "AnalyzeContent",
+			Handler:    _Service_AnalyzeContent_Handler,
+		},
+		{
+			MethodName: "ListEntities",
+			Handler:    _Service_ListEntities_Handler,
 		},
 		{
 			MethodName: "DeleteAnonymization",

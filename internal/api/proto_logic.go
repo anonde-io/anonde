@@ -28,6 +28,7 @@ func executeCreate(ctx context.Context, svc *core.Service, msg *anondev1.CreateA
 	if err := applyAnalyzerOptions(&req.Language, &req.Entities, &req.ScoreThreshold, &req.DisableNER, msg.GetOptions()); err != nil {
 		return nil, err
 	}
+	applyTermLists(&req.AllowList, &req.DenyList, msg.GetOptions())
 
 	resp, err := svc.Ingest(ctx, req)
 	if err != nil {
@@ -91,6 +92,7 @@ func executeSynthesize(ctx context.Context, svc *core.Service, msg *anondev1.Syn
 	if err := applyAnalyzerOptions(&req.Language, &req.Entities, &req.ScoreThreshold, &req.DisableNER, msg.GetOptions()); err != nil {
 		return nil, err
 	}
+	applyTermLists(&req.AllowList, &req.DenyList, msg.GetOptions())
 
 	resp, err := svc.Synthesize(ctx, req)
 	if err != nil {
@@ -100,6 +102,52 @@ func executeSynthesize(ctx context.Context, svc *core.Service, msg *anondev1.Syn
 		Content:  resp.Content,
 		Findings: findingsToProto(resp.Findings),
 	}, nil
+}
+
+func executeAnalyze(ctx context.Context, svc *core.Service, msg *anondev1.AnalyzeContentRequest) (*anondev1.AnalyzeContentResponse, error) {
+	req := core.AnalyzeRequest{
+		Content:       msg.GetContent(),
+		ContentFormat: msg.GetContentFormat(),
+	}
+	if err := applyAnalyzerOptions(&req.Language, &req.Entities, &req.ScoreThreshold, &req.DisableNER, msg.GetOptions()); err != nil {
+		return nil, err
+	}
+	applyTermLists(&req.AllowList, &req.DenyList, msg.GetOptions())
+
+	resp, err := svc.Analyze(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return &anondev1.AnalyzeContentResponse{
+		Findings:      findingsToProto(resp.Findings),
+		Language:      resp.Language,
+		ContentFormat: resp.ContentFormat,
+	}, nil
+}
+
+func executeListEntities(ctx context.Context, svc *core.Service, msg *anondev1.ListEntitiesRequest) (*anondev1.ListEntitiesResponse, error) {
+	catalog, err := svc.ListEntities(ctx, msg.GetLanguage())
+	if err != nil {
+		return nil, err
+	}
+	out := &anondev1.ListEntitiesResponse{
+		Entities:    make([]*anondev1.EntityInfo, len(catalog.Entities)),
+		Recognizers: make([]*anondev1.RecognizerInfo, len(catalog.Recognizers)),
+	}
+	for i, e := range catalog.Entities {
+		out.Entities[i] = &anondev1.EntityInfo{
+			EntityType:  e.EntityType,
+			Recognizers: e.Recognizers,
+		}
+	}
+	for i, r := range catalog.Recognizers {
+		out.Recognizers[i] = &anondev1.RecognizerInfo{
+			Name:               r.Name,
+			SupportedEntities:  r.SupportedEntities,
+			SupportedLanguages: r.SupportedLanguages,
+		}
+	}
+	return out, nil
 }
 
 func executeDelete(ctx context.Context, svc *core.Service, msg *anondev1.DeleteAnonymizationRequest) (*anondev1.DeleteAnonymizationResponse, error) {
@@ -160,6 +208,8 @@ func executeAnonymizePDF(ctx context.Context, svc *core.Service, msg *anondev1.A
 		BoxPadding:             int(msg.GetBoxPadding()),
 		DisableVisualHeuristic: msg.GetDisableVisualHeuristic(),
 		DisableNER:             msg.GetDisableNer(),
+		AllowList:              msg.GetAllowList(),
+		DenyList:               msg.GetDenyList(),
 	}
 	id, redacted, stats, err := svc.RedactPDF(ctx, tenantID, msg.GetPdfContent(), opts)
 	if err != nil {
@@ -228,6 +278,18 @@ func applyAnalyzerOptions(
 		*scoreThreshold = opts.GetScoreThreshold()
 	}
 	return nil
+}
+
+// applyTermLists copies allow_list / deny_list from AnalyzerOptions onto
+// the internal request. The size limits are enforced by the service, so
+// every caller (these transports, the library, the PDF path) gets the
+// same check.
+func applyTermLists(allowList, denyList *[]string, opts *anondev1.AnalyzerOptions) {
+	if opts == nil {
+		return
+	}
+	*allowList = opts.GetAllowList()
+	*denyList = opts.GetDenyList()
 }
 
 func findingsToProto(in []analyzer.RecognizerResult) []*anondev1.Finding {

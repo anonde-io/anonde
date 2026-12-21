@@ -1,0 +1,565 @@
+package core
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/anonde-io/anonde"
+	"github.com/anonde-io/anonde/analyzer"
+	"github.com/anonde-io/anonde/internal/content"
+	"github.com/anonde-io/anonde/internal/metrics"
+)
+
+// forbiddenVault / forbiddenStore count every call. Analyze is contracted
+// to never reach either, so any non-zero count is a test failure.
+type forbiddenVault struct{ calls atomic.Int64 }
+
+func (v *forbiddenVault) Put(context.Context, string, VaultEntry) error {
+	v.calls.Add(1)
+	return errors.New("vault.Put called")
+}
+
+func (v *forbiddenVault) Get(context.Context, string, string) (VaultEntry, error) {
+	v.calls.Add(1)
+	return VaultEntry{}, errors.New("vault.Get called")
+}
+
+func (v *forbiddenVault) Delete(context.Context, string, string) error {
+	v.calls.Add(1)
+	return errors.New("vault.Delete called")
+}
+
+func (v *forbiddenVault) Stats() VaultStats { return VaultStats{} }
+
+type forbiddenStore struct{ calls atomic.Int64 }
+
+func (s *forbiddenStore) Put(context.Context, StoreRecord) error {
+	s.calls.Add(1)
+	return errors.New("store.Put called")
+}
+
+func (s *forbiddenStore) Get(context.Context, string, string) (StoreRecord, error) {
+	s.calls.Add(1)
+	return StoreRecord{}, errors.New("store.Get called")
+}
+
+func (s *forbiddenStore) Delete(context.Context, string, string) (bool, error) {
+	s.calls.Add(1)
+	return false, errors.New("store.Delete called")
+}
+
+func (s *forbiddenStore) Stats() StoreStats { return StoreStats{} }
+
+func newListsTestService() *Service {
+	return NewService(
+		anonde.DefaultAnalyzerEngine(),
+		anonde.DefaultAnonymizerEngine(),
+		newTestVault(),
+		newTestStore(),
+		allowAllPolicy{},
+		metrics.NewNoop(),
+	)
+}
+
+// TestAnalyze_NeverTouchesVaultOrStore pins the detection-only contract:
+// for every accepted content_format, with a deny_list that forces a
+// finding, Analyze returns findings without a single vault or store call
+// and without advancing any tenant's token counter.
+func TestAnalyze_NeverTouchesVaultOrStore(t *testing.T) {
+	vault := &forbiddenVault{}
+	store := &forbiddenStore{}
+	svc := NewService(anonde.DefaultAnalyzerEngine(), anonde.DefaultAnonymizerEngine(), vault, store, allowAllPolicy{}, metrics.NewNoop())
+
+	cases := map[string]string{
+		"text":   "Mail alice@example.com about STARFLEET",
+		"json":   `{"note":"Mail alice@example.com about STARFLEET"}`,
+		"ndjson": `{"a":"alice@example.com"}` + "\n" + `{"b":"STARFLEET"}` + "\n",
+		"logs":   "INFO mail alice@example.com\n" + `{"msg":"STARFLEET"}` + "\n",
+		"auto":   `{"note":"Mail alice@example.com about STARFLEET"}`,
+	}
+	for format, doc := range cases {
+		resp, err := svc.Analyze(context.Background(), AnalyzeRequest{
+			Content:       doc,
+			ContentFormat: format,
+			Language:      "en",
+			DenyList:      []string{"starfleet"},
+		})
+		if err != nil {
+			t.Fatalf("%s: Analyze: %v", format, err)
+		}
+		var sawEmail, sawDeny bool
+		for _, f := range resp.Findings {
+			got := doc[f.Start:f.End]
+			switch f.EntityType {
+			case "EMAIL_ADDRESS":
+				sawEmail = got == "alice@example.com"
+			case "DENY_LIST":
+				sawDeny = got == "STARFLEET"
+			}
+		}
+		if !sawEmail || !sawDeny {
+			t.Fatalf("%s: want EMAIL_ADDRESS and DENY_LIST findings slicing back to the source, got %+v", format, resp.Findings)
+		}
+	}
+	if n := vault.calls.Load(); n != 0 {
+		t.Fatalf("Analyze made %d vault calls, want 0", n)
+	}
+	if n := store.calls.Load(); n != 0 {
+		t.Fatalf("Analyze made %d store calls, want 0", n)
+	}
+	svc.tokenSeqMu.Lock()
+	minted := len(svc.tokenSeqByTenant)
+	svc.tokenSeqMu.Unlock()
+	if minted != 0 {
+		t.Fatalf("Analyze advanced the token counter for %d tenants, want 0", minted)
+	}
+}
+
+// TestAnalyze_MatchesIngestFindings: /v1/analyses must report exactly the
+// spans /v1/anonymizations tokenizes for the same input and options.
+func TestAnalyze_MatchesIngestFindings(t *testing.T) {
+	docs := map[string]string{
+		"text":   "Elena Rossi, alice@example.com, IBAN DE89 3704 0044 0532 0130 00, Projekt STARFLEET",
+		"json":   twoLeafJSON,
+		"ndjson": twoLineNDJSON,
+		"logs":   "user alice@example.com logged in\n" + `{"email":"bob@example.com"}` + "\n",
+	}
+	for format, doc := range docs {
+		svc := newListsTestService()
+		ing, err := svc.Ingest(context.Background(), IngestRequest{
+			TenantID: "acme", Content: doc, ContentFormat: format, Language: "en",
+			DenyList: []string{"starfleet"},
+		})
+		if err != nil {
+			t.Fatalf("%s: Ingest: %v", format, err)
+		}
+		an, err := svc.Analyze(context.Background(), AnalyzeRequest{
+			Content: doc, ContentFormat: format, Language: "en",
+			DenyList: []string{"starfleet"},
+		})
+		if err != nil {
+			t.Fatalf("%s: Analyze: %v", format, err)
+		}
+		if len(an.Findings) == 0 {
+			t.Fatalf("%s: no findings", format)
+		}
+		if !reflect.DeepEqual(an.Findings, ing.Findings) {
+			t.Fatalf("%s: Analyze findings differ from Ingest\nanalyze: %+v\ningest:  %+v", format, an.Findings, ing.Findings)
+		}
+		if an.ContentFormat != format || an.Language != "en" {
+			t.Fatalf("%s: resolved format/language = %q/%q", format, an.ContentFormat, an.Language)
+		}
+	}
+}
+
+func TestAnalyze_ResolvesAutoFormatAndLanguage(t *testing.T) {
+	svc := newListsTestService()
+	resp, err := svc.Analyze(context.Background(), AnalyzeRequest{
+		Content:       `{"a":"x"}` + "\n" + `{"b":"alice@example.com"}` + "\n",
+		ContentFormat: "auto",
+	})
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	if resp.ContentFormat != content.FormatNDJSON {
+		t.Fatalf("content_format = %q, want ndjson", resp.ContentFormat)
+	}
+	if resp.Language == "" {
+		t.Fatal("resolved language is empty; want detected or default")
+	}
+}
+
+func TestAnalyze_RejectsInvalidRequests(t *testing.T) {
+	svc := newListsTestService()
+	cases := []struct {
+		name string
+		req  AnalyzeRequest
+		want string
+	}{
+		{"empty content", AnalyzeRequest{}, "content is required"},
+		{"pdf", AnalyzeRequest{Content: "JVBERi0=", ContentFormat: "pdf"}, "not supported for analysis"},
+		{"unknown format", AnalyzeRequest{Content: "x", ContentFormat: "xml"}, "unsupported content_format"},
+		{"bad json", AnalyzeRequest{Content: "{not json", ContentFormat: "json"}, ""},
+	}
+	for _, tc := range cases {
+		_, err := svc.Analyze(context.Background(), tc.req)
+		if err == nil {
+			t.Fatalf("%s: expected an error", tc.name)
+		}
+		if tc.want != "" && !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s: error %q does not mention %q", tc.name, err, tc.want)
+		}
+	}
+
+	noAnalyzer := NewService(nil, nil, newTestVault(), newTestStore(), allowAllPolicy{}, metrics.NewNoop())
+	if _, err := noAnalyzer.Analyze(context.Background(), AnalyzeRequest{Content: "x"}); err == nil {
+		t.Fatal("Analyze without an analyzer must fail, not panic or succeed")
+	}
+}
+
+// TestIngest_AllowListKeepsTermDenyListTokenizesTerm covers both lists on
+// the vault-backed path, including that a deny_list hit round-trips.
+func TestIngest_AllowListKeepsTermDenyListTokenizesTerm(t *testing.T) {
+	svc := newListsTestService()
+	ctx := context.Background()
+	const doc = "Write to fixture@example.com and bob@example.com about Projekt STARFLEET."
+	resp, err := svc.Ingest(ctx, IngestRequest{
+		TenantID: "acme", ID: "lists", Content: doc, Language: "en",
+		AllowList: []string{"  FIXTURE@example.com "},
+		DenyList:  []string{"starfleet"},
+	})
+	if err != nil {
+		t.Fatalf("Ingest: %v", err)
+	}
+	out := resp.AnonymizedContent
+	if !strings.Contains(out, "fixture@example.com") {
+		t.Fatalf("allow-listed email was anonymized: %q", out)
+	}
+	if strings.Contains(out, "bob@example.com") {
+		t.Fatalf("non-allow-listed email leaked: %q", out)
+	}
+	if strings.Contains(strings.ToLower(out), "starfleet") {
+		t.Fatalf("deny-listed term leaked: %q", out)
+	}
+	if !strings.Contains(out, "<DENY_LIST_") {
+		t.Fatalf("expected a DENY_LIST token, got %q", out)
+	}
+
+	rev, err := svc.Reveal(ctx, RevealRequest{TenantID: "acme", ID: "lists", Actor: "t", Purpose: "t", Content: out})
+	if err != nil {
+		t.Fatalf("Reveal: %v", err)
+	}
+	if rev.DeanonymizedContent != doc {
+		t.Fatalf("reveal = %q, want %q", rev.DeanonymizedContent, doc)
+	}
+}
+
+func TestSynthesize_AllowAndDenyLists(t *testing.T) {
+	svc := newListsTestService()
+	resp, err := svc.Synthesize(context.Background(), SynthesizeRequest{
+		Content:   "Write to fixture@example.com and bob@example.com about Projekt STARFLEET.",
+		Language:  "en",
+		AllowList: []string{"fixture@example.com"},
+		DenyList:  []string{"STARFLEET"},
+	})
+	if err != nil {
+		t.Fatalf("Synthesize: %v", err)
+	}
+	if !strings.Contains(resp.Content, "fixture@example.com") {
+		t.Fatalf("allow-listed email was synthesized: %q", resp.Content)
+	}
+	if strings.Contains(resp.Content, "bob@example.com") || strings.Contains(resp.Content, "STARFLEET") {
+		t.Fatalf("expected bob@ and STARFLEET replaced, got %q", resp.Content)
+	}
+}
+
+// TestTermListLimits checks the documented caps on every entry point:
+// exactly at the limit is accepted, one over is rejected before analysis.
+func TestTermListLimits(t *testing.T) {
+	atLimit := make([]string, MaxListEntries)
+	for i := range atLimit {
+		atLimit[i] = strings.Repeat("a", MaxListTermBytes-4) + string(rune('A'+i%26)) + "zzz"
+	}
+	tooMany := append(append([]string(nil), atLimit...), "one-more")
+	tooLong := []string{strings.Repeat("x", MaxListTermBytes+1)}
+
+	svc := newListsTestService()
+	ctx := context.Background()
+	calls := map[string]func(allow, deny []string) error{
+		"ingest": func(allow, deny []string) error {
+			_, err := svc.Ingest(ctx, IngestRequest{TenantID: "t", Content: "hello world", Language: "en", AllowList: allow, DenyList: deny})
+			return err
+		},
+		"synthesize": func(allow, deny []string) error {
+			_, err := svc.Synthesize(ctx, SynthesizeRequest{Content: "hello world", Language: "en", AllowList: allow, DenyList: deny})
+			return err
+		},
+		"analyze": func(allow, deny []string) error {
+			_, err := svc.Analyze(ctx, AnalyzeRequest{Content: "hello world", Language: "en", AllowList: allow, DenyList: deny})
+			return err
+		},
+	}
+	for name, call := range calls {
+		if err := call(atLimit, atLimit); err != nil {
+			t.Fatalf("%s: lists at the limit rejected: %v", name, err)
+		}
+		for _, bad := range []struct {
+			label       string
+			allow, deny []string
+			want        string
+		}{
+			{"allow too many", tooMany, nil, "allow_list has 257 entries"},
+			{"deny too many", nil, tooMany, "deny_list has 257 entries"},
+			{"allow too long", tooLong, nil, "allow_list[0] is 257 bytes"},
+			{"deny too long", nil, tooLong, "deny_list[0] is 257 bytes"},
+		} {
+			err := call(bad.allow, bad.deny)
+			if err == nil || !strings.Contains(err.Error(), bad.want) {
+				t.Fatalf("%s/%s: err = %v, want it to mention %q", name, bad.label, err, bad.want)
+			}
+		}
+	}
+}
+
+// TestDenyList_FailsClosedOnCaseFoldShift is the leak guard: the analyzer's
+// deny_list offsets shift after "ẞ" / "İ", which would redact " STARFLEE"
+// and leak the final "T". Every text path must refuse instead, and Ingest
+// must leave nothing behind in the vault.
+func TestDenyList_FailsClosedOnCaseFoldShift(t *testing.T) {
+	ctx := context.Background()
+	const doc = "STRAẞE: Projekt STARFLEET startet"
+	deny := []string{"starfleet"}
+
+	vault := newTestVault()
+	svc := NewService(anonde.DefaultAnalyzerEngine(), anonde.DefaultAnonymizerEngine(), vault, newTestStore(), allowAllPolicy{}, metrics.NewNoop())
+
+	_, err := svc.Ingest(ctx, IngestRequest{TenantID: "t", Content: doc, Language: "de", DenyList: deny})
+	if !errors.Is(err, content.ErrDenyListUnplaceable) {
+		t.Fatalf("Ingest err = %v, want ErrDenyListUnplaceable", err)
+	}
+	// A JSON doc whose first leaf mints a token before the second leaf
+	// trips the guard: the rollback must delete that token.
+	_, err = svc.Ingest(ctx, IngestRequest{
+		TenantID: "t", ContentFormat: "json", Language: "de", DenyList: deny,
+		Content: `{"a":"alice@example.com","b":"` + doc + `"}`,
+	})
+	if !errors.Is(err, content.ErrDenyListUnplaceable) {
+		t.Fatalf("Ingest(json) err = %v, want ErrDenyListUnplaceable", err)
+	}
+	if left := vaultKeySet(vault); len(left) != 0 {
+		t.Fatalf("failed ingest left %d vault entries behind: %v", len(left), left)
+	}
+	if _, err := svc.Synthesize(ctx, SynthesizeRequest{Content: doc, Language: "de", DenyList: deny}); !errors.Is(err, content.ErrDenyListUnplaceable) {
+		t.Fatalf("Synthesize err = %v, want ErrDenyListUnplaceable", err)
+	}
+	if _, err := svc.Analyze(ctx, AnalyzeRequest{Content: doc, Language: "de", DenyList: deny}); !errors.Is(err, content.ErrDenyListUnplaceable) {
+		t.Fatalf("Analyze err = %v, want ErrDenyListUnplaceable", err)
+	}
+
+	// The same text without a deny_list hit is unaffected.
+	resp, err := svc.Ingest(ctx, IngestRequest{TenantID: "t", Content: doc, Language: "de", DenyList: []string{"enterprise"}})
+	if err != nil {
+		t.Fatalf("Ingest without a deny_list hit: %v", err)
+	}
+	if resp.AnonymizedContent == "" {
+		t.Fatal("empty anonymized content")
+	}
+}
+
+// TestMergeAnalysisCfg_ListsExtendDefaults: request lists add to the
+// boot-time lists, and never write into the shared defaults' backing
+// array (a data race and a cross-request leak of list entries).
+func TestMergeAnalysisCfg_ListsExtendDefaults(t *testing.T) {
+	baseAllow := make([]string, 1, 8)
+	baseAllow[0] = "server-allow"
+	baseDeny := make([]string, 1, 8)
+	baseDeny[0] = "server-deny"
+	base := analyzer.AnalysisConfig{AllowList: baseAllow, DenyList: baseDeny}
+
+	got := mergeAnalysisCfg(base, RedactOptions{AllowList: []string{"req-allow"}, DenyList: []string{"req-deny"}})
+	if !reflect.DeepEqual(got.AllowList, []string{"server-allow", "req-allow"}) {
+		t.Fatalf("AllowList = %v", got.AllowList)
+	}
+	if !reflect.DeepEqual(got.DenyList, []string{"server-deny", "req-deny"}) {
+		t.Fatalf("DenyList = %v", got.DenyList)
+	}
+	if spare := baseAllow[:2]; spare[1] != "" {
+		t.Fatalf("merge wrote %q into the defaults' allow backing array", spare[1])
+	}
+	if spare := baseDeny[:2]; spare[1] != "" {
+		t.Fatalf("merge wrote %q into the defaults' deny backing array", spare[1])
+	}
+
+	same := mergeAnalysisCfg(base, RedactOptions{})
+	if !reflect.DeepEqual(same.AllowList, baseAllow) || !reflect.DeepEqual(same.DenyList, baseDeny) {
+		t.Fatalf("no request lists should keep the defaults, got %v / %v", same.AllowList, same.DenyList)
+	}
+}
+
+// TestPDFTextMode_AllowAndDenyLists drives the real text-mode redactor on
+// a generated PDF: the allow-listed e-mail is not counted, the deny-listed
+// term is.
+func TestPDFTextMode_AllowAndDenyLists(t *testing.T) {
+	pdf, err := content.RenderTextAsPDF("Projekt STARFLEET. Mail fixture@example.com or bob@example.com.")
+	if err != nil {
+		t.Fatalf("render pdf: %v", err)
+	}
+	red := NewPDFRedactor(content.RedactPDFOptions{
+		Engine:      anonde.DefaultAnalyzerEngine(),
+		AnalysisCfg: analyzer.AnalysisConfig{ScoreThreshold: 0.3, Language: "en"},
+	})
+	_, stats, err := red.Redact(context.Background(), pdf, RedactOptions{
+		Mode:       "text",
+		DisableNER: true,
+		AllowList:  []string{"fixture@example.com"},
+		DenyList:   []string{"starfleet"},
+	})
+	if err != nil {
+		t.Fatalf("Redact: %v", err)
+	}
+	if stats.ByType["DENY_LIST"] != 1 {
+		t.Fatalf("DENY_LIST count = %d, want 1 (stats %+v)", stats.ByType["DENY_LIST"], stats.ByType)
+	}
+	if stats.ByType["EMAIL_ADDRESS"] != 1 {
+		t.Fatalf("EMAIL_ADDRESS count = %d, want 1: only bob@, fixture@ is allow-listed (stats %+v)", stats.ByType["EMAIL_ADDRESS"], stats.ByType)
+	}
+
+	// The guard must also sit on the text-mode path. Whether "ẞ" survives
+	// depends on the PDF font (the Latin-1 fallback transliterates it), so
+	// assert on what extraction actually yields.
+	shifted, err := content.RenderTextAsPDF("STRAẞE STARFLEET")
+	if err != nil {
+		t.Fatalf("render pdf: %v", err)
+	}
+	extracted, err := content.ExtractAnalyzable(context.Background(), base64.StdEncoding.EncodeToString(shifted), content.FormatPDF)
+	if err != nil {
+		t.Fatalf("extract: %v", err)
+	}
+	_, _, err = red.Redact(context.Background(), shifted, RedactOptions{Mode: "text", DisableNER: true, DenyList: []string{"starfleet"}})
+	if strings.Contains(extracted, "ẞ") {
+		if !errors.Is(err, content.ErrDenyListUnplaceable) {
+			t.Fatalf("text mode with ẞ: err = %v, want ErrDenyListUnplaceable", err)
+		}
+	} else if err != nil {
+		t.Fatalf("text mode without ẞ in the extracted text (%q): %v", extracted, err)
+	}
+}
+
+// TestRedactPDF_RejectsOversizeListsBeforeRedacting: the limit check runs
+// in the service, ahead of the (expensive) redactor.
+func TestRedactPDF_RejectsOversizeListsBeforeRedacting(t *testing.T) {
+	svc := newListsTestService()
+	called := false
+	svc.SetPDFRedactor(redactorFunc(func() { called = true }))
+	_, _, _, err := svc.RedactPDF(context.Background(), "acme", []byte("%PDF-1.4"), RedactOptions{
+		DenyList: make([]string, MaxListEntries+1),
+	})
+	if err == nil || !strings.Contains(err.Error(), "deny_list has 257 entries") {
+		t.Fatalf("err = %v, want deny_list limit error", err)
+	}
+	if called {
+		t.Fatal("redactor ran despite the oversize list")
+	}
+}
+
+type redactorFunc func()
+
+func (f redactorFunc) Redact(context.Context, []byte, RedactOptions) ([]byte, RedactStats, error) {
+	f()
+	return []byte("%PDF"), RedactStats{}, nil
+}
+
+// fakeRecognizer is a registry entry with fixed metadata for ListEntities.
+type fakeRecognizer struct {
+	name      string
+	entities  []string
+	languages []string
+}
+
+func (f fakeRecognizer) Name() string                 { return f.name }
+func (f fakeRecognizer) SupportedEntities() []string  { return f.entities }
+func (f fakeRecognizer) SupportedLanguages() []string { return f.languages }
+func (f fakeRecognizer) Analyze(context.Context, string, []string, string) ([]analyzer.RecognizerResult, error) {
+	return nil, nil
+}
+
+func TestListEntities_ReadsLiveRegistry(t *testing.T) {
+	reg := analyzer.NewRecognizerRegistry()
+	reg.Add(
+		fakeRecognizer{"ZRecognizer", []string{"PHONE_NUMBER"}, []string{"de"}},
+		fakeRecognizer{"ARecognizer", []string{"PHONE_NUMBER", "EMAIL_ADDRESS"}, []string{"*"}},
+		fakeRecognizer{"ZRecognizer", []string{"ID"}, []string{"en"}}, // same name, folded
+		fakeRecognizer{"Empty", nil, []string{"en"}},
+	)
+	svc := NewService(analyzer.NewAnalyzerEngine(reg), nil, newTestVault(), newTestStore(), allowAllPolicy{}, metrics.NewNoop())
+	ctx := context.Background()
+
+	all, err := svc.ListEntities(ctx, "")
+	if err != nil {
+		t.Fatalf("ListEntities: %v", err)
+	}
+	wantEntities := []EntityInfo{
+		{EntityType: "EMAIL_ADDRESS", Recognizers: []string{"ARecognizer"}},
+		{EntityType: "ID", Recognizers: []string{"ZRecognizer"}},
+		{EntityType: "PHONE_NUMBER", Recognizers: []string{"ARecognizer", "ZRecognizer"}},
+	}
+	if !reflect.DeepEqual(all.Entities, wantEntities) {
+		t.Fatalf("entities = %+v\nwant %+v", all.Entities, wantEntities)
+	}
+	wantRecognizers := []RecognizerInfo{
+		{Name: "ARecognizer", SupportedEntities: []string{"EMAIL_ADDRESS", "PHONE_NUMBER"}, SupportedLanguages: []string{"*"}},
+		{Name: "Empty", SupportedEntities: []string{}, SupportedLanguages: []string{"en"}},
+		{Name: "ZRecognizer", SupportedEntities: []string{"ID", "PHONE_NUMBER"}, SupportedLanguages: []string{"de", "en"}},
+	}
+	if !reflect.DeepEqual(all.Recognizers, wantRecognizers) {
+		t.Fatalf("recognizers = %+v\nwant %+v", all.Recognizers, wantRecognizers)
+	}
+
+	de, err := svc.ListEntities(ctx, "de")
+	if err != nil {
+		t.Fatalf("ListEntities(de): %v", err)
+	}
+	wantDE := []EntityInfo{
+		{EntityType: "EMAIL_ADDRESS", Recognizers: []string{"ARecognizer"}},
+		{EntityType: "PHONE_NUMBER", Recognizers: []string{"ARecognizer", "ZRecognizer"}},
+	}
+	if !reflect.DeepEqual(de.Entities, wantDE) {
+		t.Fatalf("de entities = %+v\nwant %+v", de.Entities, wantDE)
+	}
+
+	// Runtime additions show up on the next call: nothing is cached.
+	reg.Add(fakeRecognizer{"LateRecognizer", []string{"UK_NHS"}, []string{"*"}})
+	again, err := svc.ListEntities(ctx, "de")
+	if err != nil {
+		t.Fatalf("ListEntities after Add: %v", err)
+	}
+	found := false
+	for _, e := range again.Entities {
+		if e.EntityType == "UK_NHS" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("recognizer added at runtime not listed: %+v", again.Entities)
+	}
+
+	noAnalyzer := NewService(nil, nil, newTestVault(), newTestStore(), allowAllPolicy{}, metrics.NewNoop())
+	if _, err := noAnalyzer.ListEntities(ctx, ""); err == nil {
+		t.Fatal("ListEntities without an analyzer must fail")
+	}
+}
+
+// TestListEntities_DefaultEngineCoversEveryRegisteredType checks the real
+// pattern registry end to end: every type any registered recognizer
+// declares is listed, so a recognizer a later lane adds appears without
+// touching this code.
+func TestListEntities_DefaultEngineCoversEveryRegisteredType(t *testing.T) {
+	eng := anonde.DefaultAnalyzerEngine()
+	svc := NewService(eng, nil, newTestVault(), newTestStore(), allowAllPolicy{}, metrics.NewNoop())
+	cat, err := svc.ListEntities(context.Background(), "")
+	if err != nil {
+		t.Fatalf("ListEntities: %v", err)
+	}
+	listed := map[string]map[string]bool{}
+	for _, e := range cat.Entities {
+		listed[e.EntityType] = map[string]bool{}
+		for _, r := range e.Recognizers {
+			listed[e.EntityType][r] = true
+		}
+	}
+	for _, rec := range eng.Registry.All() {
+		for _, et := range rec.SupportedEntities() {
+			if !listed[et][rec.Name()] {
+				t.Fatalf("%s (from %s) missing from ListEntities", et, rec.Name())
+			}
+		}
+	}
+	if len(cat.Recognizers) == 0 || len(listed["EMAIL_ADDRESS"]) == 0 {
+		t.Fatalf("default engine should list EMAIL_ADDRESS, got %+v", cat.Entities)
+	}
+}

@@ -195,6 +195,12 @@ func RedactPDFVisual(ctx context.Context, raw []byte, opts RedactPDFOptions) ([]
 	if cfg.Language == "" {
 		cfg.Language = DetectLanguage(text)
 	}
+	// Fail closed when a deny_list hit could not be boxed exactly (see
+	// ErrDenyListUnplaceable): a shifted span would leave part of the
+	// term visible on the page.
+	if err := CheckDenyListPlacement(text, cfg.DenyList); err != nil {
+		return nil, nil, fmt.Errorf("redact: %w", err)
+	}
 	findings, err := opts.Engine.Analyze(ctx, text, cfg)
 	if err != nil {
 		return nil, nil, fmt.Errorf("redact: analyze: %w", err)
