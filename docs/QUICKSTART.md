@@ -315,7 +315,7 @@ Two Dockerfiles ship with the repo, pick per workload:
 | Image | Built via | Size | Backend | Use when |
 |---|---|---|---|---|
 | `anonde-smoke:patterns` | `make docker-build` | ~12 MB | patterns-only | German clinical text, structured English fields, no narrative names |
-| `anonde-smoke:ner` | `make docker-build-ner` | ~1.13 GB | GLiNER base + patterns + OCR + YOLOS sig | production default; Σ ALL ≈ 12.9% leak across 30 corpora; PDF endpoint enabled |
+| `anonde-smoke:ner` | `make docker-build-ner` | 1.19 GB compressed ([measured on 0.2.0](DEPLOYMENT.md)) | GLiNER base + patterns + OCR + YOLOS sig | production default; Σ ALL ≈ 12.9% leak across 30 corpora; PDF endpoint enabled |
 
 `make docker-run` and `make docker-run-ner` build the image (if needed)
 and start the container. The NER container exposes

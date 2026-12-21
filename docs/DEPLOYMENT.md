@@ -2,10 +2,17 @@
 
 anonde ships two Docker variants of the same `cmd/anonde` HTTP service. Pick per workload.
 
-| File | What it ships | Image size | When to use |
+| File | What it ships | Image size (compressed) | When to use |
 |---|---|---:|---|
 | `Dockerfile.anonde` | Pure Go binary, no NER, no CGO | ~12 MB | patterns-only deployments; max throughput |
-| `Dockerfile.anonde-ner` | Same binary + libonnxruntime + baked GLiNER BASE model | ~770 MB | production: detects PERSON/ORG/etc. via GLiNER. Bench Σ ALL ≈ 12.9% leak rate across 30 corpora. |
+| `Dockerfile.anonde-ner` | Same binary + libonnxruntime + baked GLiNER BASE model, plus tesseract, poppler and the signature model for the PDF endpoint | 1.19 GB | production: detects PERSON/ORG/etc. via GLiNER. Bench Σ ALL ≈ 12.9% leak rate across 30 corpora. |
+
+Image sizes are those of the published 0.2.0 linux/arm64 images
+(`ghcr.io/anonde-io/anonde:0.2.0` and `ghcr.io/anonde-io/anonde-ner:0.2.0`)
+as Docker 29 reports them: the compressed size is what `docker pull`
+downloads (12.4 MB and 1.19 GB). With Docker's containerd image store,
+the NER image then takes 2.66 GB of disk. Neither Dockerfile has changed
+since 0.2.0; the amd64 images were not measured.
 
 ## Running a variant
 
@@ -271,7 +278,7 @@ non-zero TTL is set) or deleted.
 |---|---|---|
 | `ANONDE_PDF_ENABLED` | unset | Set to `1` to mount the PDF endpoint pair AND eagerly load the YOLOS signature detector (~500 MB resident). When unset the routes return `501` with a hint pointing at this var. The signature model is always loaded when PDF is enabled; there is no per-deploy way to skip it. |
 | `ANONDE_SIGNATURE_MODEL_PATH` | _(baked path in NER image)_ | Override path to the signature ONNX. The `anonde-ner` image bakes one at `/models/signature/yolos-base-signature-${SIGNATURE_QUANT}.onnx`. |
-| `SIGNATURE_QUANT` | `fp32` | Build arg for `Dockerfile.anonde-ner` selecting the signature ONNX precision baked into the image. `fp32` (~1.13 GB image, recommended), `fp16` (~960 MB), `int8` (~870 MB; measurably worse signature recall, more missed signatures). |
+| `SIGNATURE_QUANT` | `fp32` | Build arg for `Dockerfile.anonde-ner` selecting the signature ONNX precision baked into the image. `fp32` (the default and the published image, recommended), `fp16` or `int8` (a smaller model file and image; `int8` has measurably worse signature recall, more missed signatures). |
 | `SIGNATURE_THRESHOLD` | `0.20` | YOLOS confidence floor. Lower = more aggressive coverage (catches faint logos / stamps the default would miss), higher = fewer false positives. `0.18` is the lowest safe value before the model starts firing on dense text blocks. The default was lowered from the model-published `0.25` to `0.20` after a live test against scanned poprire / real-estate / insurance forms surfaced missed heraldic logos. |
 | `ANONDE_OCR_ENABLED` | _(unset → on if both binaries present)_ | Set to `false` / `0` / `off` to disable the OCR fallback even when the binaries are installed. |
 | `ANONDE_OCR_LANGS` | `eng+deu+fra+spa+ita+ron` | Tesseract language string. Restrict to known-corpus languages (e.g. `eng` alone) for faster OCR; each loaded model costs ~30–50 MB RAM. |

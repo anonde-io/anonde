@@ -22,9 +22,10 @@ German is first-class; English / multilingual is second-class but
 supported through the same recognizers + GLiNER NER. Runtime is Go-only
 by constraint — Python is acceptable for benchmarks and dev tooling but
 not in the production hot path. The repo ships two image variants —
-patterns-only (~12 MB) and NER (~770 MB, GLiNER FP32 + libonnxruntime
-baked in; ~530 MB with `GLINER_QUANT=int8`) — that run anywhere Docker
-does.
+patterns-only (~12 MB compressed) and NER (1.19 GB compressed: GLiNER
+FP32, libonnxruntime, tesseract, poppler and the YOLOS signature model
+baked in; measured on the published 0.2.0 linux/arm64 image, see
+`docs/DEPLOYMENT.md`) — that run anywhere Docker does.
 
 ## Persistent memory
 
@@ -46,7 +47,7 @@ state.
 
 - Two image variants ship from the repo:
   - `Dockerfile.anonde` → patterns-only (~12 MB image)
-  - `Dockerfile.anonde-ner` → GLiNER PII baked in (~770 MB image,
+  - `Dockerfile.anonde-ner` → GLiNER PII baked in (1.19 GB compressed,
     CGO_ENABLED=1, debian:bookworm-slim runtime, libonnxruntime 1.26.0
     from NuGet with a pinned SHA256 at `/lib/libonnxruntime.so.1`)
 - The NER variant runs `ANALYZER_BACKEND=gliner` with the English-base
@@ -54,8 +55,8 @@ state.
   from the **FP32** ONNX (`onnx/model.onnx`) by default — the bench
   matrix proved INT8 leaks ~6pp more PII overall (Σ ALL 20.7% FP32 vs
   26.6% INT8). Memory-constrained deployments can flip back with
-  `GLINER_QUANT=int8` (saves ~240 MB image at the cost of recall on
-  multilingual legal / clinical text). See
+  `GLINER_QUANT=int8` (at the cost of recall on multilingual legal /
+  clinical text). See
   [`bench_findings_2026_05_13.md`](.claude/memory/bench_findings_2026_05_13.md)
   for the model-selection reasoning (multilingual variant rejected for
   score-calibration brittleness).

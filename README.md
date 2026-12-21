@@ -21,7 +21,7 @@
   <a href="https://github.com/anonde-io/anonde/actions/workflows/bench.yml"><img src="https://github.com/anonde-io/anonde/actions/workflows/bench.yml/badge.svg" alt="Bench"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-blue.svg" alt="License: Apache 2.0"></a>
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8.svg" alt="Go 1.26">
-  <img src="https://img.shields.io/badge/image-12MB%20(patterns)%20%7C%20~770MB%20(NER)-2496ED.svg" alt="Image size">
+  <img src="https://img.shields.io/badge/image%20(compressed)-12MB%20(patterns)%20%7C%201.19GB%20(NER)-2496ED.svg" alt="Image size (compressed)">
 </p>
 
 ---
@@ -63,8 +63,10 @@ Two ways to run anonde — pick the one that matches how you ship.
 ### Docker (HTTP server, fastest)
 
 One command, no Go toolchain needed. The patterns-only image is ~12 MB
-and cold-starts in <1s; the NER image (~770 MB) bakes in GLiNER +
-libonnxruntime for PERSON / ORG / LOC detection.
+compressed and cold-starts in <1s; the NER image (1.19 GB compressed,
+[measured on 0.2.0](docs/DEPLOYMENT.md)) bakes in GLiNER + libonnxruntime
+for PERSON / ORG / LOC detection, plus OCR and a signature model for the
+PDF endpoint.
 
 ```bash
 # Patterns-only (no model download, no CGO)
