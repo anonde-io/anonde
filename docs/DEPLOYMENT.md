@@ -28,7 +28,7 @@ For Kubernetes, see [Kubernetes (Helm)](#kubernetes-helm).
 - Bakes the GLiNER FP32 ONNX (`GLINER_ONNX_FILE=onnx/model.onnx`) and tokenizer, and the YOLOS signature model, into `/models/`, so startup needs no outbound network.
 - At boot the server verifies that the model loads and detects (fail-closed, see `ANONDE_ALLOW_NER_FALLBACK` below). The image does not set `WARMUP_ON_START`; set `WARMUP_ON_START=1` to also prime every pool instance before the first request.
 
-The boot verification runs the NER recognizer once, which loads its ONNX session before the server listens. With a pool (`GLINER_POOL_SIZE` ≥ 2), set `WARMUP_ON_START=1` so every instance is loaded before traffic; otherwise the first requests that reach a cold instance can take 5–30 s. Warm calls take ~10–100 ms each.
+The boot verification runs the NER recognizer once, which loads its ONNX session before `/healthz` reports ready (the listener is already up, so route traffic on `/healthz`). With a pool (`GLINER_POOL_SIZE` ≥ 2), set `WARMUP_ON_START=1` so every instance is loaded before traffic; otherwise the first requests that reach a cold instance can take 5–30 s. Warm calls take ~10–100 ms each.
 
 In-memory vault and store are cleared on each redeploy, so a token issued under one variant cannot be revealed after switching to the other.
 

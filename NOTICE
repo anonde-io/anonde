@@ -75,8 +75,8 @@ Presidio (https://github.com/data-privacy-stack/presidio)
   Text normalization, in analyzer/normalize.go
     - The removed invisible characters and the full-width fold rules follow
       Presidio's FullWidthAndInvisibleCharsNormalizer
-      (docs/analyzer/text_normalization.md), with the differences that file
-      documents. No code is reproduced.
+      (docs/analyzer/text_normalization.md); the differences are listed in
+      the comment in analyzer/normalize.go. No code is reproduced.
 
   Presidio-compatible REST API, in internal/api/presidiocompat/
     - The request and response format of Presidio's analyzer and anonymizer

@@ -58,15 +58,18 @@ generic types instead: UK and Canadian postcodes emit `POSTAL_CODE`, and South
 African phone numbers emit `PHONE_NUMBER`.
 
 Presidio ships every country recognizer in this table disabled by default;
-anonde turns them all on. To keep false positives down, most of them report
-only when one of their context words is nearby, even when the number passes
-its checksum: one random number in ten or so passes a single check digit,
-so the checksum alone does not prove what the number is. Four identifier types report without context:
-`DE_ID_CARD` (10-character form with a valid check digit),
-`DE_SOCIAL_SECURITY`, `DE_HEALTH_INSURANCE` and `ZA_ID_NUMBER`. So do a few
-specific forms: `+27` / `0027` South African phone numbers, the separator
-form of `SE_PERSONNUMMER` in a Swedish (`sv`) request, and a Canadian postal
-code right after a province symbol; and the two generic types, `UUID` and
+anonde turns them all on. Most of them report only when one of their
+context words is nearby, even when the number passes its checksum: a format
+alone is ambiguous, one random number in ten or so passes a single check
+digit, and for several (`TR_NATIONAL_ID`, `TH_TNIN`, `IN_GSTIN`, `KR_BRN`)
+the check algorithm could not be confirmed from the issuing authority.
+Four identifier types report without context: `DE_ID_CARD`
+(10-character form with a valid check digit), `DE_SOCIAL_SECURITY`,
+`DE_HEALTH_INSURANCE` and `ZA_ID_NUMBER`. So do a few specific forms: a
+German passport number in a machine-readable zone line, `+27` / `0027`
+South African phone numbers, the separator form of `SE_PERSONNUMMER` in a
+Swedish (`sv`) request, and a Canadian postal code right after a province
+symbol; and the two generic types, `UUID` and
 `GEO_COORDINATES` (except a bare decimal pair). The "Context word" column
 has each rule. Each recognizer's source file cites the specification its
 format and checksum come from.
