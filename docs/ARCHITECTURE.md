@@ -20,14 +20,14 @@ The detection bias is **recall > precision**: anonde would rather over-tokenise 
 
 `AnalyzerEngine.Analyze` ([`analyzer/analyzer.go`](../analyzer/analyzer.go)) runs these steps:
 
-0. Strip ANSI escapes, then **normalize** the text: remove zero-width characters (U+200B, U+2060, U+FEFF, the soft hyphen, …) and fold full-width letters and digits, and full-width symbols inside identifiers, to ASCII. An e-mail split by a zero-width space or an IBAN typed with a full-width input method then matches the ordinary patterns. There is no NFKC; the rules are in [`analyzer/normalize.go`](../analyzer/normalize.go). `AnalysisConfig.DisableTextNormalization` and, on the server, `ANONDE_TEXT_NORMALIZATION=off` turn it off.
+0. Strip ANSI escapes, then **normalize** the text: remove zero-width characters (U+200B, U+2060, U+FEFF, the soft hyphen, …) and fold full-width letters and digits, and full-width symbols inside identifiers, to ASCII. An e-mail split by a zero-width space or an IBAN typed with a full-width input method then matches the ordinary patterns. There is no NFKC; the rules are in [`analyzer/normalize.go`](../analyzer/normalize.go). `AnalysisConfig.DisableTextNormalization` turns it off; on the server, `ANONDE_TEXT_NORMALIZATION=off` turns it off for every surface that analyzes text ([DEPLOYMENT.md](DEPLOYMENT.md#detection-both-variants)).
 1. Keep the recognizers for the request's language and entity set; drop NER ones under `DisableNER`.
 2. Run them concurrently on the normalized text.
-3. Raise scores for context words, add deny-list findings, drop allow-listed ones, apply the score threshold.
+3. Raise scores for context words, add `AnalysisConfig.DenyList` findings (overlapping or touching hits joined into one span), drop allow-listed ones, apply the score threshold.
 4. Resolve overlaps (next section).
 5. Map every offset back through normalization and ANSI stripping to the caller's bytes.
 
-When normalization changed the text, the pattern recognizers also run on the un-normalized text, and a **shadow pass** puts those findings (plus the NER findings, mapped back) through steps 3 and 4 as if normalization did not exist. Anything the shadow result covers that the main result does not is added back. Normalization can therefore only add coverage, never remove it.
+When normalization changed the text, the pattern recognizers also run on the un-normalized text, and a **shadow pass** puts those findings (plus the NER findings, mapped back) through steps 3 and 4 as if normalization did not exist. Anything the shadow result covers that the main result does not is added back; as in conflict resolution, a `UUID` or `GEO_COORDINATES` finding only gets back bytes that no other finding covers. Normalization can therefore only add coverage, never remove it.
 
 ## Directory layout
 
@@ -42,7 +42,7 @@ anonde/
 │       ├── parity_*.go        # region hooks that register the country recognizers
 │       └── ner_gliner.go      # `-tags ner`: GLiNER (open-set NER) via yalue/onnxruntime_go
 ├── anonymizer/                # apply operators to detected spans
-│   ├── anonymizer.go          # mergeAdjacentSameType + dispatch to operators
+│   ├── anonymizer.go          # MergeAdjacentSameType + dispatch to operators
 │   └── operators/             # Replace, Redact, Mask, Hash, Encrypt, Synthesize, Keep
 ├── config/                    # YAML recognizer config (ANONDE_RECOGNIZERS_CONFIG, anonde-scan --config)
 ├── cmd/anonde/                # HTTP service
@@ -66,13 +66,15 @@ Why: pattern recognizers like `DEAnomalyRecognizer` produce fixed scores (0.85);
 
 For structured types (IBAN, PHONE_NUMBER, DATE_TIME, EMAIL_ADDRESS, …) the score-only rule still applies; regex+checksum precision matters more than NER context there. Three exceptions keep the NER preference from costing precision or coverage:
 
-- A finding from a checksum- or validator-backed recognizer (IBAN, credit card, the national IDs with a check digit, …; the list is `validatedStructuredRecognizers`) beats an NER span it fully contains.
+- A finding from a recognizer that drops a candidate whose checksum or validator fails (the national IDs with a check digit such as `DE_STEUER_ID`, `UK_NHS` or `AU_TFN`; the list is `validatedStructuredRecognizers`) beats an NER span of an NER-preferred type that it fully contains. The IBAN and credit card recognizers are not on the list, because they still report a candidate that fails its check.
 - A postal code, street or address finding beats an NER span inside it, so `43566 Bochum` is not cut down to `Bochum`.
-- `UUID` and `GEO_COORDINATES` findings never evict another finding.
+- `UUID` and `GEO_COORDINATES` findings never displace another finding, whatever the score threshold.
 
-**Coverage never shrinks.** Losing a conflict decides the label, not whether the text is redacted: any stretch of the loser that the winner does not cover stays a finding, with the loser's type and score. Stretches without a letter or digit (a lone separator or space) are dropped. A finding that the allow list or the score threshold removed earlier is never brought back.
+**Coverage never shrinks.** Losing a conflict decides the label, not whether the text is redacted: every stretch of a loser that no kept finding covers comes back as a finding of its own, with the loser's type, score and recognizer. Where several losers cover a stretch, the strongest takes it (higher score, then longer span, validated-structured, entity type, recognizer name), and consecutive stretches of one loser are joined. A `UUID` or `GEO_COORDINATES` finding always ranks last here, and a kept one does not count as coverage, so it only keeps bytes that no other finding covers. The output covers exactly the bytes the input findings covered, and no two output findings overlap.
 
-**Ties are deterministic.** Findings are ordered by start, then higher score, then longer span, then validated-structured first, then entity type, then recognizer name, so the output does not depend on the order in which recognizers finished.
+The engine, the anonymizer and `anonde-scan` call the text-aware variant, `RemoveConflictsInText`, which drops a returned stretch that holds no letter or digit (a lone space, line break or `.`), so the line breaks between two findings survive anonymization. A stretch that holds one keeps its white space. `RemoveConflicts` itself cannot see the text and returns every stretch. A finding that the allow list or the score threshold removed earlier is never brought back.
+
+**Ties are deterministic.** Findings are ordered by start, then higher score, then longer span, then validated-structured first, then entity type, then recognizer name (a stable sort), so the output does not depend on the order in which recognizers finished.
 
 See [`analyzer/result.go`](../analyzer/result.go), `shouldReplace`.
 

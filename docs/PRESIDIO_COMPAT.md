@@ -115,11 +115,11 @@ Each result is
   shared text. Presidio's analyzer only removes duplicates of the same
   type, so it can return two results for one span. The part of a losing
   finding outside the winner is still returned, as a result of the
-  loser's type and score; when an ad-hoc finding is involved and
-  `return_decision_process` is true, its explanation says so. Resolving
-  a conflict never leaves text uncovered that either finding covered
-  (white space at the edge of such a part, and parts with no letter or
-  digit, aside).
+  loser's type and score, as the native engine's resolver returns it (a
+  `UUID` or `GEO_COORDINATES` result only keeps text no other result
+  covers). Resolving a conflict never leaves text uncovered that either
+  finding covered, except a leftover part with no letter or digit in
+  it (a lone space, line break or punctuation mark).
 - `entity_type` is the name the request asked for in `entities` (an
   alias such as `DE_TAX_ID` or `UK_POSTCODE`, see
   [Entity names](#entity-names)), otherwise anonde's name.
@@ -350,7 +350,8 @@ deliberate differences:
   Presidio's is `0`.
 - **Conflict resolution on `/analyze`**: one result labels each
   overlapping stretch, and the parts of a loser outside the winner are
-  kept under the loser's type (see [Response](#response)).
+  kept under the loser's type, by the same rules as on `/v1/` (see
+  [Response](#response)).
 - **Exact allow list** ignores case and surrounding white space;
   Presidio's is case-sensitive, so anonde drops a few findings Presidio
   would keep (`JANE@EXAMPLE.COM` when `jane@example.com` is allowed).
