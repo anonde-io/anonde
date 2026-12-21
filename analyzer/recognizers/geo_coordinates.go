@@ -36,15 +36,23 @@ import (
 //  1. Bare decimal pair, "52.520008, 13.404954". Both numbers need at least
 //     four fractional digits (about 11 m), and a coordinate word (latitude,
 //     GPS, Koordinaten, coordonnées, …) must sit within genGeoContextWindow
-//     bytes. This is a hard gate, not a score boost: a pair of floats with
-//     no such word is never reported. Pairs with both values below 1 in
-//     magnitude (scores, probabilities, the ocean near 0,0) and pairs that
-//     are part of a longer list of high-precision floats (vectors) are
-//     rejected too.
+//     bytes. The short words lat / lon / lng only count together (a
+//     latitude word and a longitude word), so "LON:" (London) in an FX
+//     quote or "lat." (lateral) in a scan report is not enough. This is a
+//     hard gate, not a score boost: a pair of floats with no such word is
+//     never reported. Also rejected: pairs with both values below 1 in
+//     magnitude (scores, probabilities, the ocean near 0,0), pairs that are
+//     part of a longer list of high-precision floats (vectors), and pairs
+//     followed by a unit or currency (mm, kWh, EUR, %). Inside "[" the
+//     longitude-first order of a GeoJSON position (RFC 7946 §3.1.1) is
+//     accepted too. A GeoJSON position with an altitude is three numbers
+//     and is rejected like any other vector.
 //  2. Decimal degrees with hemisphere letters, suffix or prefix:
-//     "40.4461° N, 79.9822° W", "N 52.5200 E 13.4050". At least two
-//     fractional digits. A decimal comma is accepted here ("52,5200° N,
-//     13,4050° O"), because the hemisphere letters keep it unambiguous.
+//     "40.4461° N, 79.9822° W", "N 52.5200 E 13.4050". Each number needs
+//     four fractional digits, or two when a degree mark follows it, so
+//     "12.50 N, 30.25 W" (newtons, watts) is not a coordinate. A decimal
+//     comma is accepted here ("52,5200° N, 13,4050° O"), because the
+//     hemisphere letters keep it unambiguous.
 //  3. Degrees and minutes, with optional seconds, and hemisphere letters,
 //     suffix or prefix: 40°26'46"N 79°58'56"W, N 52° 31.200 E 013° 24.300
 //     (the geocaching format, which omits the minute mark).
@@ -62,6 +70,12 @@ import (
 // fraction, minutes and seconds below 60, and the 0,0 placeholder ("null
 // island") is rejected.
 //
+// Spans cover the numbers and marks but not a hemisphere letter at either
+// end ("40.4461° N, 79.9822°" of "40.4461° N, 79.9822° W"). The letter is
+// not sensitive, and leaving it out keeps the span from overlapping a word
+// that starts with it: the "W" of "79.9822° W Mount Rainier" is also the
+// start of a street-directional match.
+//
 // Not detected: ISO 6709 compact strings (+40.20361-075.00417/), NMEA
 // sentences, a single unkeyed coordinate, integer-degree hemisphere pairs
 // ("52° N, 13° E"), and numeric JSON values when the content is parsed as
@@ -69,28 +83,36 @@ import (
 //
 // Default enablement: on, all languages. Presidio keeps its version off
 // because its bare pairs are ungated; here they need a coordinate word, and
-// the other notations are distinctive. On the 25,000 ai4privacy documents
-// (EN/DE/ES/FR/IT) every finding was a real coordinate pair, and about
-// 14 MB of model-training logs, JSONL score dumps and a CSV table gave none.
+// the other notations carry their own evidence. The precision cases are in
+// geo_coordinates_test.go.
 
 // genGeoScore is the fixed score of every geo finding.
 //
+// RemoveConflicts keeps the higher score when spans overlap and drops the
+// loser whole. GLiNER often labels a coordinate pair as LOCATION, either the
+// whole pair (sometimes with the bracket before it) or each number as its own
+// span, with scores from its threshold (0.40 in the NER image) upward. A geo
+// score above the first number's span but below the second's would beat the
+// first, then lose to the second, and leave the first number in clear text;
+// a geo score above a wider span would drop the part of it outside the
+// pair. TestGeo_LosesToNERSpans replays both. 0.35 is below GLiNER's global
+// threshold and above the server's default threshold (0.30), so the pair only
+// counts where nothing at 0.40 or more overlaps it. GLiNER's per-class floors
+// for ID and ORGANIZATION (0.30) are lower; such a span scored below 0.35
+// around a coordinate would lose to it. A containment rule in
+// RemoveConflicts (a pattern span never evicts a wider NER span that holds
+// it) would close that. URL (0.6, a maps link with ?q=lat,lon) is above it
+// too.
+//
+// The cost: a higher-scoring pattern sub-span inside the pair evicts the geo
+// finding, and the rest of the pair stays as visible as it was without this
+// recognizer. The common case is USZipRecognizer (POSTAL_CODE, 0.55) on a
+// five-digit fraction such as the "61982" in "8.61982"
+// (TestGeoEngine_ZipInFraction).
+//
 // No context words are registered for the engine's boost, so the score never
 // moves; the bare-pair context words are a hard gate inside this recognizer.
-// Overlap reasoning (RemoveConflicts keeps the higher score and drops the
-// loser whole):
-//
-//   - It must not outscore a wider span that contains a coordinate, or the
-//     rest of that span would be left in clear text: URLRecognizer (0.6, a
-//     maps link with ?q=lat,lon) and a GLiNER LOCATION span (the shipped
-//     per-class threshold is 0.55, so a NER LOCATION finding scores at least
-//     0.55; on a tie the earlier or longer span is kept).
-//   - It should not lose to a sub-span inside the pair, or the other
-//     coordinate would be left in clear text: USZipRecognizer emits
-//     POSTAL_CODE (0.55) on a five-digit decimal fraction such as the
-//     "72652" in "8.72652". At 0.55 the pair, which starts earlier, keeps
-//     the tie.
-const genGeoScore = 0.55
+const genGeoScore = 0.35
 
 const (
 	// genGeoContextWindow is how far (bytes, each side) the bare-pair gate
@@ -110,7 +132,7 @@ const (
 // finance and ML text.
 var genGeoContextCues = []string{
 	// English
-	"latitude", "longitude", "lat", "lon", "lng", "lat/long", "lat/lon", "lat/lng", "latlng", "latlon",
+	"latitude", "longitude", "lat/long", "lat/lon", "lat/lng", "latlng", "latlon",
 	"coordinate", "coordinates", "coords", "gps", "geo", "geolocation", "geotag", "geocode", "waypoint",
 	"location", "located",
 	// German
@@ -123,6 +145,23 @@ var genGeoContextCues = []string{
 	"coordinata", "latitudine", "longitudine",
 	// Dutch
 	"coördinaten", "coordinaten", "breedtegraad", "lengtegraad", "locatie",
+}
+
+// genGeoShortLatCues and genGeoShortLonCues are the abbreviations. Each is
+// ambiguous alone (LON is also London, lat. is also lateral), so the gate
+// needs one of each.
+var (
+	genGeoShortLatCues = []string{"lat"}
+	genGeoShortLonCues = []string{"lon", "lng"}
+)
+
+// genGeoUnitWords, lower-case, are units and currencies that, right after a
+// decimal pair, mean the numbers are measurements or prices.
+var genGeoUnitWords = map[string]bool{
+	"mm": true, "cm": true, "km": true, "nm": true, "um": true,
+	"mg": true, "kg": true, "ml": true, "kn": true, "kw": true, "mw": true, "kwh": true, "mwh": true,
+	"hz": true, "khz": true, "mhz": true, "ghz": true, "ms": true, "px": true, "pt": true, "pts": true,
+	"eur": true, "usd": true, "gbp": true, "chf": true, "jpy": true, "cny": true,
 }
 
 // Regex building blocks. Whitespace between parts is short, bounded and
@@ -249,18 +288,21 @@ func genGeoBarePairs(text string) []genGeoSpan {
 		if genGeoNumberContinues(text, e) {
 			continue
 		}
-		lat, ok1 := genGeoDecimal(text, m[2], m[3], m[4], m[5], m[6], m[7])
-		lon, ok2 := genGeoDecimal(text, m[8], m[9], m[10], m[11], m[12], m[13])
-		if !ok1 || !ok2 || !genGeoInRange(lat, lon, text[m[6]:m[7]], text[m[12]:m[13]]) {
+		a, ok1 := genGeoDecimal(text, m[2], m[3], m[4], m[5], m[6], m[7])
+		b, ok2 := genGeoDecimal(text, m[8], m[9], m[10], m[11], m[12], m[13])
+		fa, fb := text[m[6]:m[7]], text[m[12]:m[13]]
+		// Latitude first (ISO 6709). Inside a JSON array the order can also
+		// be longitude first (a GeoJSON position).
+		if !ok1 || !ok2 || !(genGeoInRange(a, b, fa, fb) || genGeoOpensArray(text, s) && genGeoInRange(b, a, fb, fa)) {
 			continue
 		}
-		if genGeoAbs(lat) < 1 && genGeoAbs(lon) < 1 {
+		if genGeoAbs(a) < 1 && genGeoAbs(b) < 1 {
 			continue
 		}
 		if genGeoTrailingFloatRE.MatchString(text[e:]) || genGeoLeadingFloatRE.MatchString(text[max(0, s-genGeoVectorLookback):s]) {
 			continue
 		}
-		if !hasLocalContextCue(text, s, e, genGeoContextWindow, genGeoContextWindow, genGeoContextCues) {
+		if genGeoFollowedByUnit(text, e) || !genGeoHasCue(text, s, e) {
 			continue
 		}
 		out = append(out, genGeoSpan{s, e})
@@ -279,10 +321,15 @@ func genGeoDecHemi(text string) []genGeoSpan {
 		if e < len(text) && genIsASCIIAlnum(text[e]) {
 			continue
 		}
+		// Groups 2 and 5 are the fractions; the degree mark, if any, sits
+		// between a fraction and the hemisphere letter after it.
+		if !genGeoHemiPrecisionOK(text[m[4]:m[5]], text[m[5]:m[6]]) || !genGeoHemiPrecisionOK(text[m[10]:m[11]], text[m[11]:m[12]]) {
+			continue
+		}
 		lat, ok1 := genGeoDecimal(text, -1, -1, m[2], m[3], m[4], m[5])
 		lon, ok2 := genGeoDecimal(text, -1, -1, m[8], m[9], m[10], m[11])
 		if ok1 && ok2 && genGeoInRange(lat, lon, text[m[4]:m[5]], text[m[10]:m[11]]) {
-			out = append(out, genGeoSpan{s, e})
+			out = append(out, genGeoSpan{s, genGeoTrimTrailingHemi(text, s, e)})
 		}
 	}
 	for _, m := range genGeoDecHemiPrefixRE.FindAllStringSubmatchIndex(text, -1) {
@@ -293,10 +340,15 @@ func genGeoDecHemi(text string) []genGeoSpan {
 		if genGeoNumberContinues(text, e) {
 			continue
 		}
+		// Groups 3 and 6 are the fractions; the degree mark, if any,
+		// follows the fraction.
+		if !genGeoHemiPrecisionOK(text[m[6]:m[7]], text[m[7]:m[8]]) || !genGeoHemiPrecisionOK(text[m[12]:m[13]], text[m[13]:e]) {
+			continue
+		}
 		lat, ok1 := genGeoDecimal(text, -1, -1, m[4], m[5], m[6], m[7])
 		lon, ok2 := genGeoDecimal(text, -1, -1, m[10], m[11], m[12], m[13])
 		if ok1 && ok2 && genGeoInRange(lat, lon, text[m[6]:m[7]], text[m[12]:m[13]]) {
-			out = append(out, genGeoSpan{s, e})
+			out = append(out, genGeoSpan{genGeoTrimLeadingHemi(text, s, e), e})
 		}
 	}
 	return out
@@ -317,7 +369,7 @@ func genGeoDMS(text string) []genGeoSpan {
 			continue
 		}
 		if genGeoValidDMS(text, m[2:8], m[10:16]) {
-			out = append(out, genGeoSpan{s, e})
+			out = append(out, genGeoSpan{s, genGeoTrimTrailingHemi(text, s, e)})
 		}
 	}
 	for _, m := range genGeoDMSPrefixRE.FindAllStringSubmatchIndex(text, -1) {
@@ -329,7 +381,7 @@ func genGeoDMS(text string) []genGeoSpan {
 			continue
 		}
 		if genGeoValidDMS(text, m[4:10], m[12:18]) {
-			out = append(out, genGeoSpan{s, e})
+			out = append(out, genGeoSpan{genGeoTrimLeadingHemi(text, s, e), e})
 		}
 	}
 	return out
@@ -401,28 +453,36 @@ func genGeoKeyed(text string) []genGeoSpan {
 	if len(lats) == 0 || len(lons) == 0 {
 		return nil
 	}
-	near := func(a, b kv) bool {
-		d := a.keyStart - b.keyStart
-		if d < 0 {
-			d = -d
+	// hasPartner reports whether some entry of others (sorted by keyStart,
+	// as the regex scan produced them) has its key within
+	// genGeoKeyPairWindow bytes of x's key and does not form a pair of
+	// values both below 1 in magnitude (scores, offsets, 0,0). *lo is a
+	// moving lower bound: x values arrive in keyStart order, so entries left
+	// behind never match again. Each scan stops at the window's far edge,
+	// and a window that short holds only a few keys, so pairing is linear in
+	// the number of keys.
+	hasPartner := func(x kv, others []kv, lo *int) bool {
+		for *lo < len(others) && others[*lo].keyStart < x.keyStart-genGeoKeyPairWindow {
+			*lo++
 		}
-		return d <= genGeoKeyPairWindow && !(a.val == 0 && b.val == 0)
+		for k := *lo; k < len(others) && others[k].keyStart <= x.keyStart+genGeoKeyPairWindow; k++ {
+			if genGeoAbs(x.val) >= 1 || genGeoAbs(others[k].val) >= 1 {
+				return true
+			}
+		}
+		return false
 	}
 	var out []genGeoSpan
+	lo := 0
 	for _, la := range lats {
-		for _, lo := range lons {
-			if near(la, lo) {
-				out = append(out, genGeoSpan{la.vs, la.ve})
-				break
-			}
+		if hasPartner(la, lons, &lo) {
+			out = append(out, genGeoSpan{la.vs, la.ve})
 		}
 	}
-	for _, lo := range lons {
-		for _, la := range lats {
-			if near(la, lo) {
-				out = append(out, genGeoSpan{lo.vs, lo.ve})
-				break
-			}
+	lo = 0
+	for _, ln := range lons {
+		if hasPartner(ln, lats, &lo) {
+			out = append(out, genGeoSpan{ln.vs, ln.ve})
 		}
 	}
 	return out
@@ -521,6 +581,81 @@ func genGeoNumberContinues(text string, e int) bool {
 		return true
 	}
 	return text[e] == '.' && e+1 < len(text) && text[e+1] >= '0' && text[e+1] <= '9'
+}
+
+// genGeoHasCue is the bare-pair context gate: one coordinate word, or both a
+// latitude and a longitude abbreviation, within genGeoContextWindow bytes.
+func genGeoHasCue(text string, s, e int) bool {
+	w := genGeoContextWindow
+	if hasLocalContextCue(text, s, e, w, w, genGeoContextCues) {
+		return true
+	}
+	return hasLocalContextCue(text, s, e, w, w, genGeoShortLatCues) && hasLocalContextCue(text, s, e, w, w, genGeoShortLonCues)
+}
+
+// genGeoOpensArray reports whether a "[" precedes position s, blanks aside.
+func genGeoOpensArray(text string, s int) bool {
+	for s > 0 && (text[s-1] == ' ' || text[s-1] == '\t') {
+		s--
+	}
+	return s > 0 && text[s-1] == '['
+}
+
+// genGeoFollowedByUnit reports whether a unit or currency follows the match
+// ending at e, after at most one space: "1.2345, 1.4567 EUR", "12.3456,
+// 45.6789 mm", "…, 13.4050%".
+func genGeoFollowedByUnit(text string, e int) bool {
+	if e < len(text) && (text[e] == ' ' || text[e] == '\t') {
+		e++
+	}
+	if e >= len(text) {
+		return false
+	}
+	for _, sym := range []string{"%", "€", "$", "£", "¥"} {
+		if strings.HasPrefix(text[e:], sym) {
+			return true
+		}
+	}
+	end := e
+	for end < len(text) && end-e < 4 && (text[end] >= 'a' && text[end] <= 'z' || text[end] >= 'A' && text[end] <= 'Z') {
+		end++
+	}
+	if end == e || end < len(text) && genIsASCIIAlnum(text[end]) {
+		return false
+	}
+	return genGeoUnitWords[strings.ToLower(text[e:end])]
+}
+
+// genGeoHemiPrecisionOK applies the notation 2 precision floor to one number:
+// frac is its fractional digits, after is the text between the fraction and
+// the next hemisphere letter (or the end of the match). Four digits always
+// pass; two or three pass only with a degree mark.
+func genGeoHemiPrecisionOK(frac, after string) bool {
+	return len(frac) >= 4 || strings.ContainsAny(after, "°º˚")
+}
+
+// genGeoTrimTrailingHemi drops a hemisphere letter (and the blanks before it)
+// from the end of the span [s,e) and returns the new end.
+func genGeoTrimTrailingHemi(text string, s, e int) int {
+	if e > s && strings.IndexByte("EWO", text[e-1]) >= 0 {
+		e--
+		for e > s && (text[e-1] == ' ' || text[e-1] == '\t') {
+			e--
+		}
+	}
+	return e
+}
+
+// genGeoTrimLeadingHemi drops a hemisphere letter (and the blanks after it)
+// from the start of the span [s,e) and returns the new start.
+func genGeoTrimLeadingHemi(text string, s, e int) int {
+	if s < e && (text[s] == 'N' || text[s] == 'S') {
+		s++
+		for s < e && (text[s] == ' ' || text[s] == '\t') {
+			s++
+		}
+	}
+	return s
 }
 
 // genGeoContainsFoldASCII reports whether text contains needle (lower-case

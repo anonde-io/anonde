@@ -2,8 +2,11 @@ package recognizers
 
 import (
 	"context"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/anonde-io/anonde/analyzer"
 )
@@ -46,21 +49,31 @@ func TestGeo_BarePairNeedsContext(t *testing.T) {
 		"Coordinates: 52.520008, 13.404954":           {"52.520008, 13.404954"},
 		"GPS: -33.868820, 151.209290 at 10:00":        {"-33.868820, 151.209290"},
 		"location: [40.712776, -74.005974]":           {"40.712776, -74.005974"},
-		"Geokoordinaten: [53.5519, 8.72652]":          {"53.5519, 8.72652"},
+		"Geokoordinaten: [53.5143, 8.61982]":          {"53.5143, 8.61982"},
 		"Standort 48.1372,11.5756 laut Fahrtenbuch":   {"48.1372,11.5756"},
 		"Coordonnées GPS : 45.7640, 4.8357":           {"45.7640, 4.8357"},
 		"Coordenadas geográficas: 40.4168, -3.7038":   {"40.4168, -3.7038"},
 		"Coordinate: 41.9028, 12.4964":                {"41.9028, 12.4964"},
 		"lat/lng −22.9068, −43.1729":                  {"−22.9068, −43.1729"},
-		`"geolocation": "50.7873, -0.8048"`:           {"50.7873, -0.8048"},
+		`"geolocation": "50.8214, -0.1372"`:           {"50.8214, -0.1372"},
 		"latitude, longitude = 90.0000, 180.0000":     {"90.0000, 180.0000"},
 		"Koordinaten: 52.5200°, 13.4050° (WGS 84)":    {"52.5200°, 13.4050°"},
 		"GPS fix -0.2298, 36.8219 (near the equator)": {"-0.2298, 36.8219"},
-		"Ort: 49.2692 ,  8.8389":                      {"49.2692 ,  8.8389"},
+		"Ort: 48.7731 ,  9.1829":                      {"48.7731 ,  9.1829"},
+		// The abbreviations count only as a latitude-longitude couple.
+		"lat lon: 52.5200, 13.4050":     {"52.5200, 13.4050"},
+		"(lat, lng) = 52.5200, 13.4050": {"52.5200, 13.4050"},
+		// GeoJSON positions are longitude first.
+		`{"type": "Point", "coordinates": [151.2093, -33.8688]}`: {"151.2093, -33.8688"},
+		`"coordinates": [ -122.4194, 37.7749 ]`:                  {"-122.4194, 37.7749"},
 		// Without one, never.
 		"52.520008, 13.404954":                          nil,
 		"The values were 52.520008, 13.404954 overall.": nil,
 		"Messwerte 48.1372, 11.5756 mmol/l":             nil,
+		// One abbreviation alone is not enough: LON is also London, lat. is
+		// also lateral.
+		"EUR/USD at LON: 1.0850, 1.0849 close": nil,
+		"lat. 12.3456, 45.6789 on the scan":    nil,
 	})
 }
 
@@ -74,10 +87,11 @@ func TestGeo_BarePairNegatives(t *testing.T) {
 		"coordinates (x, y, z): 12.3456, 45.6789, 78.9012":    nil,
 		"location: 1.2345, 6.7890, 2.3456 (three values)":     nil,
 		"GPS 12.345, 45.678":                                  nil, // three decimals: below the floor
-		"location 91.12345, 10.12345":                         nil, // latitude out of range
+		"location 91.12345, 10.12345":                         nil, // latitude out of range (longitude first only inside "[")
 		"location 45.12345, 181.12345":                        nil, // longitude out of range
 		"location 90.0001, 10.0000":                           nil, // 90 only with a zero fraction
 		"location -180.0001, 10.0000":                         nil,
+		"location: [45.1234, 181.1234]":                       nil, // out of range in either order
 		"GPS: 0.0000, 0.0000 (no fix)":                        nil, // null island
 		"location x52.5200, 13.4050":                          nil, // glued to a letter
 		"location 52.5200, 13.4050.7":                         nil, // number continues
@@ -85,19 +99,31 @@ func TestGeo_BarePairNegatives(t *testing.T) {
 		"location 1.52.5200, 13.4050":                         nil, // part of a dotted number
 		"GPS log 192.168.0.1, 10.0.0.1":                       nil, // IP addresses
 		"Lage: 2026-12-21, 10:15:30.1234, 12:00":              nil,
+		// A unit or currency after the pair: measurements and prices.
+		"Standort A: 1.2345, 1.4567 EUR/kWh":    nil,
+		"location: 12.3456, 45.6789 mm":         nil,
+		"Standort 48.1372, 11.5756% Auslastung": nil,
+		"GPS drift 12.3456, 45.6789 cm":         nil,
 		"coordinates\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n52.5200, 13.4050": nil, // cue outside the window
 	})
 }
 
 func TestGeo_DecimalWithHemisphere(t *testing.T) {
 	genTestGeoExpect(t, map[string][]string{
-		"40.4461° N, 79.9822° W":         {"40.4461° N, 79.9822° W"},
-		"40.4461°N 79.9822°W":            {"40.4461°N 79.9822°W"},
-		"at 33.86 S 151.20 E today":      {"33.86 S 151.20 E"},
-		"N 52.5200 E 13.4050":            {"N 52.5200 E 13.4050"},
-		"Pos. S 22.9068, W 43.1729.":     {"S 22.9068, W 43.1729"},
-		"52,5200° N, 13,4050° O":         {"52,5200° N, 13,4050° O"},
-		"48.85° N, 2.35° E is a centre":  {"48.85° N, 2.35° E"},
+		// The span leaves out a hemisphere letter at either end.
+		"40.4461° N, 79.9822° W":        {"40.4461° N, 79.9822°"},
+		"40.4461°N 79.9822°W":           {"40.4461°N 79.9822°"},
+		"at 33.8688 S 151.2093 E today": {"33.8688 S 151.2093"},
+		"N 52.5200 E 13.4050":           {"52.5200 E 13.4050"},
+		"Pos. S 22.9068, W 43.1729.":    {"22.9068, W 43.1729"},
+		"52,5200° N, 13,4050° O":        {"52,5200° N, 13,4050°"},
+		"48.85° N, 2.35° E is a centre": {"48.85° N, 2.35°"},
+		"N 48.85°, E 2.35°":             {"48.85°, E 2.35°"},
+		// Two or three decimals need a degree mark: forces and powers.
+		"at 33.86 S 151.20 E today":      nil,
+		"Load 12.50 N, 30.25 W":          nil,
+		"12.50 N / 30.25 W":              nil,
+		"N 12.50, E 30.25 kN":            nil,
 		"12.50 s, 30.25 w":               nil, // hemisphere letters must be uppercase
 		"91.0000° N, 10.0000° E":         nil,
 		"45.0000° N, 180.5000° E":        nil,
@@ -110,14 +136,14 @@ func TestGeo_DecimalWithHemisphere(t *testing.T) {
 
 func TestGeo_DegreesMinutesSeconds(t *testing.T) {
 	genTestGeoExpect(t, map[string][]string{
-		`40°26'46"N 79°58'56"W`:                  {`40°26'46"N 79°58'56"W`},
-		"52°31′12″N 13°24′18″E":                  {"52°31′12″N 13°24′18″E"},
-		"52° 31′ 12.5″ N, 13° 24′ 18.25″ E":      {"52° 31′ 12.5″ N, 13° 24′ 18.25″ E"},
-		"40º 26' 46'' N 3º 42' 11'' O":           {"40º 26' 46'' N 3º 42' 11'' O"},
-		"Gipfel bei 47°25’N 10°59’O, 2962 m":     {"47°25’N 10°59’O"},
-		"N 52° 31.200 E 013° 24.300":             {"N 52° 31.200 E 013° 24.300"},
-		"N 52° 31.200' E 013° 24.300'":           {"N 52° 31.200' E 013° 24.300'"},
-		"S 33° 52.128′, E 151° 12.558′":          {"S 33° 52.128′, E 151° 12.558′"},
+		`40°26'46"N 79°58'56"W`:                  {`40°26'46"N 79°58'56"`},
+		"52°31′12″N 13°24′18″E":                  {"52°31′12″N 13°24′18″"},
+		"52° 31′ 12.5″ N, 13° 24′ 18.25″ E":      {"52° 31′ 12.5″ N, 13° 24′ 18.25″"},
+		"40º 26' 46'' N 3º 42' 11'' O":           {"40º 26' 46'' N 3º 42' 11''"},
+		"Gipfel bei 47°25’N 10°59’O, 2962 m":     {"47°25’N 10°59’"},
+		"N 52° 31.200 E 013° 24.300":             {"52° 31.200 E 013° 24.300"},
+		"N 52° 31.200' E 013° 24.300'":           {"52° 31.200' E 013° 24.300'"},
+		"S 33° 52.128′, E 151° 12.558′":          {"33° 52.128′, E 151° 12.558′"},
 		"52°61'N 13°24'E":                        nil, // minutes ≥ 60
 		`52°31'60"N 13°24'18"E`:                  nil, // seconds ≥ 60
 		"90°30'N 13°24'E":                        nil, // 90° only with zero minutes
@@ -159,6 +185,8 @@ func TestGeo_KeyedPairs(t *testing.T) {
 		"flat=12.34 lon=13.45":                                          nil, // "flat" is not "lat"
 		"lat=95.1234 lon=13.4050":                                       nil, // out-of-range latitude: no valid pair
 		"lat=0.00 lon=0.00":                                             nil,
+		"lat: 0.5000 lon: 0.2500":                                       nil, // both below 1: scores, offsets
+		"lat: 0.5000 lon: 12.2500":                                      {"0.5000", "12.2500"},
 		"lat=48.137154 " + string(make([]byte, 100)) + " lon=11.576124": nil, // keys too far apart
 	})
 }
@@ -166,8 +194,8 @@ func TestGeo_KeyedPairs(t *testing.T) {
 // TestGeo_MultibyteOffsets checks that spans land on the coordinates and on
 // UTF-8 boundaries when the text and the notation contain multibyte runes.
 func TestGeo_MultibyteOffsets(t *testing.T) {
-	const want = "52°31′12″N 13°24′18″E"
-	text := "Übergabe in Köln → " + want + " ✓"
+	const want = "52°31′12″N 13°24′18″"
+	text := "Übergabe in Köln → " + want + "E ✓"
 	res, _ := NewGeoCoordinatesRecognizer().Analyze(context.Background(), text, nil, "de")
 	if len(res) != 1 {
 		t.Fatalf("%d results", len(res))
@@ -192,6 +220,50 @@ func TestGeo_NoContextBoost(t *testing.T) {
 	}
 	if rec.Name() != "GeoCoordinatesRecognizer" || rec.SupportedEntities()[0] != "GEO_COORDINATES" || rec.SupportedLanguages()[0] != "*" {
 		t.Fatalf("identity: %s %v %v", rec.Name(), rec.SupportedEntities(), rec.SupportedLanguages())
+	}
+}
+
+// TestGeo_KeyedPairsLinear: pairing keyed values must stay linear in the
+// number of keys, or a large JSON body full of lat/lon keys stalls a request.
+func TestGeo_KeyedPairsLinear(t *testing.T) {
+	var b strings.Builder
+	const n = 60000 // a nested-loop pairing takes seconds here
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&b, "lat=%d.%04d ", 10+i%70, i%10000)
+	}
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&b, "lon=%d.%04d ", 10+i%170, i%10000)
+	}
+	start := time.Now()
+	got := genGeoKeyed(b.String())
+	if d := time.Since(start); d > 1500*time.Millisecond {
+		t.Fatalf("genGeoKeyed took %v on %d bytes", d, b.Len())
+	}
+	// Only the keys at the seam (the last lats and first lons) are within
+	// the pairing window of each other.
+	if len(got) == 0 || len(got) > 40 {
+		t.Fatalf("%d paired values", len(got))
+	}
+}
+
+// TestGeo_LosesToNERSpans replays how GLiNER labels coordinates: often each
+// number of the pair as its own LOCATION, or the pair with a bracket in
+// front. RemoveConflicts drops a loser whole, so a geo finding that beat the
+// first of two sub-spans and then lost to the second would leave the first
+// number in clear text. Below every GLiNER score, the pair never wins, and
+// the GLiNER spans are kept as they were.
+func TestGeo_LosesToNERSpans(t *testing.T) {
+	const text = "Standort: [48.7731, 9.1829] laut Protokoll"
+	ps := strings.Index(text, "48.7731")
+	pair := analyzer.RecognizerResult{Start: ps, End: ps + len("48.7731, 9.1829"), Score: genGeoScore, EntityType: "GEO_COORDINATES", RecognizerName: "GeoCoordinatesRecognizer"}
+	lat := analyzer.RecognizerResult{Start: ps, End: ps + 7, Score: 0.41, EntityType: "LOCATION", RecognizerName: "GLiNERRecognizer"}
+	lon := analyzer.RecognizerResult{Start: ps + 9, End: pair.End, Score: 0.60, EntityType: "LOCATION", RecognizerName: "GLiNERRecognizer"}
+	bracket := analyzer.RecognizerResult{Start: ps - 1, End: pair.End, Score: 0.41, EntityType: "LOCATION", RecognizerName: "GLiNERRecognizer"}
+	for _, ner := range [][]analyzer.RecognizerResult{{lat, lon}, {bracket}} {
+		got := analyzer.RemoveConflicts(append([]analyzer.RecognizerResult{pair}, ner...))
+		if !reflect.DeepEqual(got, ner) {
+			t.Errorf("NER %+v: kept %+v", ner, got)
+		}
 	}
 }
 

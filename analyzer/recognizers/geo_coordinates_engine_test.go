@@ -19,13 +19,13 @@ func TestGeoEngine_FoundAndWholePairCovered(t *testing.T) {
 	eng := anonde.DefaultAnalyzerEngine()
 	for _, c := range []struct{ text, want string }{
 		{"Coordinates: 52.520008, 13.404954", "52.520008, 13.404954"},
-		// USZipRecognizer fires on the five-digit fraction "72652" (0.55).
-		// The pair starts earlier and keeps the tie, so both numbers stay
-		// covered by one finding.
-		{"Geokoordinaten: [53.5519, 8.72652]", "53.5519, 8.72652"},
-		{"Ort: 49.92471, 8.38813, Zeit 19:39", "49.92471, 8.38813"},
-		{"40°26'46\"N 79°58'56\"W", "40°26'46\"N 79°58'56\"W"},
+		{"Ort: 49.9247, 8.3881, Zeit 19:39", "49.9247, 8.3881"},
+		{"40°26'46\"N 79°58'56\"W", "40°26'46\"N 79°58'56\""},
 		{"geo:52.520008,13.404954;u=35", "geo:52.520008,13.404954;u=35"},
+		// The trailing hemisphere letter is left out of the span, so the
+		// street-directional match "W Mount Rainier" does not overlap it.
+		{"The cabin is at 46.8523° N, 121.7603° W Mount Rainier side.", "46.8523° N, 121.7603°"},
+		{"Position: 51.5074° N, 0.1278° W\nWeather: sunny", "51.5074° N, 0.1278°"},
 	} {
 		fs, err := eng.Analyze(context.Background(), c.text, genEngineCfg)
 		if err != nil {
@@ -47,6 +47,26 @@ func TestGeoEngine_FoundAndWholePairCovered(t *testing.T) {
 	}
 }
 
+// TestGeoEngine_ZipInFraction: USZipRecognizer fires on a five-digit
+// fraction ("72652" in "8.61982" style numbers) at 0.55, above the geo
+// score, so the pair is dropped and only those digits are covered, exactly
+// as without this recognizer. Pinned so that a change to either side is a
+// deliberate one.
+func TestGeoEngine_ZipInFraction(t *testing.T) {
+	with, without := anonde.DefaultAnalyzerEngine(), genEngineWithoutL9()
+	for _, text := range []string{
+		"Geokoordinaten: [53.5143, 8.61982]",
+		"Ort: 49.92471, 8.38813, Zeit 19:39",
+		// Hemisphere notations with a capitalised word after the letter.
+		"The cabin is at 46.85231° N, 121.76032° W Mount Rainier side.",
+		"Position: 51.50741° N, 0.12784° W\nWeather: sunny",
+		"Summit 40°26'46.12345\"N 79°58'56.54321\"W Pittsburgh",
+		"Fundort 47.37689° N, 8.54169° E Zurich, Probe 12",
+	} {
+		genAssertNoCoverageLoss(t, with, without, text, genEngineCfg)
+	}
+}
+
 // TestGeoEngine_URLWins: coordinates inside a maps link (with a cue word
 // nearby) must not shrink the URL finding to the pair.
 func TestGeoEngine_URLWins(t *testing.T) {
@@ -62,8 +82,10 @@ func TestGeoEngine_URLWins(t *testing.T) {
 	}
 }
 
-// TestGeoEngine_NoCoverageLoss is the leak guard for GEO_COORDINATES, over
-// random coordinates in prose, address, URL, JSON and log templates.
+// TestGeoEngine_NoCoverageLoss is the leak guard for GEO_COORDINATES: random
+// coordinates in every notation, in prose, address, URL, JSON and log
+// templates, including a capitalised word or a line break right after the
+// pair.
 func TestGeoEngine_NoCoverageLoss(t *testing.T) {
 	with, without := anonde.DefaultAnalyzerEngine(), genEngineWithoutL9()
 	templates := []string{
@@ -76,12 +98,69 @@ func TestGeoEngine_NoCoverageLoss(t *testing.T) {
 		"Koordinaten (%s) laut Protokoll vom 21.12.2026",
 		"Tel. 030-1234567, Ort: %s",
 		"%s",
+		"The cabin is at %s Mount Rainier side.",
+		"Position: %s\nWeather: sunny",
+		"Fundort %s Zurich, Probe 12",
+		"Summit %s Pittsburgh",
+		`{"type": "Point", "coordinates": [%s]}`,
+	}
+	ns := func(v float64) string {
+		if v < 0 {
+			return "S"
+		}
+		return "N"
+	}
+	ew := func(v float64) string {
+		if v < 0 {
+			return "W"
+		}
+		return "E"
+	}
+	abs := func(v float64) float64 {
+		if v < 0 {
+			return -v
+		}
+		return v
+	}
+	dms := func(v float64) (int, int, float64) {
+		v = abs(v)
+		d := int(v)
+		m := (v - float64(d)) * 60
+		return d, int(m), (m - float64(int(m))) * 60
 	}
 	rng := rand.New(rand.NewSource(13))
-	for i := 0; i < 900; i++ {
+	notations := []func(lat, lon float64, prec int) string{
+		func(lat, lon float64, p int) string { return fmt.Sprintf("%.*f, %.*f", p, lat, p, lon) },
+		func(lat, lon float64, p int) string { return fmt.Sprintf("%.*f, %.*f", p, lon, p, lat) },
+		func(lat, lon float64, p int) string {
+			return fmt.Sprintf("%.*f° %s, %.*f° %s", p, abs(lat), ns(lat), p, abs(lon), ew(lon))
+		},
+		func(lat, lon float64, p int) string {
+			return fmt.Sprintf("%.*f%s %.*f%s", p, abs(lat), ns(lat), p, abs(lon), ew(lon))
+		},
+		func(lat, lon float64, p int) string {
+			return fmt.Sprintf("%s %.*f, %s %.*f", ns(lat), p, abs(lat), ew(lon), p, abs(lon))
+		},
+		func(lat, lon float64, p int) string {
+			ld, lm, ls := dms(lat)
+			od, om, os := dms(lon)
+			return fmt.Sprintf("%d°%d'%.*f\"%s %d°%d'%.*f\"%s", ld, lm, p-3, ls, ns(lat), od, om, p-3, os, ew(lon))
+		},
+		func(lat, lon float64, p int) string {
+			ld, lm, _ := dms(lat)
+			od, om, _ := dms(lon)
+			return fmt.Sprintf("%s %d° %02d.%03d %s %03d° %02d.%03d", ns(lat), ld, lm, rng.Intn(1000), ew(lon), od, om, rng.Intn(1000))
+		},
+		func(lat, lon float64, p int) string {
+			return fmt.Sprintf("geo:%.*f,%.*f;u=%d", p, lat, p, lon, rng.Intn(100))
+		},
+		func(lat, lon float64, p int) string { return fmt.Sprintf("lat=%.*f lng=%.*f", p, lat, p, lon) },
+	}
+	for i := 0; i < 1800; i++ {
 		prec := 4 + rng.Intn(3)
-		pair := fmt.Sprintf("%.*f, %.*f", prec, rng.Float64()*180-90, prec, rng.Float64()*360-180)
-		text := fmt.Sprintf(templates[i%len(templates)], pair)
+		lat, lon := rng.Float64()*180-90, rng.Float64()*360-180
+		coord := notations[i%len(notations)](lat, lon, prec)
+		text := fmt.Sprintf(templates[(i/len(notations))%len(templates)], coord)
 		for _, thr := range []float64{0, 0.3} {
 			cfg := genEngineCfg
 			cfg.ScoreThreshold = thr
@@ -92,7 +171,7 @@ func TestGeoEngine_NoCoverageLoss(t *testing.T) {
 
 func TestGeoEngine_Deterministic(t *testing.T) {
 	eng := anonde.DefaultAnalyzerEngine()
-	text := "Geokoordinaten: [53.5519, 8.72652]; Gipfel 47°25'N 10°59'E; lat=48.13715 lng=11.57612"
+	text := "Geokoordinaten: [53.5143, 8.61982]; Gipfel 47°25'N 10°59'E; lat=48.13715 lng=11.57612"
 	first, err := eng.Analyze(context.Background(), text, genEngineCfg)
 	if err != nil {
 		t.Fatal(err)
