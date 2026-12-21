@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/anonde-io/anonde"
 	"github.com/anonde-io/anonde/analyzer"
 	"github.com/anonde-io/anonde/internal/api"
@@ -19,7 +21,10 @@ import (
 // the booted engine and the native API's defaults.
 func TestPresidioCompatDeps_LiveEngine(t *testing.T) {
 	engine := anonde.DefaultAnalyzerEngine()
-	d := presidioCompatDeps(engine)
+	// A real Recorder (a pointer), so the identity check below cannot pass
+	// by two zero-size no-op values comparing equal.
+	rec := metrics.New(prometheus.NewRegistry())
+	d := presidioCompatDeps(engine, rec)
 
 	if d.Analyzer != presidiocompat.Analyzer(engine) {
 		t.Fatal("Analyzer is not the booted engine")
@@ -36,13 +41,16 @@ func TestPresidioCompatDeps_LiveEngine(t *testing.T) {
 	if d.Logger == nil {
 		t.Fatal("Logger is nil")
 	}
+	if d.Metrics != rec {
+		t.Fatal("Metrics is not the server's Recorder")
+	}
 }
 
 // TestPresidioCompatDeps_RecognizersReadAtCallTime: a registry swapped in
 // after wiring is the one the compat surface reads.
 func TestPresidioCompatDeps_RecognizersReadAtCallTime(t *testing.T) {
 	engine := anonde.DefaultAnalyzerEngine()
-	d := presidioCompatDeps(engine)
+	d := presidioCompatDeps(engine, metrics.NewNoop())
 
 	engine.Registry = analyzer.NewRecognizerRegistry()
 	if n := len(d.Recognizers()); n != 0 {
@@ -58,7 +66,7 @@ func TestPresidioCompat_InsideConcurrencyBudget(t *testing.T) {
 	svc := core.NewService(engine, anonde.DefaultAnonymizerEngine(),
 		store.NewMemoryVault(), store.NewMemoryStore(), &policy.Static{}, metrics.NewNoop())
 	httpAPI := api.NewHTTPServer(svc)
-	httpAPI.SetPresidioCompat(presidioCompatDeps(engine))
+	httpAPI.SetPresidioCompat(presidioCompatDeps(engine, metrics.NewNoop()))
 
 	limiter := newConcurrencyLimiter(1)
 	ts := httptest.NewServer(limiter.wrap(httpAPI.Routes()))

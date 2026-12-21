@@ -152,13 +152,13 @@ func TestPresidioCompat_DepsReachHandler(t *testing.T) {
 		t.Fatalf("DefaultScoreThreshold = %v", got.DefaultScoreThreshold)
 	}
 
-	resp, err := http.Get(ts.URL + "/presidio/health")
+	resp, err := http.Post(ts.URL+"/presidio/analyze", "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if seenPath != "/health" {
-		t.Fatalf("handler saw path %q, want /health (prefix stripped)", seenPath)
+	if seenPath != "/analyze" {
+		t.Fatalf("handler saw path %q, want /analyze (prefix stripped)", seenPath)
 	}
 	if seenReady {
 		t.Fatal("Ready() = true while the server is not ready")
@@ -168,7 +168,7 @@ func TestPresidioCompat_DepsReachHandler(t *testing.T) {
 	}
 
 	srv.SetReady(true)
-	resp, err = http.Get(ts.URL + "/presidio/health")
+	resp, err = http.Post(ts.URL+"/presidio/analyze", "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,6 +252,40 @@ func TestPresidioCompat_BodyCap(t *testing.T) {
 	}
 	if mbe.Limit != 64 {
 		t.Fatalf("limit = %d, want 64", mbe.Limit)
+	}
+}
+
+// TestPresidioCompat_HealthNotAudited: /presidio/health is a probe target
+// like /healthz, so it stays out of the audit log; other compat routes
+// are audited.
+func TestPresidioCompat_HealthNotAudited(t *testing.T) {
+	buf := installCapturingLogger(t)
+	srv := NewHTTPServer(newTestService())
+	ts := httptest.NewServer(srv.Routes())
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL + "/presidio/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if got := resp.Header.Get(requestIDHeader); got != "" {
+		t.Errorf("/presidio/health set %s = %q, want none", requestIDHeader, got)
+	}
+	if lines := buf.lines(); len(lines) != 0 {
+		t.Errorf("/presidio/health emitted audit lines: %v", lines)
+	}
+
+	resp, err = http.Post(ts.URL+"/presidio/analyze", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.Header.Get(requestIDHeader) == "" {
+		t.Errorf("/presidio/analyze has no %s, want it audited", requestIDHeader)
+	}
+	if len(buf.lines()) == 0 {
+		t.Error("/presidio/analyze emitted no audit lines")
 	}
 }
 

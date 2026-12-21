@@ -411,11 +411,12 @@ func (r *statusRecorder) Flush() {
 //     working?" without instrumenting individual handlers.
 //   - request_end with status, duration, and bytes written on completion.
 //
-// /healthz is skipped because any container scheduler hits it on
-// a sub-minute cadence and would otherwise drown the audit log.
+// /healthz and the Presidio-compatible /presidio/health are skipped
+// because schedulers and Presidio-style healthchecks hit them on a
+// sub-minute cadence and would otherwise drown the audit log.
 func auditMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/healthz" {
+		if r.URL.Path == "/healthz" || r.URL.Path == presidioCompatPrefix+"/health" {
 			next.ServeHTTP(w, r)
 			return
 		}

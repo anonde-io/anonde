@@ -21,6 +21,7 @@ import (
 	"net/http"
 
 	"github.com/anonde-io/anonde/analyzer"
+	"github.com/anonde-io/anonde/internal/metrics"
 )
 
 // Analyzer runs detection. *analyzer.AnalyzerEngine satisfies it.
@@ -58,6 +59,13 @@ type Deps struct {
 	// when it is nil.
 	Logger *slog.Logger
 
+	// Metrics is the server's Recorder, the one core.Service records
+	// request spans on (and that telemetry wraps). The engine already
+	// records per-finding counters; handlers should open a Request span
+	// per call so compat traffic shows up in request metrics too. New
+	// substitutes metrics.NewNoop() when it is nil.
+	Metrics metrics.Recorder
+
 	// Ready reports whether the server's boot gates have passed (the
 	// same signal as /healthz). api.HTTPServer fills it when unset; New
 	// substitutes a func returning true when it is still nil.
@@ -78,6 +86,9 @@ func (d Deps) withDefaults() Deps {
 	}
 	if d.Logger == nil {
 		d.Logger = slog.Default()
+	}
+	if d.Metrics == nil {
+		d.Metrics = metrics.NewNoop()
 	}
 	if d.Ready == nil {
 		d.Ready = func() bool { return true }

@@ -122,7 +122,7 @@ func main() {
 
 	httpAPI := api.NewHTTPServer(svc)
 	httpAPI.SetMaxRequestBytes(maxBytes)
-	httpAPI.SetPresidioCompat(presidioCompatDeps(analyzerEngine))
+	httpAPI.SetPresidioCompat(presidioCompatDeps(analyzerEngine, recorder))
 
 	// ANONDE_MAX_CONCURRENT_REQUESTS gates total in-flight HTTP work.
 	// Unset / 0 / negative = unlimited (current behaviour). Recommended
@@ -255,9 +255,10 @@ const presidioCompatDefaultScoreThreshold = 0.3
 
 // presidioCompatDeps wires the Presidio-compatible surface (/presidio/)
 // to the engine this server booted, so compat requests see the same
-// recognizers, NER backend and metrics as the native API. The surface is
-// stateless: it gets the analyzer, never the vault or the store.
-func presidioCompatDeps(engine *analyzer.AnalyzerEngine) presidiocompat.Deps {
+// recognizers and NER backend as the native API, and record on the same
+// metrics Recorder. The surface is stateless: it gets the analyzer,
+// never the vault or the store.
+func presidioCompatDeps(engine *analyzer.AnalyzerEngine, recorder metrics.Recorder) presidiocompat.Deps {
 	return presidiocompat.Deps{
 		Analyzer: engine,
 		// A closure, not engine.Registry.All, so a registry swapped in
@@ -268,6 +269,7 @@ func presidioCompatDeps(engine *analyzer.AnalyzerEngine) presidiocompat.Deps {
 		// disable_ner default.
 		DisableNER: false,
 		Logger:     slog.Default(),
+		Metrics:    recorder,
 	}
 }
 

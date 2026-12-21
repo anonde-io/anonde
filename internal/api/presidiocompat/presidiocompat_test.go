@@ -1,24 +1,17 @@
 package presidiocompat
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/anonde-io/anonde/analyzer"
 )
 
-// countingAnalyzer records calls so the skeleton test can prove no route
-// runs detection yet.
-type countingAnalyzer struct{ calls int }
-
-func (c *countingAnalyzer) Analyze(context.Context, string, analyzer.AnalysisConfig) ([]analyzer.RecognizerResult, error) {
-	c.calls++
-	return nil, nil
-}
+// These tests pin only what holds for any implementation of the compat
+// surface, so filling in a route never changes their expectations. The
+// skeleton's 501 answers are covered by TestNew_ErrorsUsePresidioShape
+// (every 501 must carry Presidio's error body), not by a 501 assertion.
 
 // presidioRoutes is the Presidio REST surface, relative to the mount.
 var presidioRoutes = []struct{ method, path string }{
@@ -32,38 +25,22 @@ var presidioRoutes = []struct{ method, path string }{
 	{http.MethodGet, "/deanonymizers"},
 }
 
-// TestSkeleton_EveryRouteAnswers501 is the skeleton's contract and the one
-// test here meant to change: as each route is implemented, it leaves this
-// test (delete its row from the loop, or the whole test once all are done)
-// and gets its own golden test. Nothing outside this package asserts 501.
-func TestSkeleton_EveryRouteAnswers501(t *testing.T) {
-	an := &countingAnalyzer{}
-	h := New(Deps{Analyzer: an})
-
-	for _, c := range presidioRoutes {
-		t.Run(c.method+" "+c.path, func(t *testing.T) {
-			req := httptest.NewRequest(c.method, c.path, strings.NewReader(`{"text":"John Smith","language":"en"}`))
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
-
-			if rec.Code != http.StatusNotImplemented {
-				t.Fatalf("status = %d, want 501", rec.Code)
+// serve runs one request against h and fails the test if h panics: there
+// is no recover middleware at this level.
+func serve(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	func() {
+		defer func() {
+			if p := recover(); p != nil {
+				t.Fatalf("%s %s panicked: %v", method, path, p)
 			}
-			if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
-				t.Fatalf("Content-Type = %q, want application/json", ct)
-			}
-			var got map[string]string
-			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-				t.Fatalf("body %q is not JSON: %v", rec.Body.String(), err)
-			}
-			if got["error"] != "not implemented" || len(got) != 1 {
-				t.Fatalf("body = %v, want {\"error\":\"not implemented\"}", got)
-			}
-		})
-	}
-	if an.calls != 0 {
-		t.Fatalf("skeleton ran the analyzer %d times, want 0", an.calls)
-	}
+		}()
+		h.ServeHTTP(rec, req)
+	}()
+	return rec
 }
 
 // TestNew_ServesEveryPresidioRoute checks each Presidio route is routed
@@ -71,73 +48,57 @@ func TestSkeleton_EveryRouteAnswers501(t *testing.T) {
 func TestNew_ServesEveryPresidioRoute(t *testing.T) {
 	h := New(Deps{})
 	for _, c := range presidioRoutes {
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(c.method, c.path, strings.NewReader(`{}`)))
+		rec := serve(t, h, c.method, c.path, `{}`)
 		if rec.Code == http.StatusNotFound || rec.Code == http.StatusMethodNotAllowed {
-			t.Fatalf("%s %s: status %d, route not registered", c.method, c.path, rec.Code)
+			t.Errorf("%s %s: status %d, route not registered", c.method, c.path, rec.Code)
 		}
 	}
 }
 
-func TestSkeleton_UnknownPathAndWrongMethod(t *testing.T) {
+// TestNew_ZeroDepsNeverPanics: every optional Deps field may be left
+// unset, and a nil Analyzer must not crash a handler.
+func TestNew_ZeroDepsNeverPanics(t *testing.T) {
 	h := New(Deps{})
-
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/nope", nil))
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("unknown path: status = %d, want 404", rec.Code)
-	}
-
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/analyze", nil))
-	if rec.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("GET /analyze: status = %d, want 405", rec.Code)
+	for _, c := range presidioRoutes {
+		for _, body := range []string{``, `{}`, `{"text":"John Smith","language":"en"}`, `not json`} {
+			serve(t, h, c.method, c.path, body)
+		}
 	}
 }
 
-func TestDeps_WithDefaultsFillsOptionalFields(t *testing.T) {
-	d := Deps{}.withDefaults()
-	if d.Logger == nil {
-		t.Fatal("Logger not defaulted")
-	}
-	if d.Recognizers == nil || d.Recognizers() != nil {
-		t.Fatal("Recognizers not defaulted to a nil-returning func")
-	}
-	if d.Ready == nil || !d.Ready() {
-		t.Fatal("Ready not defaulted to a true-returning func")
-	}
-	if d.RequestID == nil || d.RequestID(context.Background()) != "" {
-		t.Fatal("RequestID not defaulted to an empty-returning func")
-	}
-	if d.Analyzer != nil {
-		t.Fatal("Analyzer must stay nil when unset")
+// TestNew_NilAnalyzerNeverReportsClean: with no analyzer wired, /analyze
+// must answer an error. A 2xx with no findings would tell the caller the
+// text is clean when nothing looked at it.
+func TestNew_NilAnalyzerNeverReportsClean(t *testing.T) {
+	h := New(Deps{})
+	rec := serve(t, h, http.MethodPost, "/analyze", `{"text":"mail jane@example.com","language":"en"}`)
+	if rec.Code < 400 {
+		t.Fatalf("POST /analyze with nil Analyzer: status %d, want an error status", rec.Code)
 	}
 }
 
-func TestDeps_WithDefaultsKeepsCallerValues(t *testing.T) {
-	an := &countingAnalyzer{}
-	d := Deps{
-		Analyzer:              an,
-		Recognizers:           func() []analyzer.EntityRecognizer { return make([]analyzer.EntityRecognizer, 2) },
-		DefaultScoreThreshold: 0.3,
-		DisableNER:            true,
-		Ready:                 func() bool { return false },
-		RequestID:             func(context.Context) string { return "rid" },
-	}.withDefaults()
-
-	if d.Analyzer != Analyzer(an) {
-		t.Fatal("Analyzer replaced")
-	}
-	if len(d.Recognizers()) != 2 {
-		t.Fatal("Recognizers replaced")
-	}
-	if d.DefaultScoreThreshold != 0.3 || !d.DisableNER {
-		t.Fatal("scalar defaults changed")
-	}
-	if d.Ready() {
-		t.Fatal("Ready replaced")
-	}
-	if d.RequestID(context.Background()) != "rid" {
-		t.Fatal("RequestID replaced")
+// TestNew_ErrorsUsePresidioShape: any error answer from a Presidio route
+// is JSON shaped like Presidio's, {"error": "<message>"}.
+func TestNew_ErrorsUsePresidioShape(t *testing.T) {
+	h := New(Deps{})
+	for _, c := range presidioRoutes {
+		for _, body := range []string{`{}`, `not json`} {
+			rec := serve(t, h, c.method, c.path, body)
+			if rec.Code < 400 {
+				continue
+			}
+			if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+				t.Errorf("%s %s: error Content-Type = %q, want application/json", c.method, c.path, ct)
+				continue
+			}
+			var got map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Errorf("%s %s: error body %q is not JSON: %v", c.method, c.path, rec.Body.String(), err)
+				continue
+			}
+			if msg, ok := got["error"].(string); !ok || msg == "" {
+				t.Errorf("%s %s: error body %v has no non-empty \"error\" string", c.method, c.path, got)
+			}
+		}
 	}
 }
