@@ -440,10 +440,9 @@ func (rec *adHocRecognizer) analyze(text string, toks *textTokens, b *matchBudge
 	// word it contains (-1 for none), so each token is scanned once.
 	hits := map[int]int{}
 	for i := range out {
-		if i%budgetStride == budgetStride-1 {
-			if err := b.check(); err != nil {
-				return nil, err
-			}
+		// Each match looks at up to contextPrefixCount+1 words.
+		if err := b.spend(contextPrefixCount + 1); err != nil {
+			return nil, err
 		}
 		best := rec.reqHit
 		for _, ti := range toks.window(out[i].start, contextPrefixCount) {
@@ -509,7 +508,7 @@ func budgetError(err error) *apiError {
 	switch {
 	case errors.Is(err, errRegexBudget):
 		return newAPIError(http.StatusBadRequest, fmt.Sprintf(
-			"ad-hoc recognizers, context words and allow list took longer than %s on this text; shorten the text or simplify the patterns", regexTimeBudget))
+			"this request's ad-hoc recognizers, context words, allow list and entity filter took longer than %s; shorten the text or simplify the patterns", regexTimeBudget))
 	case errors.Is(err, errTooManyFindings):
 		return newAPIError(http.StatusBadRequest, err.Error()+"; narrow the patterns or split the text")
 	}

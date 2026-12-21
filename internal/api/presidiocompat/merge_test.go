@@ -1,8 +1,11 @@
 package presidiocompat
 
 import (
+	"context"
+	"errors"
 	"math/rand"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -96,7 +99,10 @@ func TestMergeFindings_NeverShrinksCoverage(t *testing.T) {
 				Score:          float64(rng.Intn(5)+5) / 10,
 			}})
 		}
-		out := mergeFindings(text, in, nil)
+		out, err := mergeFindings(text, in, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
 
 		covered := make([]bool, len(text))
 		for _, f := range out {
@@ -196,5 +202,102 @@ func TestTextTokens_WindowMatchesLinearScan(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A finding of a type the request did not name can win a conflict in the
+// engine and take a requested finding with it. The handler then asks the
+// engine again for its unresolved findings, so the requested one is
+// returned whole.
+func TestAnalyze_UnrequestedWinnerDoesNotHideRequestedFinding(t *testing.T) {
+	text := "Follow #Jane Doe on Instagram"
+	engine := &fakeAnalyzer{results: func(text string) []analyzer.RecognizerResult {
+		return []analyzer.RecognizerResult{
+			span(t, text, "#Jane", "ORGANIZATION", "SocialHandleRecognizer", 0.78),
+			span(t, text, "Jane Doe", "PERSON", "DEAnomalyRecognizer", 0.6),
+		}
+	}}
+	h := New(Deps{Analyzer: engine})
+	out := analyzeOK(t, h, map[string]any{"text": text, "language": "de", "entities": []string{"PERSON"}})
+	s, e := runeSpan(t, text, "Jane Doe")
+	if len(out) != 1 || out[0].EntityType != "PERSON" || out[0].Start != s || out[0].End != e {
+		t.Fatalf("want PERSON [%d,%d), got %+v", s, e, out)
+	}
+	if n := len(engine.cfgs); n != 2 || !engine.cfgs[0].RemoveConflicts || engine.cfgs[1].RemoveConflicts {
+		t.Errorf("engine calls %+v, want one resolved, then one unresolved", engine.cfgs)
+	}
+
+	// Nothing dropped: one call, with the engine's own conflict resolution.
+	engine.cfgs = nil
+	analyzeOK(t, h, map[string]any{"text": text, "language": "de", "entities": []string{"PERSON", "ORGANIZATION"}})
+	if n := len(engine.cfgs); n != 1 || !engine.cfgs[0].RemoveConflicts {
+		t.Errorf("engine calls %+v, want one resolved call", engine.cfgs)
+	}
+}
+
+// The same scenario with the live engine.
+func TestAnalyze_UnrequestedWinnerDoesNotHideRequestedFinding_RealEngine(t *testing.T) {
+	text := "Follow #Jane Doe on Instagram"
+	out := analyzeOK(t, New(realDeps()), map[string]any{"text": text, "language": "de", "entities": []string{"PERSON"}})
+	s, e := runeSpan(t, text, "Jane Doe")
+	covered := false
+	for _, r := range out {
+		if r.EntityType == "PERSON" && r.Start <= s && e <= r.End {
+			covered = true
+		}
+	}
+	if !covered {
+		t.Errorf("PERSON %q not covered: %+v", "Jane Doe", out)
+	}
+}
+
+func TestMergeFindings_ChecksTheBudget(t *testing.T) {
+	var in []finding
+	for i := 0; i < budgetUnits+10; i++ {
+		in = append(in, finding{res: analyzer.RecognizerResult{Start: i, End: i + 3, EntityType: "X", RecognizerName: "R", Score: 0.5}})
+	}
+	text := strings.Repeat("a", budgetUnits+20)
+	spent := &matchBudget{ctx: context.Background(), deadline: time.Now().Add(-time.Second)}
+	if _, err := mergeFindings(text, in, spent, nil); !errors.Is(err, errRegexBudget) {
+		t.Errorf("err %v, want the budget error", err)
+	}
+}
+
+// The budget is shared by every regex call of a request: many cheap calls
+// (a pattern that matches empty everywhere, an allow-list regex run once
+// per finding) stop as surely as one long scan.
+func TestAnalyze_BudgetBoundsManyRegexCalls(t *testing.T) {
+	empty := `(?:` + strings.Repeat("a?", 100) + `){5}`
+	text := strings.Repeat("x", 3000)
+	findings := func(text string) []analyzer.RecognizerResult {
+		var out []analyzer.RecognizerResult
+		for i := 0; i+1 < len(text); i += 2 {
+			out = append(out, analyzer.RecognizerResult{Start: i, End: i + 1, EntityType: "X", RecognizerName: "R", Score: 0.9})
+		}
+		return out
+	}
+	for name, body := range map[string]string{
+		"empty matches":     `{"text":"` + text + `","language":"en","ad_hoc_recognizers":[{"supported_entity":"X","patterns":[{"name":"p","regex":"` + empty + `","score":0.5}]}]}`,
+		"allow per finding": `{"text":"` + text + `","language":"en","allow_list_match":"regex","allow_list":["` + empty + `c"]}`,
+	} {
+		s := newServer(Deps{Analyzer: &fakeAnalyzer{results: findings}})
+		s.regexBudget = -time.Second // already spent
+		rec := serve(t, s, http.MethodPost, "/analyze", body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "took longer than") {
+			t.Errorf("%s: status %d: %.200s", name, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestAnalyze_CancelledRequestIsNotAnEmptyAnswer(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	body := `{"text":"` + strings.Repeat("ab ", 50000) + `","language":"en","ad_hoc_recognizers":[{"supported_entity":"X","patterns":[{"name":"p","regex":"(a|b)+x","score":0.5}]}]}`
+	req := httptest.NewRequest(http.MethodPost, "/analyze", strings.NewReader(body)).WithContext(ctx)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	New(Deps{Analyzer: &fakeAnalyzer{}}).ServeHTTP(rec, req)
+	if rec.Code < 400 {
+		t.Errorf("status %d: %s", rec.Code, rec.Body.String())
 	}
 }

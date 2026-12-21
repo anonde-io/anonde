@@ -72,7 +72,7 @@ func parseAllowList(terms []string, match *string, flags *int, src *sourceBudget
 		}
 		return al, nil
 	}
-	re, aerr := compileRequestRegex(strings.Join(kept, "|"), f, "allow_list", maxRegexSourceBytes)
+	re, aerr := compileAllowRegex(strings.Join(kept, "|"), f, "allow_list", maxRegexSourceBytes)
 	if aerr != nil {
 		return nil, aerr
 	}

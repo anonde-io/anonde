@@ -338,3 +338,40 @@ func TestPyAllCases_MatchPython(t *testing.T) {
 		}
 	}
 }
+
+func TestCompile_RefusesHugePrograms(t *testing.T) {
+	huge := `(?:` + strings.Repeat("a?", 200) + `){1000}`
+	_, aerr := compileRequestRegex(huge, defaultRegexFlags, "test", maxRegexBytes)
+	if aerr == nil || !strings.Contains(aerr.msg, "instructions") {
+		t.Errorf("got %v, want a 400 naming the instruction cap", aerr)
+	}
+}
+
+// Python's $ without MULTILINE matches at the end and before a final
+// newline. Detection reads it wider (before any newline), the allow list
+// narrower (only at the end), so neither lets text through that Python
+// would catch.
+func TestDollar_AllowListIsNarrower(t *testing.T) {
+	allow, aerr := compileAllowRegex(`^jane$`, 18, "test", maxRegexBytes)
+	if aerr != nil {
+		t.Fatal(aerr)
+	}
+	detect, aerr := compileRequestRegex(`^jane$`, 18, "test", maxRegexBytes)
+	if aerr != nil {
+		t.Fatal(aerr)
+	}
+	for _, c := range []struct {
+		text          string
+		allow, detect bool
+	}{
+		{"jane", true, true},
+		{"jane\nmüller", false, true}, // Python: no match
+	} {
+		if got, _ := allow.search(c.text, nil); got != c.allow {
+			t.Errorf("allow list on %q: %v", c.text, got)
+		}
+		if got, _ := detect.search(c.text, nil); got != c.detect {
+			t.Errorf("pattern on %q: %v", c.text, got)
+		}
+	}
+}

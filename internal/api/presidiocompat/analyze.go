@@ -2,11 +2,13 @@ package presidiocompat
 
 import (
 	"bytes"
+	"container/heap"
 	"context"
 	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -133,6 +135,12 @@ func (s *server) handleAnalyze(w http.ResponseWriter, r *http.Request) {
 				writeError(w, aerr.status, aerr.msg)
 				return
 			}
+			if r.Context().Err() != nil {
+				// The client has gone (or the server is stopping): not a
+				// failure worth logging, and never an empty "clean" 200.
+				writeError(w, http.StatusServiceUnavailable, "the request was cancelled before the analysis finished")
+				return
+			}
 			s.logFailure(r, "/analyze", err, "correlation_id", plan.correlationID)
 			writeError(w, http.StatusInternalServerError, "Analysis failed; see the server log for the request id")
 			return
@@ -245,49 +253,32 @@ func adHocRecognizerName(i int) string {
 //
 // The engine applies the exact allow list, the score threshold and its
 // own conflict resolution, in that order, so dropping a finding never
-// takes text it had displaced with it. A regex allow list can only run
-// after the engine, so with one the engine returns its findings
-// unresolved and they are resolved here, after the allow list. Ad-hoc
-// findings pass their own threshold and allow list, then merge with the
-// engine's findings without losing coverage (mergeFindings).
+// takes text it had displaced with it. Two filters can only run after the
+// engine: the request's entities (a recognizer may return types it was
+// not asked for) and a regex allow list. When either drops one of the
+// engine's findings, that finding may have won a conflict and taken an
+// overlapping one with it, so the engine is asked again for its
+// unresolved findings, and every one that passes the filters is kept.
+// Ad-hoc findings pass their own threshold and allow list, then
+// everything merges without losing coverage (mergeFindings).
 func (s *server) analyzeText(ctx context.Context, text string, p *analyzePlan, span metrics.RequestSpan, budget *matchBudget, found *int) ([]resultJSON, error) {
 	cfg := analyzer.AnalysisConfig{
 		Language:        p.language,
 		Entities:        p.engineEntities,
 		ScoreThreshold:  p.threshold,
-		RemoveConflicts: !p.allow.isRegex(),
+		RemoveConflicts: true,
 		DisableNER:      s.deps.DisableNER,
 		AllowList:       p.allow.engineTerms(),
 	}
-	start := time.Now()
-	engineResults, err := s.deps.Analyzer.Analyze(ctx, text, cfg)
-	span.AnalyzeDuration(s.deps.AnalyzerBackend, time.Since(start).Seconds())
+	findings, dropped, err := s.engineFindings(ctx, text, cfg, p, span, budget, nil)
 	if err != nil {
 		return nil, err
 	}
-
-	findings := make([]finding, 0, len(engineResults))
-	for _, res := range engineResults {
-		if res.Start < 0 || res.End > len(text) || res.Start > res.End {
-			// Unmappable: fail closed rather than drop a finding.
-			return nil, fmt.Errorf("engine returned an invalid span [%d,%d) for a %d-byte text", res.Start, res.End, len(text))
+	if dropped {
+		cfg.RemoveConflicts = false
+		if findings, _, err = s.engineFindings(ctx, text, cfg, p, span, budget, findings); err != nil {
+			return nil, err
 		}
-		if res.Start == res.End {
-			continue // covers no text
-		}
-		if p.want != nil && !p.want[strings.ToUpper(res.EntityType)] {
-			continue
-		}
-		if p.allow.isRegex() {
-			allowed, err := p.allow.allows(text[res.Start:res.End], budget)
-			if err != nil {
-				return nil, err
-			}
-			if allowed {
-				continue
-			}
-		}
-		findings = append(findings, finding{res: res, display: res.RecognizerName, originalScore: res.Score})
 	}
 	s.applyRequestContext(text, findings, p)
 
@@ -323,9 +314,12 @@ func (s *server) analyzeText(ctx context.Context, text string, p *analyzePlan, s
 		}
 	}
 
-	merged := mergeFindings(text, findings, func(winner, loser analyzer.RecognizerResult) {
+	merged, err := mergeFindings(text, findings, budget, func(winner, loser analyzer.RecognizerResult) {
 		s.deps.Metrics.ConflictResolved(conflictKind(winner.RecognizerName), conflictKind(loser.RecognizerName))
 	})
+	if err != nil {
+		return nil, err
+	}
 
 	spans := make([][2]int, len(merged))
 	for i, f := range merged {
@@ -355,60 +349,97 @@ func (s *server) analyzeText(ctx context.Context, text string, p *analyzePlan, s
 	return out, nil
 }
 
+// engineFindings runs the engine and appends to have its findings that
+// pass the request's entity filter and regex allow list, skipping exact
+// duplicates of what have already holds. dropped reports whether a
+// filter removed one.
+func (s *server) engineFindings(ctx context.Context, text string, cfg analyzer.AnalysisConfig, p *analyzePlan, span metrics.RequestSpan, budget *matchBudget, have []finding) (out []finding, dropped bool, err error) {
+	start := time.Now()
+	results, err := s.deps.Analyzer.Analyze(ctx, text, cfg)
+	span.AnalyzeDuration(s.deps.AnalyzerBackend, time.Since(start).Seconds())
+	if err != nil {
+		return nil, false, err
+	}
+	seen := make(map[analyzer.RecognizerResult]bool, len(have))
+	for _, f := range have {
+		seen[f.res] = true
+	}
+	out = have
+	for _, res := range results {
+		if res.Start < 0 || res.End > len(text) || res.Start > res.End {
+			// Unmappable: fail closed rather than drop a finding.
+			return nil, false, fmt.Errorf("engine returned an invalid span [%d,%d) for a %d-byte text", res.Start, res.End, len(text))
+		}
+		if res.Start == res.End || seen[res] {
+			continue // covers no text, or already kept
+		}
+		if p.want != nil && !p.want[strings.ToUpper(res.EntityType)] {
+			dropped = true
+			continue
+		}
+		if p.allow.isRegex() {
+			allowed, err := p.allow.allows(text[res.Start:res.End], budget)
+			if err != nil {
+				return nil, false, err
+			}
+			if allowed {
+				dropped = true
+				continue
+			}
+		}
+		seen[res] = true
+		out = append(out, finding{res: res, display: res.RecognizerName, originalScore: res.Score})
+	}
+	return out, dropped, nil
+}
+
 // mergeFindings resolves overlapping findings with anonde's conflict
 // rules, then gives back every stretch of text an input finding covered
 // that no surviving finding covers. analyzer.RemoveConflicts drops a
 // partly overlapping loser whole; on its own that would leave the part
-// of the loser outside the winner in the clear. Each uncovered stretch is
-// returned as a finding of the loser it came from (its type, score and
-// recognizer), trimmed of surrounding white space; losers are consulted
-// highest score first, so a stretch two losers share goes to the
-// stronger one.
+// of the loser outside the winner in the clear. Each uncovered stretch
+// goes to the strongest loser that covers it (highest score, then
+// longest, then leftmost) and is returned as a finding of that loser
+// (its type, score and recognizer), trimmed of surrounding white space.
 //
 // Invariant: the bytes covered by the output are a superset of the bytes
 // covered by the input (white space at the edges of a give-back aside).
-func mergeFindings(text string, in []finding, cb func(winner, loser analyzer.RecognizerResult)) []finding {
+// It runs in O(n log n) and checks the request's budget as it goes.
+func mergeFindings(text string, in []finding, b *matchBudget, cb func(winner, loser analyzer.RecognizerResult)) ([]finding, error) {
 	if len(in) == 0 {
-		return nil
-	}
-	type key struct {
-		start, end int
-		entity     string
-		recognizer string
-		score      float64
-	}
-	keyOf := func(r analyzer.RecognizerResult) key {
-		return key{r.Start, r.End, r.EntityType, r.RecognizerName, r.Score}
+		return nil, nil
 	}
 	results := make([]analyzer.RecognizerResult, len(in))
 	for i, f := range in {
 		results[i] = f.res
 	}
 	kept := analyzer.RemoveConflictsWithCallback(results, cb)
+	if err := b.spend(len(in)); err != nil {
+		return nil, err
+	}
 
-	// Match survivors back to their findings, by identity; equal keys are
-	// interchangeable.
-	byKey := make(map[key][]int, len(in))
+	// Match survivors back to their findings, by identity; equal results
+	// are interchangeable.
+	byKey := make(map[analyzer.RecognizerResult][]int, len(in))
 	for i, f := range in {
-		k := keyOf(f.res)
-		byKey[k] = append(byKey[k], i)
+		byKey[f.res] = append(byKey[f.res], i)
 	}
 	used := make([]bool, len(in))
 	out := make([]finding, 0, len(kept))
-	var covered [][2]int
+	covered := make([][2]int, 0, len(kept))
 	for _, r := range kept {
-		k := keyOf(r)
-		idx := byKey[k]
+		idx := byKey[r]
 		if len(idx) == 0 {
 			continue // not reachable: RemoveConflicts returns its inputs
 		}
 		used[idx[0]] = true
-		byKey[k] = idx[1:]
+		byKey[r] = idx[1:]
 		out = append(out, in[idx[0]])
 		covered = append(covered, [2]int{r.Start, r.End})
 	}
 	covered = unionSpans(covered)
 
+	// Losers, strongest first; rank is the index in this order.
 	var losers []int
 	for i := range in {
 		if !used[i] {
@@ -425,27 +456,105 @@ func mergeFindings(text string, in []finding, cb func(winner, loser analyzer.Rec
 		}
 		return ra.Start < rb.Start
 	})
-	for _, li := range losers {
-		f := in[li]
-		for _, piece := range subtractSpans([2]int{f.res.Start, f.res.End}, covered) {
-			piece = trimSpaceSpan(text, piece)
-			if piece[1] <= piece[0] {
-				continue
-			}
-			g := f
-			g.res.Start, g.res.End = piece[0], piece[1]
-			g.backfill = true
-			out = append(out, g)
-			covered = unionSpans(append(covered, piece))
-		}
+	pieces, err := backfill(text, in, losers, covered, b)
+	if err != nil {
+		return nil, err
 	}
+	out = append(out, pieces...)
 	sort.SliceStable(out, func(a, b int) bool {
 		if out[a].res.Start != out[b].res.Start {
 			return out[a].res.Start < out[b].res.Start
 		}
 		return out[a].res.End < out[b].res.End
 	})
-	return out
+	return out, nil
+}
+
+// backfill sweeps the text once: between consecutive span boundaries,
+// a stretch no survivor covers goes to the strongest loser over it, and
+// consecutive stretches of one loser join into one piece.
+func backfill(text string, in []finding, losers []int, covered [][2]int, b *matchBudget) ([]finding, error) {
+	if len(losers) == 0 {
+		return nil, nil
+	}
+	points := make([]int, 0, 2*len(losers)+2*len(covered))
+	for _, li := range losers {
+		points = append(points, in[li].res.Start, in[li].res.End)
+	}
+	for _, c := range covered {
+		points = append(points, c[0], c[1])
+	}
+	sort.Ints(points)
+	points = slices.Compact(points)
+	byStart := make([]int, len(losers)) // ranks, by loser start
+	for i := range byStart {
+		byStart[i] = i
+	}
+	sort.Slice(byStart, func(a, c int) bool { return in[losers[byStart[a]]].res.Start < in[losers[byStart[c]]].res.Start })
+
+	var out []finding
+	active := &rankHeap{}
+	next, ci := 0, 0
+	run, runStart, runEnd := -1, 0, 0
+	flush := func() {
+		if run < 0 {
+			return
+		}
+		piece := trimSpaceSpan(text, [2]int{runStart, runEnd})
+		if piece[1] > piece[0] {
+			g := in[losers[run]]
+			g.res.Start, g.res.End = piece[0], piece[1]
+			g.backfill = true
+			out = append(out, g)
+		}
+		run = -1
+	}
+	for k := 0; k+1 < len(points); k++ {
+		if k%4096 == 4095 {
+			if err := b.spend(4096); err != nil {
+				return nil, err
+			}
+		}
+		lo, hi := points[k], points[k+1]
+		for next < len(byStart) && in[losers[byStart[next]]].res.Start <= lo {
+			heap.Push(active, byStart[next])
+			next++
+		}
+		for active.Len() > 0 && in[losers[(*active)[0]]].res.End <= lo {
+			heap.Pop(active)
+		}
+		for ci < len(covered) && covered[ci][1] <= lo {
+			ci++
+		}
+		owner := -1
+		if active.Len() > 0 && !(ci < len(covered) && covered[ci][0] <= lo) {
+			owner = (*active)[0]
+		}
+		if owner == run && runEnd == lo {
+			runEnd = hi
+			continue
+		}
+		flush()
+		if owner >= 0 {
+			run, runStart, runEnd = owner, lo, hi
+		}
+	}
+	flush()
+	return out, nil
+}
+
+// rankHeap is a min-heap of loser ranks (strongest first).
+type rankHeap []int
+
+func (h rankHeap) Len() int           { return len(h) }
+func (h rankHeap) Less(i, j int) bool { return h[i] < h[j] }
+func (h rankHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *rankHeap) Push(x any)        { *h = append(*h, x.(int)) }
+func (h *rankHeap) Pop() any {
+	old := *h
+	x := old[len(old)-1]
+	*h = old[:len(old)-1]
+	return x
 }
 
 // unionSpans sorts spans and merges the ones that overlap or touch.
@@ -460,28 +569,6 @@ func unionSpans(spans [][2]int) [][2]int {
 			continue
 		}
 		out = append(out, s)
-	}
-	return out
-}
-
-// subtractSpans returns the parts of s outside the sorted, disjoint spans.
-func subtractSpans(s [2]int, covered [][2]int) [][2]int {
-	var out [][2]int
-	cur := s[0]
-	for _, c := range covered {
-		if c[1] <= cur {
-			continue
-		}
-		if c[0] >= s[1] {
-			break
-		}
-		if c[0] > cur {
-			out = append(out, [2]int{cur, c[0]})
-		}
-		cur = c[1]
-	}
-	if cur < s[1] {
-		out = append(out, [2]int{cur, s[1]})
 	}
 	return out
 }

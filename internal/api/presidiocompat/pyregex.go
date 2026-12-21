@@ -188,14 +188,21 @@ const maxTranslatedBytes = 1 << 20
 // compiled without RE2's case folding: under IGNORECASE every literal and
 // set comes out as an explicit class of the cases Python matches.
 func translatePython(expr string, flags int) (string, error) {
+	return translate(expr, flags, false)
+}
+
+// translate is translatePython; narrowDollar spells Python's $ without
+// MULTILINE as the end of the text (see compileAllowRegex).
+func translate(expr string, flags int, narrowDollar bool) (string, error) {
 	if !utf8.ValidString(expr) {
 		return "", errors.New("regex is not valid UTF-8")
 	}
 	t := &translator{
-		expr:    expr,
-		ascii:   flags&pyASCII != 0,
-		cur:     flagState{fold: flags&pyIgnoreCase != 0, multi: flags&pyMultiline != 0},
-		classes: classBodies(),
+		narrowDollar: narrowDollar,
+		expr:         expr,
+		ascii:        flags&pyASCII != 0,
+		cur:          flagState{fold: flags&pyIgnoreCase != 0, multi: flags&pyMultiline != 0},
+		classes:      classBodies(),
 	}
 	if err := t.run(); err != nil {
 		return "", err
@@ -208,6 +215,7 @@ func translatePython(expr string, flags int) (string, error) {
 type flagState struct{ fold, multi bool }
 
 type translator struct {
+	narrowDollar       bool
 	expr               string
 	ascii              bool
 	cur                flagState
@@ -446,10 +454,16 @@ func (t *translator) run() error {
 			}
 		case '$':
 			if !t.cur.multi {
-				// Python's $ without MULTILINE also matches before a final
-				// newline. RE2 has no lookahead to say "final", so match
-				// before any newline: a superset, never fewer matches.
-				t.b.WriteString(`(?m:$)`)
+				// Python's $ without MULTILINE matches at the end and before
+				// a final newline. RE2 has no lookahead to say "final", so
+				// for detection match before any newline (wider), and for
+				// the allow list only at the end (narrower): either way a
+				// finding is never let through that Python would catch.
+				if t.narrowDollar {
+					t.b.WriteString(`\z`)
+				} else {
+					t.b.WriteString(`(?m:$)`)
+				}
 				i++
 				continue
 			}
@@ -714,7 +728,14 @@ func isDigits(s string) bool {
 type pyRegex struct {
 	prog  *syntax.Prog
 	ascii bool
+	m     *matcher // search's matcher, made on first use
 }
+
+// maxProgInsts caps the size of a compiled request regex. The matcher's
+// work per text position grows with it; counted repetition makes a
+// short pattern a large program ((?:a?){1000} is thousands of
+// instructions).
+const maxProgInsts = 100_000
 
 // compilePy compiles RE2 syntax (already translated, or built by anonde
 // with case folding spelled out) under Python flags.
@@ -727,19 +748,33 @@ func compilePy(re2 string, flags int) (*pyRegex, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(prog.Inst) > maxProgInsts {
+		return nil, fmt.Errorf("regex compiles to %d instructions, more than the %d allowed; use fewer or smaller counted repetitions", len(prog.Inst), maxProgInsts)
+	}
 	return &pyRegex{prog: prog, ascii: flags&pyASCII != 0}, nil
 }
 
 // compileRequestRegex validates, translates and compiles a request regex
 // written for Python's `regex` module.
 func compileRequestRegex(expr string, flags int, where string, maxLen int) (*pyRegex, *apiError) {
+	return compileRegex(expr, flags, where, maxLen, false)
+}
+
+// compileAllowRegex is compileRequestRegex for the regex allow list,
+// where matching more would redact less: $ without MULTILINE matches only
+// at the end of the finding's text, never before a newline inside it.
+func compileAllowRegex(expr string, flags int, where string, maxLen int) (*pyRegex, *apiError) {
+	return compileRegex(expr, flags, where, maxLen, true)
+}
+
+func compileRegex(expr string, flags int, where string, maxLen int, narrowDollar bool) (*pyRegex, *apiError) {
 	if len(expr) > maxLen {
 		return nil, newAPIError(http.StatusBadRequest, fmt.Sprintf("%s: regex longer than %d bytes", where, maxLen))
 	}
 	if err := validateRegexFlags(flags); err != nil {
 		return nil, newAPIError(http.StatusBadRequest, where+": "+err.Error())
 	}
-	re2, err := translatePython(expr, flags)
+	re2, err := translate(expr, flags, narrowDollar)
 	if err == nil {
 		var re *pyRegex
 		if re, err = compilePy(re2, flags); err == nil {
@@ -751,11 +786,33 @@ func compileRequestRegex(expr string, flags int, where string, maxLen int) (*pyR
 		where, err))
 }
 
-// matchBudget bounds the work request regexes may do: the request's
-// context (a client that hangs up stops the matching) and a deadline.
+// matchBudget bounds the work request regexes may do for one request:
+// the request's context (a client that hangs up stops the matching) and
+// a deadline. Work is counted in units (matcher threads stepped and
+// added, findings merged) across every call, and checked against both
+// every budgetUnits units, so no single regex call, however many there
+// are, can outlast the budget by more than a few milliseconds.
 type matchBudget struct {
 	ctx      context.Context
 	deadline time.Time
+	work     int // units spent since the last check
+}
+
+// budgetUnits is how much work runs between two checks.
+const budgetUnits = 1 << 16
+
+// spend records n units of work and checks the budget when enough has
+// accumulated.
+func (b *matchBudget) spend(n int) error {
+	if b == nil {
+		return nil
+	}
+	b.work += n
+	if b.work < budgetUnits {
+		return nil
+	}
+	b.work = 0
+	return b.check()
 }
 
 // errRegexBudget is returned when request regexes run past the deadline.
@@ -764,6 +821,9 @@ var errRegexBudget = errors.New("regex matching exceeded its time budget")
 func (b *matchBudget) check() error {
 	if b == nil {
 		return nil
+	}
+	if b.ctx == nil {
+		b.ctx = context.Background()
 	}
 	if err := b.ctx.Err(); err != nil {
 		return err
@@ -894,9 +954,6 @@ func (m *matcher) step(clist, nlist *vmQueue, pos, nextPos int, r rune, nextFlag
 	}
 }
 
-// budgetStride is how many text positions run between budget checks.
-const budgetStride = 1 << 10
-
 // find returns the leftmost-first match starting at or after from, with
 // the text before from as context for ^ and \b. caps holds the match
 // (0, 1) and group 1 (2, 3; -1 when the group did not take part).
@@ -911,17 +968,20 @@ func (m *matcher) find(text string, from int, b *matchBudget) (caps [4]int, ok b
 	pos := from
 	r, w := decodeAt(text, pos)
 	flag := m.emptyFlags(prev, r)
-	for steps := 0; ; steps++ {
-		if steps%budgetStride == budgetStride-1 {
-			if err := b.check(); err != nil {
-				return caps, false, err
-			}
-		}
+	if err := b.spend(1); err != nil {
+		return caps, false, err
+	}
+	for {
 		if len(clist.dense) == 0 && m.matched {
 			break
 		}
 		if !m.matched {
 			m.add(clist, uint32(m.re.prog.Start), pos, [4]int{pos, -1, -1, -1}, flag)
+		}
+		// The threads stepped now and added by the step are this
+		// position's work.
+		if err := b.spend(1 + 2*len(clist.dense)); err != nil {
+			return caps, false, err
 		}
 		nextPos := pos + w
 		r1, w1 := decodeAt(text, nextPos)
@@ -987,7 +1047,13 @@ func (re *pyRegex) findAll(text string, b *matchBudget) ([][2]int, error) {
 }
 
 // search reports whether re matches anywhere in text (Python's search).
+// It reuses one matcher across calls: a pyRegex belongs to one request,
+// whose texts are analysed one after the other.
 func (re *pyRegex) search(text string, b *matchBudget) (bool, error) {
-	_, ok, err := re.matcher().find(text, 0, b)
+	if re.m == nil {
+		re.m = re.matcher()
+	}
+	re.m.noEmptyAt = -1
+	_, ok, err := re.m.find(text, 0, b)
 	return ok, err
 }

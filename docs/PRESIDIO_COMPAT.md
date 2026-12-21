@@ -120,6 +120,12 @@ Each result is
 - `entity_type` is the name the request asked for in `entities` (an
   alias such as `DE_TAX_ID` or `UK_POSTCODE`, see
   [Entity names](#entity-names)), otherwise anonde's name.
+- Filtering by `entities` or by a regex allow list never costs a
+  requested finding: if a finding the filter removes had won a conflict
+  against one the request wants, anonde runs its recognizers a second
+  time without resolving conflicts and keeps every finding that passes,
+  so the requested one comes back whole. (That second run only happens
+  when a filter removed something.)
 
 ### Ad-hoc recognizers
 
@@ -181,9 +187,11 @@ meaning where RE2's would differ:
 
 Where an exact match is not possible:
 
-- `$` without MULTILINE matches before every newline, not only before a
-  final one (RE2 has no lookahead to tell them apart), so it can match
-  where Python does not.
+- `$` without MULTILINE: Python matches it at the end and before a final
+  newline, which RE2 cannot tell apart from any newline. In `patterns`
+  and `deny_list` anonde matches it before every newline (finding more);
+  in the regex allow list only at the very end (allowing less), so a
+  finding that ends in a newline is kept where Presidio would allow it.
 - Unicode properties (`\p{…}`) under IGNORECASE: Python's `regex` module
   reads `\p{Lu}` on its own as "any cased letter" and inside a set (or
   where its optimiser merges one, as in `x*?\p{Lu}`) as "a character
@@ -197,6 +205,11 @@ Where an exact match is not possible:
 - Characters newer than Go's Unicode tables (Unicode 15.0; the `regex`
   module tested is on 16.0) are neither word characters nor cased in
   anonde, where Python may treat them as either.
+- A repetition whose body can match the empty string (`(?:a?\S*)+`) can
+  split a run into matches at different places than Python's
+  backtracking engine does, for example one match of two characters
+  where Python finds two of one. In the randomized comparisons below
+  this never left a character unmatched that Python matched.
 
 Syntax RE2 cannot run is refused with `400` and a message naming the
 field, never skipped: lookarounds (`(?=`, `(?<=`, …), backreferences,
@@ -212,10 +225,14 @@ accepted; VERBOSE (64), UNICODE with ASCII, and any other value are
 Per request: 50 ad-hoc recognizers, 50 patterns each, 4096 bytes per
 regex, 5000 terms per deny list or allow list, 512 bytes per term, 64
 KiB of regex source in all (patterns, deny-list terms and regex
-allow-list terms together), 200 context words of at most 100 bytes,
-50,000 ad-hoc matches, and 30 seconds of matching for ad-hoc
-recognizers and the regex allow list. Past any of them the answer is
-`400` with the limit in the message, never a partial result.
+allow-list terms together), 100,000 compiled instructions per regex
+(counted repetition such as `(?:a?){1000}` grows a short pattern), 200
+context words of at most 100 bytes, 50,000 ad-hoc matches, and 30
+seconds for the work the request adds: ad-hoc recognizers, context
+words, the regex allow list and merging findings. The time is checked
+as the work goes, across every regex call of the request, and a client
+that disconnects stops it. Past any limit the answer is `400` with the
+limit in the message, never a partial result.
 
 ### Context words
 
@@ -303,7 +320,7 @@ anonde's names.
 | `413` | Body over `MAX_CONTENT_BYTES` |
 | `422` | Invalid anonymizer input: missing `analyzer_results`, a result out of range, a bad operator parameter, a wrong key, a ciphertext that does not decrypt |
 | `500` | The analyzer failed (for example a model error). The message points at the server log; the request is never answered with an empty, "clean" result. |
-| `503` | The server is still starting, or no analyzer is configured |
+| `503` | The server is still starting, no analyzer is configured, or the request was cancelled (client disconnect, server shutdown) before `/analyze` finished |
 
 Messages for anonymizer input errors are Presidio's own wording.
 
@@ -392,7 +409,7 @@ side against Presidio's source and regex semantics:
   letters, digits from other scripts, zero-width joiners, all supported
   flag combinations) sent to `/presidio/analyze` and compared with the
   `regex` module's matches; the only differences found are the
-  property supersets described under
+  property supersets and the empty-body repetitions described under
   [Regular expressions](#regular-expressions).
 
 Not tested: a running `presidio-analyzer` service. `/analyze` was built
