@@ -43,22 +43,25 @@ import (
 //     never reported. Also rejected: pairs with both values below 1 in
 //     magnitude (scores, probabilities, the ocean near 0,0), pairs that are
 //     part of a longer list of high-precision floats (vectors), and pairs
-//     followed by a unit or currency (mm, kWh, EUR, %). Inside "[" the
-//     longitude-first order of a GeoJSON position (RFC 7946 §3.1.1) is
-//     accepted too. A GeoJSON position with an altitude is three numbers
-//     and is rejected like any other vector.
+//     followed by a unit or currency (mm, kWh, EUR, %). An integer part
+//     with a leading zero ("03.2024", "030.1234") is a date or a phone
+//     number, not a coordinate. Inside "[" the longitude-first order of a
+//     GeoJSON position (RFC 7946 §3.1.1) is accepted too. A third number
+//     after the pair is read as part of a vector when it has four or more
+//     decimals, so "52.5200, 13.4050, 34.5000" (an altitude that precise)
+//     is missed, while "[13.4050, 52.5200, 34.5]" is found.
 //  2. Decimal degrees with hemisphere letters, suffix or prefix:
-//     "40.4461° N, 79.9822° W", "N 52.5200 E 13.4050". Each number needs
+//     "41.3275° N, 72.9471° W", "N 52.5200 E 13.4050". Each number needs
 //     four fractional digits, or two when a degree mark follows it, so
 //     "12.50 N, 30.25 W" (newtons, watts) is not a coordinate. A decimal
 //     comma is accepted here ("52,5200° N, 13,4050° O"), because the
 //     hemisphere letters keep it unambiguous.
 //  3. Degrees and minutes, with optional seconds, and hemisphere letters,
-//     suffix or prefix: 40°26'46"N 79°58'56"W, N 52° 31.200 E 013° 24.300
+//     suffix or prefix: 41°19'39"N 72°56'50"W, N 52° 31.200 E 013° 24.300
 //     (the geocaching format, which omits the minute mark).
 //  4. geo URI (RFC 5870): geo:52.520008,13.404954;u=35.
 //  5. Keyed values in logs and code: lat=48.137154 lng=11.576124,
-//     "latitude": 48.1, "longitude": 11.5. Only reported when a latitude
+//     "latitude": 48.14, "longitude": 11.58 (at least two decimals). Only reported when a latitude
 //     key and a longitude key both appear within genGeoKeyPairWindow bytes,
 //     each value with at least two fractional digits. One finding per
 //     value; the keys are not redacted.
@@ -71,9 +74,9 @@ import (
 // island") is rejected.
 //
 // Spans cover the numbers and marks but not a hemisphere letter at either
-// end ("40.4461° N, 79.9822°" of "40.4461° N, 79.9822° W"). The letter is
+// end ("41.3275° N, 72.9471°" of "41.3275° N, 72.9471° W"). The letter is
 // not sensitive, and leaving it out keeps the span from overlapping a word
-// that starts with it: the "W" of "79.9822° W Mount Rainier" is also the
+// that starts with it: the "W" of "72.9471° W Mount Rainier" is also the
 // start of a street-directional match.
 //
 // Not detected: ISO 6709 compact strings (+40.20361-075.00417/), NMEA
@@ -86,23 +89,16 @@ import (
 // the other notations carry their own evidence. The precision cases are in
 // geo_coordinates_test.go.
 
-// genGeoScore is the fixed score of every geo finding.
+// genGeoScore is the fixed score of every geo finding: 0.30, the server's
+// default threshold, for the reasons given at genUUIDScore.
 //
-// RemoveConflicts keeps the higher score when spans overlap and drops the
-// loser whole. GLiNER often labels a coordinate pair as LOCATION, either the
-// whole pair (sometimes with the bracket before it) or each number as its own
-// span, with scores from its threshold (0.40 in the NER image) upward. A geo
-// score above the first number's span but below the second's would beat the
-// first, then lose to the second, and leave the first number in clear text;
-// a geo score above a wider span would drop the part of it outside the
-// pair. TestGeo_LosesToNERSpans replays both. 0.35 is below GLiNER's global
-// threshold and above the server's default threshold (0.30), so the pair only
-// counts where nothing at 0.40 or more overlaps it. GLiNER's per-class floors
-// for ID and ORGANIZATION (0.30) are lower; such a span scored below 0.35
-// around a coordinate would lose to it. A containment rule in
-// RemoveConflicts (a pattern span never evicts a wider NER span that holds
-// it) would close that. URL (0.6, a maps link with ?q=lat,lon) is above it
-// too.
+// GLiNER often labels a coordinate pair as LOCATION, either the whole pair
+// (sometimes with the bracket before it) or each number as its own span. A
+// geo score above the first number's span but below the second's would beat
+// the first, then lose to the second, and leave the first number in clear
+// text; a geo score above a wider span would drop the part of it outside the
+// pair. TestGeo_LosesToNERSpans replays both. URL (0.6, a maps link with
+// ?q=lat,lon) is above it too.
 //
 // The cost: a higher-scoring pattern sub-span inside the pair evicts the geo
 // finding, and the rest of the pair stays as visible as it was without this
@@ -112,7 +108,7 @@ import (
 //
 // No context words are registered for the engine's boost, so the score never
 // moves; the bare-pair context words are a hard gate inside this recognizer.
-const genGeoScore = 0.35
+const genGeoScore = 0.30
 
 const (
 	// genGeoContextWindow is how far (bytes, each side) the bare-pair gate
@@ -302,7 +298,7 @@ func genGeoBarePairs(text string) []genGeoSpan {
 		if genGeoTrailingFloatRE.MatchString(text[e:]) || genGeoLeadingFloatRE.MatchString(text[max(0, s-genGeoVectorLookback):s]) {
 			continue
 		}
-		if genGeoFollowedByUnit(text, e) || !genGeoHasCue(text, s, e) {
+		if genGeoFollowedByUnit(text, e) || genGeoZeroPadded(text, m[4], m[5]) || genGeoZeroPadded(text, m[10], m[11]) || !genGeoHasCue(text, s, e) {
 			continue
 		}
 		out = append(out, genGeoSpan{s, e})
@@ -591,6 +587,12 @@ func genGeoHasCue(text string, s, e int) bool {
 		return true
 	}
 	return hasLocalContextCue(text, s, e, w, w, genGeoShortLatCues) && hasLocalContextCue(text, s, e, w, w, genGeoShortLonCues)
+}
+
+// genGeoZeroPadded reports whether the integer digits text[s:e] have a
+// leading zero and more than one digit ("03", "030").
+func genGeoZeroPadded(text string, s, e int) bool {
+	return e-s > 1 && text[s] == '0'
 }
 
 // genGeoOpensArray reports whether a "[" precedes position s, blanks aside.

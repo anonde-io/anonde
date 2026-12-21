@@ -38,35 +38,38 @@ import (
 //   - The 32-hex form without hyphens is not detected: it is the same shape
 //     as an MD5 digest and has no version/variant structure to validate.
 
-// genUUIDScore is the fixed score of every UUID finding.
+// genUUIDScore is the fixed score of every UUID finding: 0.30, the server's
+// default threshold (the threshold filter keeps scores >= the threshold).
 //
-// RemoveConflicts keeps the higher score when spans overlap, and the loser is
-// dropped whole. A UUID often sits inside a wider finding: a URL
-// (URLRecognizer, 0.6, more after a context boost), an email local part
-// (1.0), a SECRET value, or a model span (GLiNER URL / ID). If the UUID
-// outscored the wider span it would replace it and leave the rest in clear
-// text, a leak the engine did not have before this recognizer existed. 0.35
-// is above the server's default threshold (0.30) and below those pattern
-// scores and GLiNER's global threshold (0.40, the NER image default).
-// GLiNER's per-class floors for ID and ORGANIZATION (0.30) are lower: an ID
-// span scored 0.30-0.35 around "cus_<uuid>" loses to the UUID and leaves
-// "cus_" visible. A containment rule in RemoveConflicts (a pattern span
-// never evicts a wider NER span that holds it) is the general fix; a lower
-// score would drop UUIDs for any caller whose threshold is above 0.30.
+// RemoveConflicts keeps the higher score when spans overlap and drops the
+// loser whole; on an exact tie the span sorted first (earlier start, then
+// longer) stays. A UUID often sits inside or next to another finding: a URL
+// (URLRecognizer, 0.6), an email local part (1.0), a SECRET value, a model
+// span (GLiNER URL / ID / PERSON). If the UUID outscored such a span it would
+// replace it and leave the rest of it in clear text, a leak the engine did not
+// have before this recognizer existed. At the threshold itself, every other
+// span that passes the threshold scores at least as much, so the UUID never
+// replaces one; it only covers bytes nothing else claims. That includes
+// GLiNER's per-class floors (ID and ORGANIZATION 0.30, PERSON 0.22), which a
+// higher score would not clear.
 //
-// The cost of a low score: a pattern sub-span that fires inside a UUID with a
-// higher score (IN_PASSPORT / IN_VEHICLE_REGISTRATION 0.5,
-// US_DRIVER_LICENSE 0.6, a boosted US_BANK_NUMBER, IN_AADHAAR 1.0, or a
-// PHONE_NUMBER that starts on a "+02" timezone offset just before the UUID)
-// evicts it, and the rest of that UUID stays as visible as it was before
-// this recognizer. A higher score wins those overlaps but also replaces
-// partial-overlap spans that start before the UUID, uncovering bytes the
-// engine used to cover. TestUUIDEngine_NoCoverageLoss pins that trade.
+// Limits: a caller whose threshold is above 0.30 gets no UUID findings, and
+// with a threshold below 0.30 (the library default is 0) a UUID can still
+// replace a lower-scored span that overlaps it. A rule in RemoveConflicts
+// that never lets a UUID span evict an overlapping finding would close both;
+// the score cannot.
+//
+// The cost: a pattern sub-span that fires inside a UUID with a higher score
+// (IN_PASSPORT / IN_VEHICLE_REGISTRATION 0.5, US_DRIVER_LICENSE 0.6, a
+// boosted US_BANK_NUMBER, IN_AADHAAR 1.0, or a PHONE_NUMBER that starts on a
+// "+02" timezone offset just before the UUID) evicts it, and the rest of
+// that UUID stays as visible as it was before this recognizer.
+// TestUUIDEngine_NoCoverageLoss pins that trade.
 //
 // No context words means no boost, so the score never moves and the winner
 // of an overlap is decided by this constant alone. No other pattern
 // recognizer emits exactly a UUID span, so there are no exact ties to flip.
-const genUUIDScore = 0.35
+const genUUIDScore = 0.30
 
 // genUUIDCandidateRE finds 8-4-4-4-12 hex groups. Boundaries, version and
 // variant are checked in code (RE2 has no lookaround).

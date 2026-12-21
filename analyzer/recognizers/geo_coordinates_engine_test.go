@@ -20,7 +20,7 @@ func TestGeoEngine_FoundAndWholePairCovered(t *testing.T) {
 	for _, c := range []struct{ text, want string }{
 		{"Coordinates: 52.520008, 13.404954", "52.520008, 13.404954"},
 		{"Ort: 49.9247, 8.3881, Zeit 19:39", "49.9247, 8.3881"},
-		{"40°26'46\"N 79°58'56\"W", "40°26'46\"N 79°58'56\""},
+		{"41°19'39\"N 72°56'50\"W", "41°19'39\"N 72°56'50\""},
 		{"geo:52.520008,13.404954;u=35", "geo:52.520008,13.404954;u=35"},
 		// The trailing hemisphere letter is left out of the span, so the
 		// street-directional match "W Mount Rainier" does not overlap it.
@@ -48,7 +48,7 @@ func TestGeoEngine_FoundAndWholePairCovered(t *testing.T) {
 }
 
 // TestGeoEngine_ZipInFraction: USZipRecognizer fires on a five-digit
-// fraction ("72652" in "8.61982" style numbers) at 0.55, above the geo
+// fraction (the "61982" of "8.61982") at 0.55, above the geo
 // score, so the pair is dropped and only those digits are covered, exactly
 // as without this recognizer. Pinned so that a change to either side is a
 // deliberate one.
@@ -60,7 +60,7 @@ func TestGeoEngine_ZipInFraction(t *testing.T) {
 		// Hemisphere notations with a capitalised word after the letter.
 		"The cabin is at 46.85231° N, 121.76032° W Mount Rainier side.",
 		"Position: 51.50741° N, 0.12784° W\nWeather: sunny",
-		"Summit 40°26'46.12345\"N 79°58'56.54321\"W Pittsburgh",
+		"Summit 41°19'39.12345\"N 72°56'50.54321\"W Hartford",
 		"Fundort 47.37689° N, 8.54169° E Zurich, Probe 12",
 	} {
 		genAssertNoCoverageLoss(t, with, without, text, genEngineCfg)
@@ -85,7 +85,8 @@ func TestGeoEngine_URLWins(t *testing.T) {
 // TestGeoEngine_NoCoverageLoss is the leak guard for GEO_COORDINATES: random
 // coordinates in every notation, in prose, address, URL, JSON and log
 // templates, including a capitalised word or a line break right after the
-// pair.
+// pair. At zero threshold it holds for these templates only: a span scored
+// under 0.30 that overlaps a pair loses to it (see genUUIDScore).
 func TestGeoEngine_NoCoverageLoss(t *testing.T) {
 	with, without := anonde.DefaultAnalyzerEngine(), genEngineWithoutL9()
 	templates := []string{

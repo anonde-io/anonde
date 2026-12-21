@@ -158,7 +158,10 @@ func TestUUIDEngine_SecretContext(t *testing.T) {
 
 // TestUUIDEngine_NoCoverageLoss is the leak guard: over random UUIDs in log,
 // URL, JSON, email and prose templates, the engine with L9 covers every byte
-// the engine without it covered, at the server threshold and at zero.
+// the engine without it covered, at the server threshold and, for these
+// templates, at zero. Below the server threshold the guarantee is not
+// general: a span scored under 0.30 that overlaps a UUID loses to it (see
+// genUUIDScore).
 func TestUUIDEngine_NoCoverageLoss(t *testing.T) {
 	with, without := anonde.DefaultAnalyzerEngine(), genEngineWithoutL9()
 	templates := []string{

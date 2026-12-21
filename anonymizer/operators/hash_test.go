@@ -14,7 +14,7 @@ import (
 // hashlib.sha256(TEXT.encode() + SALT), the construction in Presidio's
 // presidio_anonymizer/operators/hash.py. All values are synthetic.
 const (
-	hashTestSalt = "0123456789abcdef" // exactly MinHashSaltBytes
+	hashTestSalt = "anonde-test-salt" // exactly MinHashSaltBytes
 )
 
 // TestHash_UnsaltedDefaultUnchanged pins the pre-salt output. Existing
@@ -80,12 +80,12 @@ func TestHash_SaltedVectors(t *testing.T) {
 		text string
 		want string
 	}{
-		{Hash{Salt: []byte(hashTestSalt)}, "secret", "b3a0a0fb0a0af630795840fadb081b58f8b07d6fc15c44bdeab93ba01197aa38"},
-		{Hash{HashType: HashSHA256, Salt: []byte(hashTestSalt)}, "secret", "b3a0a0fb0a0af630795840fadb081b58f8b07d6fc15c44bdeab93ba01197aa38"},
-		{Hash{HashType: HashSHA512, Salt: []byte(hashTestSalt)}, "secret", "bde54e0a84b018fef65e1b756882eeb03c2c4941f279f235d720bac491c11d9b2754983ab36fa845c845aff6092ec46e00cd224d5323c10a66da2ab2c489f8dc"},
+		{Hash{Salt: []byte(hashTestSalt)}, "secret", "0dd010212577a5b11c788a12b7e250c531c39840ba09728ae1e8fa5bcb3d0961"},
+		{Hash{HashType: HashSHA256, Salt: []byte(hashTestSalt)}, "secret", "0dd010212577a5b11c788a12b7e250c531c39840ba09728ae1e8fa5bcb3d0961"},
+		{Hash{HashType: HashSHA512, Salt: []byte(hashTestSalt)}, "secret", "7cd8bc0735414c533c34d93706d1453118c03dbca7788a6e5831636a3cff1d49165bbbcb019b37f4b337197bc7639f62483385b9ef70add9818895d2949658f1"},
 		{Hash{Salt: []byte("pepper-for-tests-only")}, "Müller", "b6685bdea4abd41b9b50e0bb83793cecc70a62a7e3e9836f0289da239f68d836"},
 		// Empty text: the digest is of the salt alone.
-		{Hash{Salt: []byte(hashTestSalt)}, "", "9f9f5111f7b27a781f1f1ddde5ebc2dd2b796bfc7365c9c28b548e564176929f"},
+		{Hash{Salt: []byte(hashTestSalt)}, "", "164f40f2a1289faad00d6032de94ecc19bb6ba8e098beb165b200621295e05b7"},
 	}
 	for _, c := range cases {
 		op := c.op
@@ -127,7 +127,7 @@ func TestHash_SaltTooShortRejected(t *testing.T) {
 		{},                        // empty but set: must not silently fall back to unsalted
 		[]byte(""),                // what []byte(os.Getenv("UNSET")) yields
 		[]byte("short"),           // 5 bytes
-		[]byte("0123456789abcde"), // 15 bytes, one short
+		[]byte("anonde-test-sal"), // 15 bytes, one short
 	} {
 		op := &Hash{Salt: salt}
 		if err := op.Validate(); err == nil {

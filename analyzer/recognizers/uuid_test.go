@@ -179,6 +179,31 @@ func TestUUID_NoContextBoost(t *testing.T) {
 // TestUUID_LosesToContainingSpans checks the score choice with the conflict
 // resolver directly: a UUID never evicts a span that contains it, whether a
 // pattern URL / EMAIL / SECRET or a GLiNER span at the shipped threshold.
+// TestUUID_NeverOutscoresAThresholdSpan: GLiNER's per-class floors let ID
+// and ORGANIZATION spans through at 0.30 and PERSON lower. A UUID that
+// outscored one of them would drop it whole: the "jsmith-" of a wider PERSON
+// span, or an ID span on exactly the UUID that a detect-only operator would
+// then leave visible. At the threshold the UUID loses or ties, and a tie keeps
+// the span that sorts first.
+func TestUUID_NeverOutscoresAThresholdSpan(t *testing.T) {
+	const text = "user jsmith-3f2b8c1e-9d4a-4f6b-8e2a-1c5d7f9a0b3e logged in"
+	us := strings.Index(text, "3f2b")
+	uuid := analyzer.RecognizerResult{Start: us, End: us + 36, Score: genUUIDScore, EntityType: "UUID", RecognizerName: "UUIDRecognizer"}
+	for _, other := range []analyzer.RecognizerResult{
+		{Start: 5, End: us + 36, Score: 0.31, EntityType: "PERSON", RecognizerName: "GLiNERRecognizer"},
+		{Start: 5, End: us + 36, Score: 0.30, EntityType: "PERSON", RecognizerName: "GLiNERRecognizer"},
+		{Start: us, End: us + 36, Score: 0.31, EntityType: "ID", RecognizerName: "GLiNERRecognizer"},
+		{Start: 5, End: us + 10, Score: 0.31, EntityType: "ORGANIZATION", RecognizerName: "GLiNERRecognizer"},
+	} {
+		for _, order := range [][]analyzer.RecognizerResult{{other, uuid}, {uuid, other}} {
+			got := analyzer.RemoveConflicts(append([]analyzer.RecognizerResult(nil), order...))
+			if len(got) != 1 || got[0] != other {
+				t.Errorf("%s %.2f [%d,%d): kept %+v", other.EntityType, other.Score, other.Start, other.End, got)
+			}
+		}
+	}
+}
+
 func TestUUID_LosesToContainingSpans(t *testing.T) {
 	const text = "see api.example.com/v1/users/3f2b8c1e-9d4a-4f6b-8e2a-1c5d7f9a0b3e/orders"
 	us := strings.Index(text, "3f2b")

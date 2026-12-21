@@ -19,11 +19,9 @@ import "github.com/anonde-io/anonde/analyzer"
 //     notation with no evidence of its own, a bare decimal pair, is
 //     hard-gated on a coordinate word nearby (see geo_coordinates.go).
 //
-// Both score 0.35: above the server's default threshold (0.30), below the
-// pattern spans a UUID or a coordinate pair can sit inside (URL, email,
-// SECRET) and below GLiNER's global threshold (0.40). GLiNER's lower
-// per-class floors (ID and ORGANIZATION 0.30, PERSON 0.22) are not below
-// it; see genUUIDScore.
+// Both score 0.30, the server's default threshold: every other finding that
+// passes that threshold scores at least as much, so neither replaces one in
+// conflict resolution; see genUUIDScore.
 func ParityGeneric() []analyzer.EntityRecognizer {
 	return []analyzer.EntityRecognizer{
 		NewUUIDRecognizer(),
