@@ -111,10 +111,12 @@ var (
 	// redacted, as a generic ID. Capturing group 1 is the value: the
 	// grouped RVNR form "65 170892 W 538" (VKVV § 2, single blanks, as
 	// deIDsRVNRRE allows) when there is a blank in it, else the value shape
-	// of deClinicalIDKeywordRE.
+	// of deClinicalIDKeywordRE. Between label and value: blanks and the
+	// punctuation of "Krankenversichertennummer (KVNR): …", "KVNR = …",
+	// "BSNR #…", "LANR – …" and JSON ("LANR": "…").
 	deClinicalIDNumberLabelRE = regexp.MustCompile(
 		`\b(?i:LANR|KVNR|BSNR|RVNR|Arzt[-\s]?(?:nummer|Nr)|Betriebsst(?:ä|ae)tten[-\s]?(?:nummer|Nr))` +
-			`[\s.:;,\t]*` +
+			`[\s.:;,=#"'()\[\]\-–]*` +
 			`(\d{2} \d{6} ?[A-Z] ?\d{3}|\d{8} [A-Z] ?\d{3}|\d{8}[A-Z] \d{3}|[A-Z]{0,4}-?\d[\dA-Z-]{1,14})\b`,
 	)
 
@@ -192,6 +194,11 @@ var (
 	// group of a spaced number (a phone or account number), which other
 	// recognizers cover whole. A following date is not such a group.
 	deNextDigitGroupRE = regexp.MustCompile(`^[ \t]+\d+(?:\s|$)`)
+
+	// deClinicalIDNextGroupRE: a digit group right after a value, across
+	// blanks and at most one ")", "]" or "/" (used by the number-label
+	// anchors, whose separator takes "(").
+	deClinicalIDNextGroupRE = regexp.MustCompile(`^[)\]/]?[ \t]*\d`)
 )
 
 // DEClinicalIDRecognizer is the concrete recognizer type.
@@ -235,11 +242,26 @@ func (r *DEClinicalIDRecognizer) Analyze(_ context.Context, text string, _ []str
 		})
 	}
 
-	// 1b. Health and pension insurance number labels. A value followed by
-	// another digit group is skipped, as in step 6: it is the first group
-	// of a longer number (a phone number after the label).
+	// 1b. Health and pension insurance number labels. An all-digit value
+	// shorter than the nine digits of a LANR or BSNR that is followed by
+	// another digit group, also across ")" or "/", is skipped, as in step 6:
+	// it is the first group of a longer number (a phone number after the
+	// label, "BSNR (030) 1234567"). A value with a
+	// letter (KVNR, RVNR) or of full length is a number on its own and is
+	// kept ("KVNR: Q482073155 2 Kinder"). A value inside a URL ("?kvnr=…",
+	// "#…") is skipped as the L5 recognizers skip it (deIDsURLs):
+	// URLRecognizer covers the whole URL, and a higher-scored ID inside it
+	// would make the conflict resolver drop the URL.
+	var labelURLs deIDsURLIndex
+	labelURLsDone := false
 	for _, m := range deClinicalIDNumberLabelRE.FindAllStringSubmatchIndex(text, -1) {
-		if deNextDigitGroupRE.MatchString(text[m[3]:]) {
+		if v := text[m[2]:m[3]]; len(v) < 9 && deClinicalIDAllDigits(v) && deClinicalIDNextGroupRE.MatchString(text[m[3]:]) {
+			continue
+		}
+		if !labelURLsDone {
+			labelURLs, labelURLsDone = deIDsURLs(text), true
+		}
+		if labelURLs.contains(m[2]) {
 			continue
 		}
 		out = append(out, analyzer.RecognizerResult{
@@ -463,4 +485,14 @@ func dedupeOverlappingIDs(in []analyzer.RecognizerResult) []analyzer.RecognizerR
 		out = append(out, r)
 	}
 	return out
+}
+
+// deClinicalIDAllDigits reports whether s is ASCII digits only.
+func deClinicalIDAllDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return s != ""
 }

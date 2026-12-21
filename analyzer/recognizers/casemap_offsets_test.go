@@ -177,13 +177,10 @@ func TestEmailRecognizer_ASCIIUnchanged(t *testing.T) {
 	}
 }
 
-// Around one "@", a match starts no later and ends no earlier than the old
-// pattern's: the internationalised alternative only ever adds characters.
-// Random strings put ASCII fragments, non-ASCII letters and marks, and ".."
-// runs on both sides of one "@". (With several "@" in one run, matches
-// cannot overlap, so a domain can take letters the next address would
-// start with; the old pattern has the same limit on "a@b.de@c.de", and
-// TestEmailRecognizer_ASCIIUnchanged covers several addresses.)
+// Every match of the old pattern is covered by one span: the recognizer
+// only ever adds characters. Random strings put ASCII fragments, non-ASCII
+// letters and marks, and ".." runs around one to three "@", so one address
+// can end where the next one's local part starts ("é@x.com@y.com").
 func TestEmailRecognizer_NeverNarrowerThanASCII(t *testing.T) {
 	t.Parallel()
 	oldRE := regexp.MustCompile(`(?i)\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b`)
@@ -200,6 +197,9 @@ func TestEmailRecognizer_NeverNarrowerThanASCII(t *testing.T) {
 	matches := 0
 	for i := 0; i < 300000; i++ {
 		text := side() + "@" + side()
+		for n := rng.Intn(3); n > 0; n-- {
+			text += "@" + side()
+		}
 		res := casemapRun(t, rec, text, "en")
 		for _, m := range oldRE.FindAllStringIndex(text, -1) {
 			covered := false
@@ -246,6 +246,48 @@ func TestEmailRecognizer_DotRunsBoundTheLocalPart(t *testing.T) {
 	}
 }
 
+// Two addresses glued together: the first address may end where the old
+// pattern starts the local part of the second. Both readings are kept, so
+// nothing the old pattern covered is lost ("@web.de" stayed in clear text
+// when one regex had to choose).
+func TestEmailRecognizer_GluedAddressesKeepTheOldSpans(t *testing.T) {
+	t.Parallel()
+	rec := recognizers.NewEmailRecognizer()
+	for _, text := range []string{
+		"jürgen@müller.de...anna@web.de",
+		"jürgen@müller.de@backup.de",
+		"é@x.com@y.com",
+	} {
+		got := casemapSurfaces(text, casemapRun(t, rec, text, "en"), "EMAIL_ADDRESS")
+		if len(got) != 1 || got[0] != text {
+			t.Errorf("EmailRecognizer(%q) = %q, want the whole text", text, got)
+		}
+	}
+}
+
+// In scripts written without spaces between words, the letters in front of
+// an address are the sentence it stands in. The local part takes none of
+// them.
+func TestEmailRecognizer_NoSpaceScriptsStayOutOfTheLocalPart(t *testing.T) {
+	t.Parallel()
+	rec := recognizers.NewEmailRecognizer()
+	cases := []struct {
+		text, want string
+	}{
+		{"我的邮箱是abc@qq.com，请联系。", "abc@qq.com"},
+		{"请联系张伟zhang.wei@example.com获取报告", "zhang.wei@example.com"},
+		{"メールアドレスはtaro.yamada@example.jpです", "taro.yamada@example.jp"},
+		{"ติดต่อสมชายที่somchai@example.co.th", "somchai@example.co.th"},
+		{"联系人：李雷 léi.li@exemple.fr", "léi.li@exemple.fr"},
+	}
+	for _, tc := range cases {
+		got := casemapSurfaces(tc.text, casemapRun(t, rec, tc.text, "en"), "EMAIL_ADDRESS")
+		if len(got) != 1 || got[0] != tc.want {
+			t.Errorf("EmailRecognizer(%q) = %q, want [%q]", tc.text, got, tc.want)
+		}
+	}
+}
+
 // DEClinicalIDRecognizer: a number after LANR / KVNR / BSNR / RVNR /
 // Arztnummer / Betriebsstättennummer is redacted as a generic ID even when
 // it fails the checksum of its own recognizer (a typo, a pseudo-number).
@@ -270,6 +312,17 @@ func TestDEClinicalID_NumberLabelAnchors(t *testing.T) {
 		{"BETRIEBSSTÄTTEN-NR", recognizers.NewDEBSNRRecognizer(), "BETRIEBSSTÄTTEN-NR.: 041234567", "041234567"},
 		{"RVNR compact", recognizers.NewDESocialSecurityRecognizer(), "RVNR 65170892W539", "65170892W539"},
 		{"RVNR grouped", recognizers.NewDESocialSecurityRecognizer(), "RVNR: 65 170892 W 539", "65 170892 W 539"},
+		// Long form with the acronym in brackets, key=value.
+		{"(KVNR):", recognizers.NewDEHealthInsuranceRecognizer(), "Krankenversichertennummer (KVNR): Q482073155", "Q482073155"},
+		{"(BSNR):", recognizers.NewDEBSNRRecognizer(), "Betriebsstättennummer (BSNR): 041234567", "041234567"},
+		{"(LANR):", recognizers.NewDELANRRecognizer(), "Lebenslange Arztnummer (LANR): 381624501", "381624501"},
+		{"bsnr=", recognizers.NewDEBSNRRecognizer(), "bsnr=041234567", "041234567"},
+		{"LANR –", recognizers.NewDELANRRecognizer(), "LANR – 381624501", "381624501"},
+		// A value with a letter or of full length is a number on its own,
+		// whatever digits follow it.
+		{"KVNR then count", recognizers.NewDEHealthInsuranceRecognizer(), "KVNR: Q482073155 2 Kinder", "Q482073155"},
+		{"RVNR then count", recognizers.NewDESocialSecurityRecognizer(), "RVNR 65170892W539 12 Beitragsjahre", "65170892W539"},
+		{"LANR then count", recognizers.NewDELANRRecognizer(), "LANR 381624501 2 Praxen", "381624501"},
 	}
 	for _, tc := range cases {
 		if l5 := casemapRun(t, tc.l5, tc.text, "de"); len(l5) != 0 {
@@ -281,12 +334,33 @@ func TestDEClinicalID_NumberLabelAnchors(t *testing.T) {
 		}
 	}
 
+	// Several labelled numbers in JSON and key=value text.
+	for _, tc := range []struct {
+		text string
+		want []string
+	}{
+		{`{"LANR": "381624501", "BSNR": "041234567"}`, []string{"381624501", "041234567"}},
+		{"lanr=381624501 bsnr=041234567 kvnr=Q482073155", []string{"381624501", "041234567", "Q482073155"}},
+	} {
+		got := casemapSurfaces(tc.text, casemapRun(t, id, tc.text, "de"), "ID")
+		sort.Strings(got)
+		want := append([]string(nil), tc.want...)
+		sort.Strings(want)
+		if strings.Join(got, "|") != strings.Join(want, "|") {
+			t.Errorf("DEClinicalIDRecognizer(%q) = %q, want %q", tc.text, got, want)
+		}
+	}
+
 	// The anchors do not take the first group of a longer number (a phone
 	// number after the label), nor a word.
 	for _, text := range []string{
 		"LANR, Tel. 030 381624401",
 		"BSNR 030 1234567",
+		"BSNR (030) 1234567",
 		"KVNR folgt",
+		"Arztnummer (siehe oben) folgt",
+		"https://kasse.example.de/u?kvnr=Q482073155&geb=1",
+		"https://praxis.example.de/team#LANR=381624501",
 	} {
 		if got := casemapSurfaces(text, casemapRun(t, id, text, "de"), "ID"); len(got) != 0 {
 			t.Errorf("DEClinicalIDRecognizer(%q) = %q, want none", text, got)
