@@ -1,0 +1,21 @@
+apiVersion: v2
+name: anonde
+description: >-
+  Self-hosted PII anonymize / de-anonymize service. Runs either the
+  patterns-only image (regex + checksum recognizers, no CGO) or the NER
+  image (GLiNER PII model + PDF/OCR) on one Kubernetes Deployment.
+type: application
+# Chart version. Bump on any change under deploy/helm/anonde/.
+version: 0.1.0
+# Default image tag. Release images are tagged without the leading "v"
+# (see .github/workflows/release.yml: :X.Y.Z, :X.Y, :latest, :sha-<short>).
+appVersion: "0.2.0"
+home: https://github.com/anonde-io/anonde
+sources:
+  - https://github.com/anonde-io/anonde
+keywords:
+  - pii
+  - anonymization
+  - redaction
+  - privacy
+  - ner

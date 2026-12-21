@@ -1,0 +1,74 @@
+{{- $variant := include "anonde.variant" . -}}
+{{- $cap := int (include "anonde.maxConcurrentRequests" .) -}}
+anonde {{ include "anonde.imageTag" . }} ({{ $variant }} image: {{ include "anonde.image" . }})
+
+Reach the API from your machine:
+
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "anonde.fullname" . }} 8081:{{ int .Values.service.port }}
+  curl -s http://localhost:8081/v1/health
+  curl -s -X POST http://localhost:8081/v1/anonymizations \
+    -H 'Content-Type: application/json' \
+    -d '{"tenant_id":"demo","content":"Call Jane Doe at jane@example.com"}'
+
+Inside the cluster: http://{{ include "anonde.fullname" . }}.{{ .Release.Namespace }}.svc:{{ int .Values.service.port }}
+{{- if eq $variant "ner" }}
+
+The NER pod verifies and warms its model before it reports ready.
+Watch the start with:
+  kubectl --namespace {{ .Release.Namespace }} logs -f deploy/{{ include "anonde.fullname" . }}
+{{- end }}
+
+WARNING: the API has no authentication and its reveal endpoints return
+the original PII. Keep the Service internal and put your own gateway or
+mTLS in front of it.
+{{- if ne .Values.service.type "ClusterIP" }}
+
+WARNING: service.type is {{ .Values.service.type }}. That can expose the
+unauthenticated API outside the cluster.
+{{- end }}
+{{- if not .Values.persistence.enabled }}
+
+Vault: in-memory. Tokens cannot be revealed after the pod restarts.
+Set persistence.enabled=true for a bbolt vault on a PersistentVolumeClaim.
+
+WARNING: the in-memory vault and store have no size bound. Once the state
+they keep outgrows {{ if eq (include "anonde.planMemory" .) "true" }}the {{ include "anonde.retainedMiB" . }} MiB reserve (retainedMemoryMiB){{ else }}the room your memory limit leaves{{ end }}, the
+pod is OOM-killed, which empties the vault.
+{{- if or (not .Values.config.vaultTTL) (not .Values.config.storeTTL) }}
+config.vaultTTL / config.storeTTL are not both set, so entries never expire.
+{{- end }}
+Size the reserve for your traffic x TTL, or enable persistence.
+{{- else if and .Values.vault.allowPlaintext (not .Values.vault.encryptionKey.existingSecret) }}
+
+WARNING: the bbolt vault on the volume is NOT encrypted
+(vault.allowPlaintext=true). It holds the original PII.
+{{- end }}
+{{- if gt (int .Values.replicaCount) 1 }}
+
+Replicas: {{ int .Values.replicaCount }}. Each pod has its own vault, so a reveal must reach the
+pod that minted the token. The Service uses sessionAffinity
+{{ .Values.service.sessionAffinity | default "ClientIP" }}; route by tenant and anonymization id in your gateway
+if clients change IP between the anonymize and the reveal call.
+{{- end }}
+{{- if eq $cap 0 }}
+
+WARNING: config.maxConcurrentRequests=0 (unlimited). In-flight memory
+grows with every concurrent request (a PII-dense request can peak at
+tens of times its body size) and can exceed the pod's memory limit.
+See docs/DEPLOYMENT.md "HTTP concurrency budget".
+{{- end }}
+{{- if .Values.recognizersConfig.enabled }}
+
+Custom recognizers: ANONDE_RECOGNIZERS_CONFIG={{ printf "%s/%s" (.Values.recognizersConfig.mountPath | trimSuffix "/") .Values.recognizersConfig.key }}
+Images up to 0.2.0 ignore this file (the chart refuses those tags; it
+cannot check "latest", "sha-..." tags or digests). Check the server log
+for the config being loaded.
+{{- end }}
+{{- if .Values.telemetry.enabled }}
+
+Telemetry: anonymous 24 h heartbeat is on (docs/TELEMETRY.md).
+Disable with telemetry.enabled=false.
+{{- if not .Values.persistence.enabled }} Without persistence the
+install id lives in an emptyDir, so each new pod reports as a new install.
+{{- end }}
+{{- end }}

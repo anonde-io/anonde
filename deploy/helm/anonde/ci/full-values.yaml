@@ -1,0 +1,37 @@
+# CI render case: every optional toggle on.
+variant: ner
+replicaCount: 2
+gliner:
+  poolSize: 2
+pdf:
+  enabled: false
+config:
+  maxContentBytes: 5242880
+  vaultTTL: 30m
+  storeTTL: 30m
+metrics:
+  serviceMonitor:
+    enabled: true
+    labels:
+      release: prometheus
+# Render case only: recognizersConfig needs an image newer than 0.2.0.
+image:
+  tag: "0.3.0"
+recognizersConfig:
+  enabled: true
+  content: |
+    version: 1
+telemetry:
+  enabled: false
+  offline: true
+# Render coverage for the http liveness branch (see values.yaml for why
+# tcp is the default).
+probes:
+  liveness:
+    type: http
+tmpSizeLimit: 2Gi
+extraEnv:
+  - name: GLINER_THRESHOLD
+    value: "0.40"
+podAnnotations:
+  example.com/team: privacy

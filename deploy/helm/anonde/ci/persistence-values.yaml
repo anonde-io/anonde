@@ -1,0 +1,7 @@
+# CI render case: bbolt vault on a PVC, encrypted with an existing Secret.
+persistence:
+  enabled: true
+  storageClass: "-"
+vault:
+  encryptionKey:
+    existingSecret: anonde-vault-key
