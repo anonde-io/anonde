@@ -86,15 +86,15 @@ func validatedParityCases() []validatedParityCase {
 	mk := func(rec analyzer.EntityRecognizer, lang, prefix, value, suffix, alphabet string) validatedParityCase {
 		return validatedParityCase{rec: rec, lang: lang, text: prefix + value + suffix, start: len(prefix), alphabet: alphabet}
 	}
-	// Bodies are synthetic, taken from the owning lanes' own tests; only the
-	// check positions vary here.
+	// Bodies are synthetic (made up, not a published example number); only
+	// the check positions vary here.
 	return []validatedParityCase{
 		mk(NewDESocialSecurityRecognizer(), "de", "Rentenversicherungsnummer ", "65 170892 W 53?", " liegt vor.", digits),
 		mk(NewDEHealthInsuranceRecognizer(), "de", "Versichertennummer: ", "Q48207315?", " liegt vor.", digits),
 		mk(NewDELANRRecognizer(), "de", "LANR ", "381624?01", " liegt vor.", digits),
 		mk(NewUSABARoutingRecognizer(), "en", "Routing number: ", "01917400?", " for the wire.", digits),
 		mk(NewCASINRecognizer(), "en", "SIN ", "712 345 67?", " on file.", digits),
-		mk(NewSEPersonnummerRecognizer(), "sv", "Personnummer ", "640823-323?", " finns.", digits),
+		mk(NewSEPersonnummerRecognizer(), "sv", "Personnummer ", "460977-512?", " finns.", digits),
 		mk(NewSEOrganisationsnummerRecognizer(), "sv", "Organisationsnummer ", "556123-456?", " finns.", digits),
 		mk(NewTRNationalIDRecognizer(), "tr", "T.C. Kimlik No: ", "234567891??", " kayıtlı.", digits),
 		mk(NewTHTNINRecognizer(), "en", "Thai ID ", "310100123456?", " on file.", digits),

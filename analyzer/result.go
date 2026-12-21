@@ -266,11 +266,16 @@ func resultLess(a, b RecognizerResult) bool {
 // The sweep is O(n log n) in the number of findings, however many losers
 // overlap one stretch.
 //
+// A kept UUID or GEO_COORDINATES finding is not coverage for the sweep: a
+// loser the scan never compared with it (one that lost to an earlier
+// finding and runs into it) would otherwise give up those bytes to a
+// detect-only finding. It joins the sweep instead, where leftoverLess ranks
+// it last, so it keeps only the bytes no other finding covers.
+//
 // RemoveConflicts has no text, so it cannot tell a stretch of white space or
 // punctuation from one that holds PII, and returns every stretch. Callers
-// that have the text should use RemoveConflictsInText, which trims white
-// space from the ends of a returned stretch and drops one with no letter or
-// digit in it.
+// that have the text should use RemoveConflictsInText, which drops a
+// returned stretch with no letter or digit in it.
 func RemoveConflicts(results []RecognizerResult) []RecognizerResult {
 	return removeConflicts(results, nil, "", false)
 }
@@ -279,8 +284,8 @@ func RemoveConflicts(results []RecognizerResult) []RecognizerResult {
 // per-conflict observer. The callback fires once per overlapping
 // pair the resolver examines among the input findings, passing the winner
 // (kept) and loser (discarded) findings in that order. It does not fire for
-// the rounds that resolve a loser's leftover stretches, so the count means
-// what it meant before the coverage rule. nil cb is identical to
+// the sweep that gives out the losers' leftover stretches, so the count
+// means what it meant before the coverage rule. nil cb is identical to
 // RemoveConflicts.
 //
 // Wired through the analyzer engine's metrics Recorder so
@@ -291,11 +296,11 @@ func RemoveConflictsWithCallback(results []RecognizerResult, cb func(winner, los
 }
 
 // RemoveConflictsInText is RemoveConflicts for findings on text. It takes
-// the same decisions, but a loser's leftover stretch is trimmed of white
-// space at both ends, and one that holds no letter or digit (white space,
-// punctuation, a lone "+" or "(") is dropped instead of returned as a
-// finding of its own. Every letter and digit an input finding covered stays
-// covered.
+// the same decisions, but a leftover stretch that holds no letter or digit
+// (white space, punctuation, a lone "+" or "(") is dropped instead of
+// returned as a finding of its own. Every letter and digit an input finding
+// covered stays covered. A stretch that holds one keeps its white space, so
+// every byte of "Gabriele Koch" stays covered when "Koch" wins.
 func RemoveConflictsInText(text string, results []RecognizerResult) []RecognizerResult {
 	return removeConflicts(results, nil, text, true)
 }
@@ -307,8 +312,7 @@ func RemoveConflictsInTextWithCallback(text string, results []RecognizerResult, 
 }
 
 // removeConflicts implements the RemoveConflicts family. With haveText, a
-// leftover stretch is trimmed of white space and dropped when it holds no
-// letter or digit.
+// leftover stretch is dropped when it holds no letter or digit.
 func removeConflicts(results []RecognizerResult, cb func(winner, loser RecognizerResult), text string, haveText bool) []RecognizerResult {
 	if len(results) == 0 {
 		return results
@@ -317,6 +321,19 @@ func removeConflicts(results []RecognizerResult, cb func(winner, loser Recognize
 	kept, losers := resolveScan(results, cb)
 	if len(losers) == 0 {
 		return kept
+	}
+	// A kept UUID or GEO finding competes in the sweep instead of counting
+	// as coverage (see RemoveConflicts).
+	if slices.ContainsFunc(kept, neverEvicts) {
+		hard := make([]RecognizerResult, 0, len(kept))
+		for _, k := range kept {
+			if neverEvicts(k) {
+				losers = append(losers, k)
+			} else {
+				hard = append(hard, k)
+			}
+		}
+		kept = hard
 	}
 	pieces := leftoverStretches(kept, losers, text, haveText)
 	if len(pieces) == 0 {
@@ -406,9 +423,8 @@ func (h *rankHeap) Pop() any {
 // the strongest loser over it (leftoverLess). It sweeps the span boundaries
 // once, with a heap of the losers open at each point: O(n log n) time and
 // O(n) memory for n findings. The returned findings do not overlap each
-// other or kept. With haveText, each is trimmed of white space at both ends
-// and dropped when it holds no letter or digit (one outside text is kept
-// as is).
+// other or kept. With haveText, one that holds no letter or digit is
+// dropped (one outside text is kept as is).
 func leftoverStretches(kept, losers []RecognizerResult, text string, haveText bool) []RecognizerResult {
 	ls := make([]RecognizerResult, 0, len(losers))
 	for _, l := range losers {
@@ -457,24 +473,8 @@ func leftoverStretches(kept, losers []RecognizerResult, text string, haveText bo
 
 	var out []RecognizerResult
 	emit := func(rank, s, e int) {
-		if haveText && s >= 0 && e <= len(text) {
-			for s < e {
-				r, n := utf8.DecodeRuneInString(text[s:e])
-				if !unicode.IsSpace(r) {
-					break
-				}
-				s += n
-			}
-			for e > s {
-				r, n := utf8.DecodeLastRuneInString(text[s:e])
-				if !unicode.IsSpace(r) {
-					break
-				}
-				e -= n
-			}
-			if !hasLetterOrDigit(text, s, e) {
-				return
-			}
+		if haveText && !hasLetterOrDigit(text, s, e) {
+			return
 		}
 		piece := ls[rank]
 		piece.Start, piece.End = s, e
@@ -518,15 +518,22 @@ func leftoverStretches(kept, losers []RecognizerResult, text string, haveText bo
 }
 
 // hasLetterOrDigit reports whether text[start:end] holds a letter or a digit.
-// A span outside text counts as holding one, so it is never dropped.
+// A span outside text counts as holding one, and so does a byte that does
+// not decode on its own (a span cut through a multibyte rune), so neither is
+// dropped.
 func hasLetterOrDigit(text string, start, end int) bool {
 	if start < 0 || end > len(text) || start > end {
 		return true
 	}
-	for _, r := range text[start:end] {
+	for s := text[start:end]; s != ""; {
+		r, n := utf8.DecodeRuneInString(s)
+		if r == utf8.RuneError && n == 1 {
+			return true
+		}
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
 			return true
 		}
+		s = s[n:]
 	}
 	return false
 }

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -179,9 +180,10 @@ func propertyFindings(r *rand.Rand, text string) []RecognizerResult {
 // TestRemoveConflicts_CoverageProperty: on random findings (nested, partly
 // overlapping, identical spans, multibyte text) the output covers exactly
 // the union of the input spans, has no overlaps, consists of stretches of
-// input findings, keeps every finding the legacy scan kept, and does not
-// depend on the input order. RemoveConflictsInText covers every letter and
-// digit of the union and nothing outside it.
+// input findings, keeps every finding other than UUID/GEO the legacy scan
+// kept, gives UUID/GEO no byte another input covers, and does not depend on
+// the input order. RemoveConflictsInText covers every letter and digit of
+// the union and nothing outside it.
 func TestRemoveConflicts_CoverageProperty(t *testing.T) {
 	r := rand.New(rand.NewSource(20261221))
 	for iter := 0; iter < 20000; iter++ {
@@ -196,6 +198,9 @@ func TestRemoveConflicts_CoverageProperty(t *testing.T) {
 		checkNoOverlap(t, label, out)
 		checkPiecesOfInputs(t, label, in, out)
 		for _, k := range legacyScan(in) {
+			if neverEvicts(k) {
+				continue // checked below: it yields to any other finding
+			}
 			found := false
 			for _, o := range out {
 				if o == k {
@@ -205,6 +210,25 @@ func TestRemoveConflicts_CoverageProperty(t *testing.T) {
 			}
 			if !found {
 				t.Fatalf("%s:\nlegacy scan kept %+v, the coverage rule changed or dropped it: %+v", label, k, out)
+			}
+		}
+
+		// A UUID or GEO output holds only bytes no other input covers.
+		var others []RecognizerResult
+		for _, f := range in {
+			if !neverEvicts(f) {
+				others = append(others, f)
+			}
+		}
+		otherCover := coverSet(others)
+		for _, o := range out {
+			if !neverEvicts(o) {
+				continue
+			}
+			for b := o.Start; b < o.End; b++ {
+				if otherCover[b] {
+					t.Fatalf("%s:\n%s output %+v holds byte %d that another finding covers: %+v", label, o.EntityType, o, b, out)
+				}
 			}
 		}
 
@@ -261,8 +285,8 @@ func TestRemoveConflictsInText_DropsStretchWithoutLetterOrDigit(t *testing.T) {
 // The reproductions from the integration plan at the resolver level, with
 // the recognizers' real names and scores. Each input lost PII in clear text
 // before the coverage rule; the expected output keeps the winner and gives
-// the rest of the loser back under the loser's type, trimmed of white space
-// at its ends (RemoveConflictsInText).
+// the rest of the loser back under the loser's type (RemoveConflictsInText;
+// the stretch keeps its white space).
 func TestRemoveConflicts_Reproductions(t *testing.T) {
 	at := func(text, sub string, from int) (int, int) {
 		i := strings.Index(text[from:], sub)
@@ -294,7 +318,7 @@ func TestRemoveConflicts_Reproductions(t *testing.T) {
 				return []RecognizerResult{f(x, "Anna", "DENY_LIST", "DenyListScanner", 1.0), f(x, "Anna Schulz", "PERSON", "DEAnomalyRecognizer", 0.85)}
 			}(),
 			want: func(x string, in []RecognizerResult) []RecognizerResult {
-				return []RecognizerResult{in[0], piece(in[1], x, "Schulz")}
+				return []RecognizerResult{in[0], piece(in[1], x, " Schulz")}
 			},
 		},
 		{
@@ -309,7 +333,7 @@ func TestRemoveConflicts_Reproductions(t *testing.T) {
 				}
 			}(),
 			want: func(x string, in []RecognizerResult) []RecognizerResult {
-				return []RecognizerResult{piece(in[0], x, "Herr"), piece(in[1], x, "Thomas"), in[2]}
+				return []RecognizerResult{piece(in[0], x, "Herr "), piece(in[1], x, "Thomas "), in[2]}
 			},
 		},
 		{
@@ -320,7 +344,7 @@ func TestRemoveConflicts_Reproductions(t *testing.T) {
 				return []RecognizerResult{f(x, "712 345 677", "CA_SIN", "CASINRecognizer", 0.9), f(x, "677 Main Street", "STREET_ADDRESS", "ENStreetRecognizer", 0.85)}
 			}(),
 			want: func(x string, in []RecognizerResult) []RecognizerResult {
-				return []RecognizerResult{in[0], piece(in[1], x, "Main Street")}
+				return []RecognizerResult{in[0], piece(in[1], x, " Main Street")}
 			},
 		},
 		{
@@ -353,7 +377,7 @@ func TestRemoveConflicts_Reproductions(t *testing.T) {
 				return []RecognizerResult{f(x, "#Jane", "ORGANIZATION", "SocialHandleRecognizer", 0.78), f(x, "Jane Doe", "PERSON", "DEAnomalyRecognizer", 0.65)}
 			}(),
 			want: func(x string, in []RecognizerResult) []RecognizerResult {
-				return []RecognizerResult{in[0], piece(in[1], x, "Doe")}
+				return []RecognizerResult{in[0], piece(in[1], x, " Doe")}
 			},
 		},
 		{
@@ -589,5 +613,79 @@ func TestRemoveConflicts_UUIDNeverTakesALeftoverStretch(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: got %+v, want %+v", entity, got, want)
 		}
+	}
+}
+
+// A loser that lost to an earlier finding and runs into a UUID was never
+// compared with the UUID, so the scan keeps the UUID whole. The bytes the
+// two share still go to the loser, and the UUID keeps the rest
+// (default-engine shape: deny "Kowal" in "Kowalczyk-cafebabe-<uuid>").
+func TestRemoveConflicts_KeptUUIDYieldsToALoserItNeverMet(t *testing.T) {
+	for _, entity := range []string{"UUID", "GEO_COORDINATES"} {
+		org := RecognizerResult{Start: 8, End: 18, Score: 0.3, EntityType: "ORGANIZATION", RecognizerName: "GLiNERFlatNERRecognizer"}
+		sin := RecognizerResult{Start: 16, End: 26, Score: 0.1, EntityType: "CA_SIN", RecognizerName: "CASINRecognizer"}
+		detect := RecognizerResult{Start: 19, End: 30, Score: 0.3, EntityType: entity, RecognizerName: "R"}
+		got := RemoveConflicts([]RecognizerResult{org, sin, detect})
+		want := []RecognizerResult{
+			org,
+			{Start: 18, End: 26, Score: 0.1, EntityType: "CA_SIN", RecognizerName: "CASINRecognizer"},
+			{Start: 26, End: 30, Score: 0.3, EntityType: entity, RecognizerName: "R"},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got %+v, want %+v", entity, got, want)
+		}
+	}
+}
+
+// A stretch cut through a multibyte rune (a recognizer that returned a
+// mid-rune offset) is not "no letter or digit": RemoveConflictsInText keeps
+// it, so no byte of the rune is left uncovered.
+func TestRemoveConflictsInText_KeepsAStretchCutThroughARune(t *testing.T) {
+	const text = "ä中x" // ä = 2 bytes, 中 = 3 bytes
+	winner := RecognizerResult{Start: 0, End: 3, Score: 1, EntityType: "DENY_LIST", RecognizerName: "DenyListScanner"}
+	loser := RecognizerResult{Start: 0, End: 5, Score: 0.5, EntityType: "PERSON", RecognizerName: "DEAnomalyRecognizer"}
+	got := RemoveConflictsInText(text, []RecognizerResult{winner, loser})
+	if want := coverSet([]RecognizerResult{loser}); !reflect.DeepEqual(coverSet(got), want) {
+		t.Fatalf("got %+v, want bytes [0,5) covered", got)
+	}
+}
+
+// The leftover sweep runs in O(n log n) time, not O(stretches x losers): a
+// staircase of losers [0, 2i+2), the shorter the stronger, cut by a winner
+// on every odd byte. At the stretch [2k, 2k+1) losers k..n-1 are open and
+// loser k is the strongest of them, so a search for the owner that walks
+// the losers in rank order, or over every open one, costs O(n) per stretch.
+// Four times the findings may cost about four to five times the time; such
+// a search costs sixteen. The best of three runs per size keeps a stray GC
+// pause out of the ratio.
+func TestRemoveConflicts_LeftoverTimeScales(t *testing.T) {
+	if testing.Short() {
+		t.Skip("timing test")
+	}
+	build := func(n int) []RecognizerResult {
+		in := make([]RecognizerResult, 0, 2*n)
+		for i := 0; i < n; i++ {
+			in = append(in, RecognizerResult{Start: 0, End: 2*i + 2, Score: 0.5 - float64(i)*1e-7, EntityType: "CUSTOM", RecognizerName: "Stair"})
+			in = append(in, RecognizerResult{Start: 2*i + 1, End: 2*i + 2, Score: 0.9, EntityType: "ID", RecognizerName: "Digit"})
+		}
+		return in
+	}
+	best := func(n int) time.Duration {
+		in := build(n)
+		d := time.Duration(1<<63 - 1)
+		for k := 0; k < 3; k++ {
+			c := append([]RecognizerResult(nil), in...)
+			start := time.Now()
+			RemoveConflicts(c)
+			if e := time.Since(start); e < d {
+				d = e
+			}
+		}
+		return d
+	}
+	small, large := best(10000), best(40000)
+	t.Logf("10,000 pairs %v, 40,000 pairs %v", small, large)
+	if ratio := float64(large) / float64(small); ratio > 8 {
+		t.Errorf("4x the findings took %.1fx the time (%v vs %v); the leftover sweep is not O(n log n)", ratio, large, small)
 	}
 }

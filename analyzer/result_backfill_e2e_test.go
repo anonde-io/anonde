@@ -62,6 +62,7 @@ func TestEngine_ConflictsNeverUncoverPII(t *testing.T) {
 		{"SIN then a street", "SIN 712 345 677 Main Street", "en", nil, 0.3, "712 345 677 Main Street", "Main Street", "STREET_ADDRESS"},
 		{"full-width phone", "＋４９１－５５８．７４９－８３１７", "de", nil, 0.3, "＋４９１－５５８．７４９－８３１７", "７４９－８３１７", "PHONE_NUMBER"},
 		{"UUID below the server threshold", "Kowalczyk-cafebabe-7d1e-4b2a-9f3c-5e8d1a6b4c20", "en", nil, 0, "Kowalczyk", "Kowalczyk", "PERSON"},
+		{"deny term inside a name that runs into a UUID", "Kowalczyk-cafebabe-7d1e-4b2a-9f3c-5e8d1a6b4c20", "en", []string{"Kowal"}, 0, "Kowalczyk-cafebabe-", "czyk-cafebabe-", "PERSON"},
 		{"social handle inside a name", "Follow #Jane Doe on Instagram", "de", nil, 0.3, "Jane Doe", "Doe", "PERSON"},
 		{"Aadhaar on a UUID's last group", "request 123e4567-e89b-12d3-a456-426614174000 done", "en", nil, 0.3, "123e4567-e89b-12d3-a456-426614174000", "123e4567-e89b-12d3-a456", "UUID"},
 	}
