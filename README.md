@@ -51,7 +51,8 @@ was charged twice on <DATE_TIME_1> for $89.99, please refund.
 - **Drop-in for any LLM workflow.** Same shape in, same shape out. Plug it between your app and OpenAI, Anthropic, Bedrock, Ollama, or your own model. They see only tokens.
 - **Wins on leak rate.** anonde-ner has the lowest leak rate on all 29 gold-annotated corpora the bench tracks across English, German, Spanish, French and Italian — covering clinical, legal, finance, structured PII, and adversarial / out-of-distribution text. ([full results](bench/REPORT_MATRIX.md))
 - **Local-first.** Ships as a Go library or a Docker image you run yourself. No cloud calls. NER models are baked into the image, so there is no outbound HuggingFace traffic at request time.
-- **Multilingual.** Open-set NER (GLiNER) plus 70 region-aware pattern recognizers covering international IDs and a dozen-plus national jurisdictions.
+- **Multilingual.** Open-set NER (GLiNER) plus 127 region-aware pattern recognizers covering international IDs and a dozen-plus national jurisdictions.
+- **Speaks Presidio.** A Presidio-compatible REST API under `/presidio/` lets existing Presidio clients switch by changing a base URL. ([details](#drop-in-for-presidio-clients))
 - **Reversible, audited.** Tokens map back to cleartext only where you allow it. The reveal call requires `actor` + `purpose` and is the only place plaintext comes back.
 - **Recall-biased.** Missing a span is a leak; tokenising one too many is cheap. The bench tracks this explicitly via `leak_rate` (lower is better).
 
@@ -84,6 +85,10 @@ curl -sS -X POST http://localhost:8081/v1/anonymizations \
 
 Image variants, port/listen-address overrides, persistent volumes, and
 docker compose profiles are all in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+On Kubernetes, use the Helm chart in
+[`deploy/helm/anonde`](deploy/helm/anonde/README.md):
+`helm install anonde ./deploy/helm/anonde` (add `--set variant=ner` for
+the NER image).
 
 #### GLiNER label sets (`GLINER_LABEL_SET`)
 
@@ -163,11 +168,13 @@ Default build is pure Go, no CGO. The `-tags ner` build enables in-process GLiNE
 
 The same server speaks three transports on one port:
 
-- **REST/JSON** via grpc-gateway: `POST /v1/anonymizations`, `POST /v1/anonymizations/{id}/reveal|detokenize`, `DELETE /v1/anonymizations/{id}?tenant_id={tenant_id}`, `POST /v1/synthesize`, `GET /v1/version`. `id` is optional on create (server mints `anon_<hex>` if omitted); tenant lives in the request body / query for now and moves to a bearer-token header when auth lands. JSON fields are snake_case on the wire (`tenant_id`, `content_format`, `anonymized_content`, …); inputs also accept the camelCase form so generated gRPC clients work without translation.
+- **REST/JSON** via grpc-gateway: `POST /v1/anonymizations`, `POST /v1/anonymizations/{id}/reveal|detokenize`, `DELETE /v1/anonymizations/{id}?tenant_id={tenant_id}`, `POST /v1/synthesize`, `POST /v1/analyses` (detection only: findings with exact byte offsets, nothing stored), `GET /v1/entities` (the entity types this server can detect), `GET /v1/version`. `id` is optional on create (server mints `anon_<hex>` if omitted); tenant lives in the request body / query for now and moves to a bearer-token header when auth lands. JSON fields are snake_case on the wire (`tenant_id`, `content_format`, `anonymized_content`, …); inputs also accept the camelCase form so generated gRPC clients work without translation.
 - **Connect** (Connect/JSON, Connect/Protobuf, gRPC-Web): `POST /anonde.v1.Service/<Method>`.
 - **Native gRPC** over HTTP/2 cleartext: same `/anonde.v1.Service/<Method>` path.
 
-Two optional surfaces ride alongside: **PDF redaction** (`POST /v1/anonymizations/pdf`, see [PDFs & scans](#pdfs--scans)) and an **OpenAI-compatible proxy** (`POST /v1/chat/completions`, see [OpenAI proxy](#use-anonde-as-an-openai-proxy)).
+Per request, `options.allow_list` drops findings you know are not PII (your company name, a fixture e-mail) and `options.deny_list` redacts terms no recognizer knows (a project code name). Examples and limits: [QUICKSTART.md](docs/QUICKSTART.md#8-allow-and-deny-lists).
+
+Alongside: a **Presidio-compatible API** under `/presidio/` (on by default, see [below](#drop-in-for-presidio-clients)), and two optional surfaces, **PDF redaction** (`POST /v1/anonymizations/pdf`, see [PDFs & scans](#pdfs--scans)) and an **OpenAI-compatible proxy** (`POST /v1/chat/completions`, see [OpenAI proxy](#use-anonde-as-an-openai-proxy)).
 
 Source of truth: [`proto/anonde/v1/anonde.proto`](proto/anonde/v1/anonde.proto). Regenerate handlers with `buf generate`. Full round-trip examples (text, JSON, PDF) live in [docs/QUICKSTART.md](docs/QUICKSTART.md).
 
@@ -217,21 +224,50 @@ API. Provider is selected in-band by a `provider/model` prefix. Env vars,
 multi-provider routing, and the v0.1 streaming limitation are in
 [docs/OPENAI_PROXY.md](docs/OPENAI_PROXY.md).
 
+## Drop-in for Presidio clients
+
+anonde serves the REST API of Presidio's analyzer and anonymizer under
+`/presidio/` (`/presidio/analyze`, `/presidio/anonymize`,
+`/presidio/deanonymize`, …). Point a Presidio client, such as an LLM
+gateway's Presidio guardrail, at `http://<anonde-host>:8080/presidio/`
+and keep its requests. Offsets, ad-hoc recognizers, operators and the
+`encrypt` / `decrypt` round trip work as in Presidio; the surface is
+stateless and never touches the vault. Presidio is the
+community-maintained project at
+[data-privacy-stack/presidio](https://github.com/data-privacy-stack/presidio).
+What is tested and what differs: [docs/PRESIDIO_COMPAT.md](docs/PRESIDIO_COMPAT.md).
+
+## Scan files in CI
+
+`anonde-scan` runs the same pattern recognizers over files, directories
+or standard input, offline, and fails the build when it finds PII:
+
+```bash
+go build -o anonde-scan ./cmd/anonde-scan      # from a checkout
+./anonde-scan --entities EMAIL_ADDRESS,IBAN_CODE .
+```
+
+Output as text, JSON, GitHub annotations or SARIF for code scanning.
+Install options, flags, exit codes and CI recipes: [docs/CLI.md](docs/CLI.md).
+
 ## Write your own recognizer
 
 Extensibility is the part Presidio gets right and we copied. A pattern
 recognizer is a regex, a label, a language list, and optional context words
-that boost the score when they appear nearby. Add one two ways:
+that boost the score when they appear nearby. Add one three ways:
 
+- **Without code** — list it in a YAML file and point
+  `ANONDE_RECOGNIZERS_CONFIG` at it; the same file turns built-in
+  recognizers off. See [docs/CONFIG.md](docs/CONFIG.md).
 - **In-repo** — drop a file into `analyzer/recognizers/` and register it in
   `anonde.go`; it joins every engine by default.
 - **As a library consumer (no fork)** — implement
   [`analyzer.EntityRecognizer`](analyzer/recognizer.go) and
   `engine.Registry.Add(...)` at startup.
 
-Either path joins the parallel-dispatch pipeline and the conflict resolver
-handles overlap automatically. Worked examples (context boosts, both paths),
-the 70-recognizer catalogue, and how to add a model-backed NER recognizer are
+Every path joins the parallel-dispatch pipeline and the conflict resolver
+handles overlap automatically. Worked examples (context boosts, both code paths),
+the 127-recognizer catalogue, and how to add a model-backed NER recognizer are
 in [docs/RECOGNIZERS.md](docs/RECOGNIZERS.md). NER preferences and the full
 pipeline rules are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -252,11 +288,15 @@ Want to see the full flow in the browser? [anonde.io](https://anonde.io).
   - Local: open [`docs/api/index.html`](docs/api/) after `make proto` (serve over HTTP, e.g. `python3 -m http.server`)
   - Source JSON: [`gen/anonde/v1/anonde.swagger.json`](gen/anonde/v1/anonde.swagger.json)
 - [Developer guide](docs/DEVELOPER_GUIDE.md): text + PDF + scanned-image flows, per-request PDF knobs, Prometheus metrics
-- [Recognizers](docs/RECOGNIZERS.md): 70-recognizer table and writing custom recognizers
+- [Recognizers](docs/RECOGNIZERS.md): 127-recognizer table and writing custom recognizers
+- [Recognizer config](docs/CONFIG.md): custom recognizers and disabled built-ins from a YAML file
 - [Architecture](docs/ARCHITECTURE.md): pipeline, directory tree, conflict resolution
-- [Operators](docs/OPERATORS.md): Replace, Redact, Mask, Hash, Encrypt, Synthesize
+- [Operators](docs/OPERATORS.md): Replace, Redact, Mask, Hash (with salt), Encrypt, Synthesize, allow lists
+- [Presidio compatibility](docs/PRESIDIO_COMPAT.md): the `/presidio/` API, what is tested, what differs
+- [anonde-scan](docs/CLI.md): scan files and CI diffs for PII
 - [OpenAI proxy](docs/OPENAI_PROXY.md): point an OpenAI SDK at anonde
-- [Deployment](docs/DEPLOYMENT.md): Docker, env vars, ports, persistence, PDF/OCR, CI
+- [Deployment](docs/DEPLOYMENT.md): Docker, Kubernetes, env vars, ports, persistence, PDF/OCR, CI
+- [Helm chart](deploy/helm/anonde/README.md): values, probes and memory sizing
 - [Telemetry](docs/TELEMETRY.md): what the anonymous heartbeat sends, and how to disable it
 - [Benchmark matrix](bench/REPORT_MATRIX.md): full results
 

@@ -109,14 +109,17 @@ Each result is
   anonde's `/anonymize` both ignore it, so `/analyze` output can be
   passed to either unchanged.
 - Overlapping findings are resolved with anonde's conflict rules (the
-  same as `/v1/`): where findings of different types overlap, one
-  survives. Presidio's analyzer only removes duplicates of the same
-  type, so it can return two results for one span. When an ad-hoc
-  finding and one of anonde's overlap only in part, the part of the
-  losing finding outside the winner is still returned, as a result of
-  the loser's type and score (with `return_decision_process`, its
-  explanation says so). Merging never leaves text uncovered that either
-  finding covered (white space at the edge of such a part aside).
+  same as `/v1/`, see
+  [ARCHITECTURE.md](ARCHITECTURE.md#conflict-resolution-the-non-obvious-part)):
+  where findings of different types overlap, one result labels the
+  shared text. Presidio's analyzer only removes duplicates of the same
+  type, so it can return two results for one span. The part of a losing
+  finding outside the winner is still returned, as a result of the
+  loser's type and score; when an ad-hoc finding is involved and
+  `return_decision_process` is true, its explanation says so. Resolving
+  a conflict never leaves text uncovered that either finding covered
+  (white space at the edge of such a part, and parts with no letter or
+  digit, aside).
 - `entity_type` is the name the request asked for in `entities` (an
   alias such as `DE_TAX_ID` or `UK_POSTCODE`, see
   [Entity names](#entity-names)), otherwise anonde's name.
@@ -311,6 +314,16 @@ name wins over an alias; if several aliases of one type are configured
 be arbitrary, so `DEFAULT` applies instead. `/supportedentities` lists
 anonde's names.
 
+The country recognizers use Presidio's names directly (`UK_PASSPORT`,
+`ABA_ROUTING_NUMBER`, `SE_PERSONNUMMER`, `ZA_ID_NUMBER`, …; the full
+list is in
+[RECOGNIZERS.md](RECOGNIZERS.md#country-and-generic-recognizers-added-for-presidio-parity)),
+so they need no alias. Two emit anonde's generic types instead: UK and
+Canadian postcodes are `POSTAL_CODE` (covered by the aliases above), and
+South African phone numbers are `PHONE_NUMBER`. Presidio's
+`ZA_MOBILE_NUMBER` and `ZA_TELEPHONE_NUMBER` have no alias: `entities`
+with only those names returns no result, so ask for `PHONE_NUMBER`.
+
 ## Errors
 
 | Status | When |
@@ -335,9 +348,9 @@ deliberate differences:
   answers `500 Internal server error`.
 - **Default `score_threshold`** is the server's default, `0.3`;
   Presidio's is `0`.
-- **Conflict resolution on `/analyze`**: one result per overlapping
-  region, with the uncovered part of a partly overlapping loser kept
-  (see [Response](#response)).
+- **Conflict resolution on `/analyze`**: one result labels each
+  overlapping stretch, and the parts of a loser outside the winner are
+  kept under the loser's type (see [Response](#response)).
 - **Exact allow list** ignores case and surrounding white space;
   Presidio's is case-sensitive, so anonde drops a few findings Presidio
   would keep (`JANE@EXAMPLE.COM` when `jane@example.com` is allowed).

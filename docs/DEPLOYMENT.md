@@ -19,12 +19,14 @@ Two peer entry points; both build the same image you'd ship.
 
 Compose profiles are mutually exclusive: only one runs per `docker compose up`. Both publish the API on `${ANONDE_PORT:-8081}`; the NER profile additionally exposes Prometheus on `${METRICS_PORT:-9090}`. No volumes; models are baked into the NER image; persist the vault with a bbolt path (see "Vault + request limits" below) if you need state across restarts.
 
+For Kubernetes, see [Kubernetes (Helm)](#kubernetes-helm).
+
 ## NER image internals
 
-- Uses `gcr.io/distroless/cc-debian12` (needs glibc for libonnxruntime).
-- Downloads `libonnxruntime.so.1.26.0` from Microsoft's release tarball at build time and copies it to `/usr/lib/x86_64-linux-gnu/libonnxruntime.so.1`.
-- Bakes the GLiNER ONNX + tokenizer into `/models/` so first-request startup needs no outbound network.
-- Warms the recognizer at process start via `WARMUP_ON_START=1` so the first user request doesn't pay the model-init cost.
+- Runtime base is `debian:bookworm-slim` (glibc for libonnxruntime, plus `poppler-utils` and `tesseract-ocr` for the PDF endpoint). The patterns-only image runs on `gcr.io/distroless/static-debian12`.
+- At build time, fetches onnxruntime 1.26.0 (`ARG ONNXRUNTIME_VERSION`) from the `Microsoft.ML.OnnxRuntime` NuGet package, checks the library against a pinned SHA256 per architecture (amd64, arm64), and installs it at `/lib/libonnxruntime.so.1` (`ORT_SO_PATH`).
+- Bakes the GLiNER FP32 ONNX (`GLINER_ONNX_FILE=onnx/model.onnx`) and tokenizer, and the YOLOS signature model, into `/models/`, so startup needs no outbound network.
+- At boot the server verifies that the model loads and detects (fail-closed, see `ANONDE_ALLOW_NER_FALLBACK` below). The image does not set `WARMUP_ON_START`; set `WARMUP_ON_START=1` to also prime every pool instance before the first request.
 
 First request after a cold NER deploy is slow (5–30 s) because the ONNX session loads into memory on first inference. Subsequent calls are ~10–100 ms each.
 
@@ -38,7 +40,7 @@ In-memory vault and store are cleared on each redeploy, so a token issued under 
 
 | Value | What it does | Build requirement |
 |---|---|---|
-| `patterns` | No NER. 70 regex/checksum pattern recognizers only. | default Go build |
+| `patterns` | No NER. 127 regex/checksum pattern recognizers only. | default Go build |
 | `gliner` | One GLiNER PII recognizer (span decoder, BASE model). | `-tags ner` + CGO |
 | `gliner-flat` | One GLiNER recognizer with the flat / token decoder (LARGE-style 4-input BIO ONNX exports). | `-tags ner` + CGO |
 
@@ -70,26 +72,25 @@ Each `GLiNERRecognizer` serialises its `Analyze()` calls on an internal mutex (t
 | `GLINER_POOL_SIZE` | 1 (single recognizer) | Integer ≥ 2 → builds an N-instance pool for the BASE recognizer (`gliner`) or the FLAT recognizer (`gliner-flat`). |
 | `WARMUP_ON_START` | unset | `1` fires a startup Analyze + pre-warms every pool instance in parallel, so the first user requests don't pay 5–30 s cold init per instance. |
 
-Memory cost is the binding constraint: ~500 MB per BASE instance, ~1.4 GB per LARGE (flat) instance. Sample sizings:
-
-- 2 GB VM, gliner: `GLINER_POOL_SIZE=2` ≈ 1 GB BASE + ~500 MB overhead ≈ 1.5 GB peak.
-- 4 GB VM, gliner-flat: `GLINER_POOL_SIZE=2` ≈ 2.8 GB FLAT + ~500 MB overhead ≈ 3.3 GB peak.
+Memory cost is the binding constraint: about 900 MiB per FP32 BASE instance (measured on the 0.2.0 image) and ~1.4 GB per LARGE (flat) instance, on top of the server's own memory and the in-flight requests below. The Helm chart's [memory plan](../deploy/helm/anonde/README.md#sizing) adds these terms up, with factors measured on the 0.2.0 images; its formula works for any host.
 
 ### HTTP concurrency budget
 
 **The default is unlimited. Set `ANONDE_MAX_CONCURRENT_REQUESTS` on any
 internet-facing or memory-constrained deployment.** With no cap, a burst of
 concurrent requests fans out to a goroutine per candidate recognizer per
-request, so live goroutines scale as `requests × recognizers`, and each
-in-flight request can hold up to `MAX_CONTENT_BYTES` (10 MiB default) of
-buffered body. A memory ceiling worth internalising:
+request, so live goroutines scale as `requests × recognizers`, and a
+request holds many times its body size in memory. Measured on the 0.2.0 images with PII-dense input
+(an entity every few bytes), the worst case is
 
 ```
-peak in-flight memory ≈ ANONDE_MAX_CONCURRENT_REQUESTS × MAX_CONTENT_BYTES
+peak in-flight memory ≈ 64 MiB + body MiB × (40 + 20 × (cap − 1))
 ```
 
-At the 10 MiB default body cap, 32 concurrent requests can pin ~320 MiB before
-any NER model is loaded — enough to OOM a 512 MiB host on its own.
+where `body` is `MAX_CONTENT_BYTES` and `cap` is
+`ANONDE_MAX_CONCURRENT_REQUESTS`; multiply by 1.5 with the bbolt store.
+At the 10 MiB default body cap, a cap of 16 can pin
+64 + 10 × (40 + 20 × 15) = 3,464 MiB before any NER model is loaded.
 
 | Var | Default | What |
 |---|---|---|
@@ -102,10 +103,11 @@ Recommended starting points:
 | Patterns-only | `8 × vCPU` (e.g. `16` on a 2-vCPU box) | Regex fan-out is CPU-bound and sub-millisecond; concurrency is limited by cores, not by a model. |
 | NER (GLiNER) | `1.5 × GLINER_POOL_SIZE` | GLiNER pool instances serialise their inference; a little headroom over the pool lets a burst get a fast 429 instead of a deep mutex queue. Memory-bound, not CPU-bound. |
 
-Hard ceiling on any host: keep `ANONDE_MAX_CONCURRENT_REQUESTS ≤ available_RAM
-/ MAX_CONTENT_BYTES` so a burst of maximum-size bodies can't OOM the process.
-On a 256–512 MiB VM at the 10 MiB body cap that ceiling is ~16–32; lower
-`MAX_CONTENT_BYTES` if you need more concurrency than the ceiling allows.
+Hard ceiling on any host: pick the cap and `MAX_CONTENT_BYTES` so the formula
+above, plus the server's own memory and any NER model instances, fits in the
+RAM you have. On a small VM, lower `MAX_CONTENT_BYTES` rather than the cap:
+the Helm chart's patterns default is a 1 MiB body cap with a cap of 16,
+which the formula puts at 404 MiB of in-flight memory.
 
 ### ORT session tuning
 
@@ -136,6 +138,17 @@ These knobs change detection behaviour and output, not just performance. Default
 | `WARMUP_ON_START` | unset | `1` fires one startup Analyze and pre-warms every pool instance in parallel, so the first user requests don't each pay the 5–30 s cold ONNX init. Recommended for any NER deploy behind a load balancer. |
 | `ANONDE_NER_VERIFY_TIMEOUT` | `5m` | Timeout for the boot-time fail-closed NER verification (above). Raise on slow disks / cold model caches; lower for a tighter boot SLA. |
 | `ANONDE_WARMUP_TIMEOUT` | `5m` | Timeout for the `WARMUP_ON_START` priming call. |
+
+### Detection (both variants)
+
+| Var | Default | What |
+|---|---|---|
+| `ANONDE_RECOGNIZERS_CONFIG` | unset | Path to a YAML file that adds custom recognizers (regex or deny list) and turns built-in ones off, without a rebuild. Read once at boot; the server exits with `file:line` errors if anything in it is invalid. Schema and examples: [CONFIG.md](CONFIG.md). |
+| `ANONDE_TEXT_NORMALIZATION` | on | Before detection, zero-width characters are removed and full-width letters, digits and symbols are folded, so an e-mail split by a zero-width space or an IBAN typed in full-width digits is still found; findings keep offsets into the original text. `off`, `0` or `false` turns this off for anonymization, synthesis, analysis and PDF requests. |
+
+The Presidio-compatible API under `/presidio/` is always mounted, on the
+same port, body cap and concurrency limit as `/v1/`, and with no
+authentication of its own: see [PRESIDIO_COMPAT.md](PRESIDIO_COMPAT.md).
 
 ### Vault + request limits (both variants)
 
@@ -172,6 +185,29 @@ Library users and bare-binary deployments see no behaviour change —
 without the anchor, install_id falls back to
 `$XDG_DATA_HOME/anonde/install_id` (or `~/.local/share/anonde/install_id`)
 and bbolt to CWD-relative `anonde.db`, as before.
+
+## Kubernetes (Helm)
+
+The chart in [`deploy/helm/anonde`](../deploy/helm/anonde/README.md) runs
+either image as one Deployment behind a ClusterIP Service:
+
+```bash
+helm install anonde ./deploy/helm/anonde                  # patterns-only
+helm install anonde ./deploy/helm/anonde --set variant=ner
+```
+
+Unless you set `resources` yourself, it derives the pod's memory request,
+limit and `GOMEMLIMIT` from the concurrency cap, body cap and pool size,
+using the measured factors above. It also wires the health probes, an
+optional bbolt volume, the metrics Service and `recognizersConfig` (which
+needs an image newer than 0.2.0). The chart README covers every value.
+Each pod has its own vault, so a reveal has to reach the pod that minted
+the token; with more than one replica the Service defaults to
+`sessionAffinity: ClientIP`.
+
+`make helm-lint` runs `helm lint` and `helm template` over the chart's
+`ci/*.yaml` values files; it skips with a message when `helm` is not
+installed.
 
 ## PDF + OCR
 
