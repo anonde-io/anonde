@@ -20,6 +20,7 @@ import (
 	"github.com/anonde-io/anonde"
 	"github.com/anonde-io/anonde/analyzer"
 	"github.com/anonde-io/anonde/analyzer/recognizers"
+	"github.com/anonde-io/anonde/config"
 	"github.com/anonde-io/anonde/internal/api"
 	"github.com/anonde-io/anonde/internal/api/presidiocompat"
 	"github.com/anonde-io/anonde/internal/content"
@@ -42,6 +43,11 @@ func main() {
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("DOWNLOAD_MODELS_ONLY")), "1") {
 		downloadModelsAndExit(analyzerEngine)
 	}
+
+	// Custom recognizers and disabled built-ins from the YAML file in
+	// ANONDE_RECOGNIZERS_CONFIG. Applied to the engine's registry, so it
+	// holds for every ANALYZER_BACKEND, and before anything serves.
+	applyRecognizersConfigFromEnv(analyzerEngine)
 
 	vaultTTL := durationFromEnv("ANONDE_VAULT_TTL", 0)
 	storeTTL := durationFromEnv("ANONDE_STORE_TTL", 0)
@@ -246,6 +252,50 @@ func main() {
 	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
+}
+
+// applyRecognizersConfigFromEnv applies the recognizer config file named
+// by ANONDE_RECOGNIZERS_CONFIG to engine's registry. Unset or empty is a
+// no-op. Any problem (unreadable file, unknown key, invalid regex,
+// out-of-range score, unknown or NER name under disable, a name clash)
+// exits the process with every problem listed by file:line: a config the
+// server cannot honour must never boot as if it applied.
+func applyRecognizersConfigFromEnv(engine *analyzer.AnalyzerEngine) {
+	path := strings.TrimSpace(os.Getenv(config.RecognizersConfigEnv))
+	if path == "" {
+		return
+	}
+	lines, err := applyRecognizersConfig(engine, path)
+	if err != nil {
+		log.Fatalf("%s: %v", config.RecognizersConfigEnv, err)
+	}
+	for _, l := range lines {
+		log.Print(l)
+	}
+}
+
+// applyRecognizersConfig loads the file at path, applies it to engine's
+// registry and returns the boot log lines: what changed, then warnings
+// for custom scores the default request threshold drops. Never logs
+// regexes or deny-list terms, which may themselves be PII.
+func applyRecognizersConfig(engine *analyzer.AnalyzerEngine, path string) ([]string, error) {
+	cfg, err := config.LoadRecognizers(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := cfg.Apply(engine.Registry); err != nil {
+		return nil, err
+	}
+	var added []string
+	for _, r := range cfg.Recognizers() {
+		added = append(added, r.Name())
+	}
+	lines := []string{fmt.Sprintf("recognizers config %s: added %d custom recognizer(s) %v, disabled %d built-in(s) %v",
+		path, len(added), added, len(cfg.Disabled()), cfg.Disabled())}
+	for _, w := range cfg.Warnings(presidioCompatDefaultScoreThreshold) {
+		lines = append(lines, fmt.Sprintf("recognizers config: WARNING: %s:%s", path, w))
+	}
+	return lines, nil
 }
 
 // presidioCompatDefaultScoreThreshold is the minimum score the
