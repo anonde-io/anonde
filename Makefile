@@ -16,6 +16,12 @@
 GOBIN ?= $(shell go env GOPATH)/bin
 export PATH := $(GOBIN):$(PATH)
 
+# buf itself is called by full path when it lives in $(GOBIN): macOS's
+# make 3.81 looks up a recipe's command on its own PATH, not the one
+# exported above, so a bare `buf` there fails with "No such file or
+# directory". Falls back to the buf on PATH (e.g. a Homebrew install).
+BUF ?= $(firstword $(wildcard $(GOBIN)/buf) buf)
+
 # Single-source values for Docker smoke runs.
 IMAGE      := anonde-smoke
 CONTAINER  := anonde-smoke
@@ -44,12 +50,12 @@ tools: ## Install/refresh protoc-gen-* plugins used by buf generate
 
 .PHONY: proto
 proto: ## Regenerate proto Go code (run after editing proto/)
-	buf generate
+	$(BUF) generate
 	@echo "regenerated gen/; don't forget go test ./internal/..."
 
 .PHONY: proto-lint
 proto-lint: ## buf lint
-	buf lint
+	$(BUF) lint
 
 .PHONY: proto-clean
 proto-clean: ## Wipe gen/ so the next `make proto` is fully fresh
@@ -67,6 +73,10 @@ build: ## go build ./...
 .PHONY: build-ner
 build-ner: ## Build with -tags ner (GLiNER + libonnxruntime required)
 	go build -tags ner ./...
+
+.PHONY: build-scan
+build-scan: ## Build the anonde-scan CLI to bin/anonde-scan (pure Go, CGO_ENABLED=0)
+	CGO_ENABLED=0 go build -o bin/anonde-scan ./cmd/anonde-scan
 
 .PHONY: test
 test: ## Run the whole test suite
@@ -95,6 +105,49 @@ vet: ## go vet ./...
 .PHONY: tidy
 tidy: ## go mod tidy
 	go mod tidy
+
+##@ Helm chart
+
+HELM       ?= helm
+HELM_CHART := deploy/helm/anonde
+
+# helm-lint lints and renders the chart with its defaults and every
+# ci/*.yaml, then renders each value set the chart must refuse and checks
+# it fails with its own message (a render that fails for another reason
+# does not count). Without helm it prints why it skipped and exits 0; it
+# never installs helm.
+.PHONY: helm-lint
+helm-lint: ## helm lint + template the chart (defaults, every ci/*.yaml, must-fail values); skips without helm
+	@if ! command -v $(HELM) >/dev/null 2>&1; then \
+		echo "helm-lint: SKIPPED: '$(HELM)' is not installed or not on PATH. Install Helm 3 to lint $(HELM_CHART) (this target never installs it)."; \
+		exit 0; \
+	fi; \
+	set -e; \
+	echo "helm lint + template: $(HELM_CHART) (values.yaml)"; \
+	$(HELM) lint $(HELM_CHART); \
+	$(HELM) template anonde $(HELM_CHART) >/dev/null; \
+	for f in $(HELM_CHART)/ci/*.yaml; do \
+		echo "helm lint + template: $(HELM_CHART) -f $$f"; \
+		$(HELM) lint $(HELM_CHART) -f "$$f"; \
+		$(HELM) template anonde $(HELM_CHART) -f "$$f" >/dev/null; \
+	done; \
+	fails=0; \
+	must_fail() { \
+		want="$$1"; shift; \
+		if out=$$($(HELM) template anonde $(HELM_CHART) "$$@" 2>&1); then \
+			echo "helm-lint: FAIL: 'helm template $$*' rendered; want an error containing: $$want"; fails=1; \
+		elif ! printf '%s\n' "$$out" | grep -qF -- "$$want"; then \
+			echo "helm-lint: FAIL: 'helm template $$*' failed, but not with: $$want"; printf '%s\n' "$$out"; fails=1; \
+		else \
+			echo "must fail: 'helm template $$*' refused as expected"; \
+		fi; \
+	}; \
+	must_fail "recognizersConfig.enabled needs recognizersConfig.content" --set recognizersConfig.enabled=true; \
+	must_fail "pdf.enabled=true needs variant=ner" --set "variant=patterns,pdf.enabled=true"; \
+	must_fail "persistence.enabled stores the vault" --set persistence.enabled=true; \
+	must_fail "config.maxContentBytes must be a non-negative integer" --set config.maxContentBytes=10Mi; \
+	if [ "$$fails" -ne 0 ]; then echo "helm-lint: FAILED"; exit 1; fi; \
+	echo "helm-lint: ok"
 
 ##@ Local run (no Docker)
 
