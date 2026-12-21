@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -245,8 +246,11 @@ func (s *server) buildPlan(req *analyzeRequest) (*analyzePlan, *apiError) {
 // never reaches analyzer.RemoveConflicts: a name such as
 // "GLiNERRecognizer" would otherwise claim the NER preference.
 func adHocRecognizerName(i int) string {
-	return fmt.Sprintf("presidiocompat.adhoc.%d", i)
+	return fmt.Sprintf("%s%d", adHocRecognizerPrefix, i)
 }
+
+// adHocRecognizerPrefix starts every adHocRecognizerName.
+const adHocRecognizerPrefix = "presidiocompat.adhoc."
 
 // analyzeText runs the live engine and the request's ad-hoc recognizers
 // on one text and returns Presidio-shaped results in code-point offsets.
@@ -261,24 +265,33 @@ func adHocRecognizerName(i int) string {
 // unresolved findings, and every one that passes the filters is kept.
 // Ad-hoc findings pass their own threshold and allow list, then
 // everything merges without losing coverage (mergeFindings).
+//
+// Metrics: the engine calls record no findings themselves (engineView).
+// Each returned finding is recorded once at the end (recordFindings), and
+// each conflict once: the first engine call's conflicts count only when
+// its resolution stands, otherwise mergeFindings resolves them again.
 func (s *server) analyzeText(ctx context.Context, text string, p *analyzePlan, span metrics.RequestSpan, budget *matchBudget, found *int) ([]resultJSON, error) {
 	cfg := analyzer.AnalysisConfig{
-		Language:        p.language,
-		Entities:        p.engineEntities,
-		ScoreThreshold:  p.threshold,
-		RemoveConflicts: true,
-		DisableNER:      s.deps.DisableNER,
-		AllowList:       p.allow.engineTerms(),
+		Language:                 p.language,
+		Entities:                 p.engineEntities,
+		ScoreThreshold:           p.threshold,
+		RemoveConflicts:          true,
+		DisableNER:               s.deps.DisableNER,
+		AllowList:                p.allow.engineTerms(),
+		DisableTextNormalization: s.deps.DisableTextNormalization,
 	}
-	findings, dropped, err := s.engineFindings(ctx, text, cfg, p, span, budget, nil)
+	conflicts := &conflictLog{}
+	findings, dropped, err := s.engineFindings(ctx, s.engineView(conflicts), text, cfg, p, span, budget, nil)
 	if err != nil {
 		return nil, err
 	}
 	if dropped {
 		cfg.RemoveConflicts = false
-		if findings, _, err = s.engineFindings(ctx, text, cfg, p, span, budget, findings); err != nil {
+		if findings, _, err = s.engineFindings(ctx, s.engineView(metrics.NewNoop()), text, cfg, p, span, budget, findings); err != nil {
 			return nil, err
 		}
+	} else {
+		conflicts.replay(s.deps.Metrics)
 	}
 	s.applyRequestContext(text, findings, p)
 
@@ -320,6 +333,7 @@ func (s *server) analyzeText(ctx context.Context, text string, p *analyzePlan, s
 	if err != nil {
 		return nil, err
 	}
+	s.recordFindings(merged)
 
 	spans := make([][2]int, len(merged))
 	for i, f := range merged {
@@ -349,13 +363,13 @@ func (s *server) analyzeText(ctx context.Context, text string, p *analyzePlan, s
 	return out, nil
 }
 
-// engineFindings runs the engine and appends to have its findings that
+// engineFindings runs the engine a and appends to have its findings that
 // pass the request's entity filter and regex allow list, skipping exact
 // duplicates of what have already holds. dropped reports whether a
 // filter removed one.
-func (s *server) engineFindings(ctx context.Context, text string, cfg analyzer.AnalysisConfig, p *analyzePlan, span metrics.RequestSpan, budget *matchBudget, have []finding) (out []finding, dropped bool, err error) {
+func (s *server) engineFindings(ctx context.Context, a Analyzer, text string, cfg analyzer.AnalysisConfig, p *analyzePlan, span metrics.RequestSpan, budget *matchBudget, have []finding) (out []finding, dropped bool, err error) {
 	start := time.Now()
-	results, err := s.deps.Analyzer.Analyze(ctx, text, cfg)
+	results, err := a.Analyze(ctx, text, cfg)
 	span.AnalyzeDuration(s.deps.AnalyzerBackend, time.Since(start).Seconds())
 	if err != nil {
 		return nil, false, err
@@ -391,6 +405,70 @@ func (s *server) engineFindings(ctx context.Context, text string, cfg analyzer.A
 		out = append(out, finding{res: res, display: res.RecognizerName, originalScore: res.Score})
 	}
 	return out, dropped, nil
+}
+
+// adHocMetricsRecognizer is the recognizer label ad-hoc findings are
+// recorded under, with entity type metrics.CustomEntityType: both names
+// are request-chosen, and a label value per request would grow /metrics
+// without bound and carry caller text into the telemetry heartbeat.
+const adHocMetricsRecognizer = "PresidioAdHocRecognizer"
+
+// engineView returns the engine for one analyzeText call: when the
+// server's Analyzer is an *analyzer.AnalyzerEngine, a fresh engine over
+// the same live registry that records on rec instead of the server's
+// Recorder (the engine would otherwise record every finding of every
+// call, and a request may need two calls). Any other Analyzer is used as
+// is.
+func (s *server) engineView(rec metrics.Recorder) Analyzer {
+	e, ok := s.deps.Analyzer.(*analyzer.AnalyzerEngine)
+	if !ok || e == nil {
+		return s.deps.Analyzer
+	}
+	v := analyzer.NewAnalyzerEngine(e.Registry)
+	v.SetMetrics(rec)
+	return v
+}
+
+// recordFindings records each finding a response returns once, as the
+// engine does on the native API: by its type and recognizer, or for an
+// ad-hoc recognizer as metrics.CustomEntityType.
+func (s *server) recordFindings(fs []finding) {
+	for _, f := range fs {
+		if f.adHoc != nil || strings.HasPrefix(f.res.RecognizerName, adHocRecognizerPrefix) {
+			s.deps.Metrics.EntityDetected(metrics.CustomEntityType, adHocMetricsRecognizer, f.res.Score)
+			continue
+		}
+		s.deps.Metrics.EntityDetected(f.res.EntityType, f.res.RecognizerName, f.res.Score)
+	}
+}
+
+// conflictLog is the Recorder of the first engine call. It keeps the
+// engine's conflict observations until analyzeText knows whether that
+// call's resolution stands, and drops everything else.
+type conflictLog struct {
+	mu    sync.Mutex
+	pairs [][2]string
+}
+
+func (c *conflictLog) Request(op string) metrics.RequestSpan {
+	return metrics.NewNoop().Request(op)
+}
+func (c *conflictLog) EntityDetected(string, string, float64) {}
+func (c *conflictLog) VaultOp(string)                         {}
+func (c *conflictLog) PolicyDenied(string)                    {}
+func (c *conflictLog) ConflictResolved(winnerKind, loserKind string) {
+	c.mu.Lock()
+	c.pairs = append(c.pairs, [2]string{winnerKind, loserKind})
+	c.mu.Unlock()
+}
+
+// replay records the kept conflicts on rec.
+func (c *conflictLog) replay(rec metrics.Recorder) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, p := range c.pairs {
+		rec.ConflictResolved(p[0], p[1])
+	}
 }
 
 // mergeFindings resolves overlapping findings with anonde's conflict
