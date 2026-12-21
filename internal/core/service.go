@@ -50,42 +50,73 @@ type Service struct {
 const DefaultScoreThreshold = 0.3
 
 // detectOnlyEntityTypes are reported in findings but left in clear text
-// by Ingest and Synthesize: the anonymizer applies the Keep operator, and
-// Ingest mints no vault token for them. UUIDs are operational identifiers
+// by Ingest and Synthesize: the anonymizer never sees them, and Ingest
+// mints no vault token for them. UUIDs are operational identifiers
 // (request, trace and object IDs) that fill logs and JSON; tokenizing
 // each one would flood the reversible vault with low-value entries.
 // Callers that treat a UUID as PII see it in the findings and can act on
-// it there.
-//
-// A request's deny_list overrides this: see holdsDenyTerm.
+// it there, or redact it: see detectOnlyPolicy for the per-request
+// overrides.
 var detectOnlyEntityTypes = map[string]bool{"UUID": true}
 
-// holdsDenyTerm reports whether a detect-only finding in findings (spans
-// into text) contains one of the request's deny_list terms. When every
-// deny hit lies inside one finding, content.MergeDenyListFindings keeps
-// that finding and its type, so a deny term inside a UUID arrives typed
-// UUID; the caller asked for the term to be redacted, so the segment's
-// detect-only findings are then anonymized as any other finding. probe is
-// a matcher of the request's deny terms of its own (nil without deny
-// terms), so the probe does not count against the analysis matcher's hit
-// cap. An invalid span or a probe error counts as a hit: redact.
-func holdsDenyTerm(probe *content.DenyListMatcher, text string, findings []analyzer.RecognizerResult) bool {
-	if probe == nil {
+// detectOnlyPolicy decides, for one request, which findings stay verbatim
+// under detectOnlyEntityTypes. Two request options override the default:
+//   - a type named in the request's entities list is anonymized as any
+//     other finding: the caller asked for it;
+//   - a finding that holds one of the request's deny_list terms is
+//     anonymized. When every deny hit lies inside one finding,
+//     content.MergeDenyListFindings keeps that finding and its type, so a
+//     deny term inside a UUID arrives typed UUID; the caller asked for
+//     the term to be redacted.
+type detectOnlyPolicy struct {
+	types map[string]bool // detect-only for this request
+	// deny is a matcher of the request's deny terms of its own (nil
+	// without deny terms), so probing a finding does not count against
+	// the analysis matcher's hit cap. Not safe for concurrent use, like
+	// the request's other per-segment state.
+	deny *content.DenyListMatcher
+}
+
+func newDetectOnlyPolicy(entities, denyList, allowList []string) detectOnlyPolicy {
+	types := make(map[string]bool, len(detectOnlyEntityTypes))
+	for t := range detectOnlyEntityTypes {
+		types[t] = true
+	}
+	// Upper-cased as the analyzer matches the entities list.
+	for _, e := range entities {
+		delete(types, strings.ToUpper(e))
+	}
+	return detectOnlyPolicy{types: types, deny: content.NewDenyListMatcher(denyList, allowList)}
+}
+
+// keep reports whether f, a span into text, stays verbatim. An invalid
+// span or a deny probe error is not kept: redact.
+func (p detectOnlyPolicy) keep(text string, f analyzer.RecognizerResult) bool {
+	if !p.types[f.EntityType] {
 		return false
 	}
+	if p.deny == nil {
+		return true
+	}
+	if f.Start < 0 || f.Start > f.End || f.End > len(text) {
+		return false
+	}
+	hits, err := p.deny.Find(text[f.Start:f.End])
+	return err == nil && len(hits) == 0
+}
+
+// anonymizable returns the findings to hand the anonymizer: all but the
+// kept ones, whose text the anonymizer then copies through unchanged.
+// The findings are non-overlapping (conflicts and deny hits resolved), so
+// leaving one out changes no other finding. findings is not modified.
+func (p detectOnlyPolicy) anonymizable(text string, findings []analyzer.RecognizerResult) []analyzer.RecognizerResult {
+	out := make([]analyzer.RecognizerResult, 0, len(findings))
 	for _, f := range findings {
-		if !detectOnlyEntityTypes[f.EntityType] {
-			continue
-		}
-		if f.Start < 0 || f.Start > f.End || f.End > len(text) {
-			return true
-		}
-		hits, err := probe.Find(text[f.Start:f.End])
-		if err != nil || len(hits) > 0 {
-			return true
+		if !p.keep(text, f) {
+			out = append(out, f)
 		}
 	}
-	return false
+	return out
 }
 
 var ErrPolicyDenied = errors.New("policy denied")
@@ -344,15 +375,8 @@ func (s *Service) Synthesize(ctx context.Context, req SynthesizeRequest) (_ *Syn
 		Consistent:     req.Consistent,
 		DocumentScoped: req.DocScoped,
 	}
-	// anonCfg keeps detect-only types verbatim; synAllCfg synthesizes them
-	// too, for a segment where one holds a deny_list term (holdsDenyTerm).
-	// Both share syn, so Consistent mappings hold across segments.
 	anonCfg := anonymizer.AnonymizerConfig{Operators: anonymizer.OperatorMap{"*": syn}}
-	for entityType := range detectOnlyEntityTypes {
-		anonCfg.Operators[entityType] = &operators.Keep{}
-	}
-	synAllCfg := anonymizer.AnonymizerConfig{Operators: anonymizer.OperatorMap{"*": syn}}
-	denyProbe := content.NewDenyListMatcher(req.DenyList, req.AllowList)
+	detectOnly := newDetectOnlyPolicy(req.Entities, req.DenyList, req.AllowList)
 	allFindings := make([]analyzer.RecognizerResult, 0, 8)
 
 	// base is the byte offset of input within the submitted document; it
@@ -380,13 +404,10 @@ func (s *Service) Synthesize(ctx context.Context, req SynthesizeRequest) (_ *Syn
 		if len(findings) == 0 {
 			return input, nil
 		}
-		cfg := anonCfg
-		if holdsDenyTerm(denyProbe, input, findings) {
-			cfg = synAllCfg
-		}
 		// Anonymize needs the input-local spans, so pass the unshifted
 		// findings here — only the response copy above is document-relative.
-		out, err := s.anonymize.Anonymize(input, findings, cfg)
+		// Detect-only findings are reported above and left out here.
+		out, err := s.anonymize.Anonymize(input, detectOnly.anonymizable(input, findings), anonCfg)
 		if err != nil {
 			return "", fmt.Errorf("synthesize: %w", err)
 		}
@@ -498,7 +519,7 @@ func (s *Service) Ingest(ctx context.Context, req IngestRequest) (_ *IngestRespo
 		AllowList:      req.AllowList,
 		DenyList:       req.DenyList,
 	}, analyzableContent)
-	denyProbe := content.NewDenyListMatcher(req.DenyList, req.AllowList)
+	detectOnly := newDetectOnlyPolicy(req.Entities, req.DenyList, req.AllowList)
 
 	// anonymizeText anonymizes one input segment. base is the byte offset of
 	// that segment within the submitted document, used to translate the
@@ -536,18 +557,16 @@ func (s *Service) Ingest(ctx context.Context, req IngestRequest) (_ *IngestRespo
 
 		cfg := anonymizer.AnonymizerConfig{Operators: anonymizer.OperatorMap{}}
 		entityOperators := map[string]*tokenOperator{}
-		keepDetectOnly := !holdsDenyTerm(denyProbe, input, localFindings)
-		for _, finding := range localFindings {
+		// Detect-only findings stay in localFindings (reported) but get no
+		// token and are left out of the anonymizer's input (verbatim). An
+		// invalid span is never left out, so the check below sees it.
+		toAnonymize := detectOnly.anonymizable(input, localFindings)
+		for _, finding := range toAnonymize {
 			if finding.Start < 0 || finding.End < 0 || finding.Start > finding.End || finding.End > len(input) {
 				return "", nil, fmt.Errorf(
 					"invalid finding span start=%d end=%d text_bytes=%d entity=%q",
 					finding.Start, finding.End, len(input), finding.EntityType,
 				)
-			}
-			if keepDetectOnly && detectOnlyEntityTypes[finding.EntityType] {
-				// Reported in Findings, kept verbatim, no vault token.
-				cfg.Operators[finding.EntityType] = &operators.Keep{}
-				continue
 			}
 			cleartext := input[finding.Start:finding.End]
 			entityOp := entityOperators[finding.EntityType]
@@ -576,9 +595,10 @@ func (s *Service) Ingest(ctx context.Context, req IngestRequest) (_ *IngestRespo
 				End:        base + finding.End,
 			})
 		}
-		// Anonymize needs the input-local spans; keep localFindings unshifted
-		// for it and hand the caller a document-relative copy for the response.
-		result, err := s.anonymize.Anonymize(input, localFindings, cfg)
+		// Anonymize needs the input-local spans, so toAnonymize goes in
+		// unshifted; the caller gets a document-relative copy of every
+		// finding, detect-only ones included.
+		result, err := s.anonymize.Anonymize(input, toAnonymize, cfg)
 		if err != nil {
 			return "", nil, fmt.Errorf("anonymize content: %w", err)
 		}

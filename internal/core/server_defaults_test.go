@@ -251,7 +251,7 @@ func TestUUIDDetectOnly_DenyListWins(t *testing.T) {
 		}
 	}
 
-	// The override is per segment: in JSON, the leaf that holds the deny
+	// The override is per finding: in JSON, the leaf that holds the deny
 	// term has its UUID tokenized, another leaf's UUID stays detect-only.
 	const other = "5eed1e55-aaaa-4bbb-9ccc-dddddddddddd"
 	jdoc := `{"a":"` + testUUID + `","b":"` + other + `"}`
@@ -261,5 +261,122 @@ func TestUUIDDetectOnly_DenyListWins(t *testing.T) {
 	}
 	if strings.Contains(resp.AnonymizedContent, "c0ffee42") || !strings.Contains(resp.AnonymizedContent, other) {
 		t.Fatalf("json: %q; want the first UUID tokenized and the second verbatim", resp.AnonymizedContent)
+	}
+}
+
+// otherUUID is a second synthetic version-4 UUID.
+const otherUUID = "5eed1e55-aaaa-4bbb-9ccc-dddddddddddd"
+
+// TestUUIDDetectOnly_DenyListPerFinding: in one text segment, the UUID
+// that holds a deny term is redacted and another UUID stays detect-only,
+// so a single deny term does not tokenize every UUID of a log.
+func TestUUIDDetectOnly_DenyListPerFinding(t *testing.T) {
+	ctx := context.Background()
+	doc := "req " + testUUID + " then " + otherUUID + " and again " + otherUUID + "\n"
+	vault := newTestVault()
+	svc := NewService(anonde.DefaultAnalyzerEngine(), anonde.DefaultAnonymizerEngine(),
+		vault, newTestStore(), allowAllPolicy{}, metrics.NewNoop())
+	resp, err := svc.Ingest(ctx, IngestRequest{TenantID: "acme", Content: doc, Language: "en", DenyList: []string{"c0ffee42"}})
+	if err != nil {
+		t.Fatalf("Ingest: %v", err)
+	}
+	if strings.Contains(resp.AnonymizedContent, "c0ffee42") || strings.Count(resp.AnonymizedContent, otherUUID) != 2 {
+		t.Fatalf("Ingest = %q; want the denied UUID tokenized and the other one verbatim twice", resp.AnonymizedContent)
+	}
+	if len(resp.Tokens) != 1 || resp.Tokens[0].EntityType != "UUID" || vault.Stats().Entries != 1 {
+		t.Fatalf("tokens %+v, vault %d; want one UUID token", resp.Tokens, vault.Stats().Entries)
+	}
+	n := 0
+	for _, f := range resp.Findings {
+		if f.EntityType == "UUID" {
+			n++
+		}
+	}
+	if n != 3 {
+		t.Fatalf("%d UUID findings, want all 3 reported: %+v", n, resp.Findings)
+	}
+	rev, err := svc.Reveal(ctx, RevealRequest{TenantID: "acme", ID: resp.ID, Actor: "test", Purpose: "test", Content: resp.AnonymizedContent})
+	if err != nil || rev.DeanonymizedContent != doc {
+		t.Fatalf("Reveal = %q, %v; want the original", rev.DeanonymizedContent, err)
+	}
+
+	syn, err := newListsTestService().Synthesize(ctx, SynthesizeRequest{Content: doc, Language: "en", DenyList: []string{"c0ffee42"}})
+	if err != nil {
+		t.Fatalf("Synthesize: %v", err)
+	}
+	if strings.Contains(syn.Content, "c0ffee42") || strings.Count(syn.Content, otherUUID) != 2 {
+		t.Fatalf("Synthesize = %q; want the denied UUID replaced and the other one verbatim twice", syn.Content)
+	}
+}
+
+// TestUUIDDetectOnly_EntitiesOverride: a request whose entities list
+// names UUID (any case) gets its UUIDs anonymized as before D6; without
+// UUID in the list they stay verbatim.
+func TestUUIDDetectOnly_EntitiesOverride(t *testing.T) {
+	ctx := context.Background()
+	doc := "Request " + testUUID + " failed for alice@example.com."
+	for _, entities := range [][]string{{"UUID"}, {"uuid"}, {"EMAIL_ADDRESS", "UUID"}} {
+		name := strings.Join(entities, ",")
+		t.Run("ingest "+name, func(t *testing.T) {
+			vault := newTestVault()
+			svc := NewService(anonde.DefaultAnalyzerEngine(), anonde.DefaultAnonymizerEngine(),
+				vault, newTestStore(), allowAllPolicy{}, metrics.NewNoop())
+			resp, err := svc.Ingest(ctx, IngestRequest{TenantID: "acme", Content: doc, Language: "en", Entities: entities})
+			if err != nil {
+				t.Fatalf("Ingest: %v", err)
+			}
+			if strings.Contains(resp.AnonymizedContent, testUUID) {
+				t.Fatalf("entities %v: UUID left in clear: %q", entities, resp.AnonymizedContent)
+			}
+			sawUUIDToken := false
+			for _, tok := range resp.Tokens {
+				sawUUIDToken = sawUUIDToken || tok.EntityType == "UUID"
+			}
+			if !sawUUIDToken {
+				t.Fatalf("entities %v: no UUID token: %+v", entities, resp.Tokens)
+			}
+			if vault.Stats().Entries != int64(len(resp.Tokens)) {
+				t.Fatalf("vault %d entries for %d tokens", vault.Stats().Entries, len(resp.Tokens))
+			}
+			rev, err := svc.Reveal(ctx, RevealRequest{TenantID: "acme", ID: resp.ID, Actor: "test", Purpose: "test", Content: resp.AnonymizedContent})
+			if err != nil || rev.DeanonymizedContent != doc {
+				t.Fatalf("Reveal = %q, %v; want the original", rev.DeanonymizedContent, err)
+			}
+		})
+		t.Run("synthesize "+name, func(t *testing.T) {
+			resp, err := newListsTestService().Synthesize(ctx, SynthesizeRequest{Content: doc, Language: "en", Entities: entities})
+			if err != nil {
+				t.Fatalf("Synthesize: %v", err)
+			}
+			if !uuidFinding(resp.Findings, doc) || strings.Contains(resp.Content, testUUID) {
+				t.Fatalf("entities %v: findings %+v content %q; want the UUID found and replaced", entities, resp.Findings, resp.Content)
+			}
+		})
+	}
+
+	// No entities list, or one without UUID: the UUID stays verbatim.
+	for _, entities := range [][]string{nil, {"EMAIL_ADDRESS"}} {
+		vault := newTestVault()
+		svc := NewService(anonde.DefaultAnalyzerEngine(), anonde.DefaultAnonymizerEngine(),
+			vault, newTestStore(), allowAllPolicy{}, metrics.NewNoop())
+		resp, err := svc.Ingest(ctx, IngestRequest{TenantID: "acme", Content: doc, Language: "en", Entities: entities})
+		if err != nil {
+			t.Fatalf("Ingest: %v", err)
+		}
+		if !strings.Contains(resp.AnonymizedContent, testUUID) || strings.Contains(resp.AnonymizedContent, "alice@example.com") {
+			t.Fatalf("entities %v: %q; want the UUID verbatim and the email tokenized", entities, resp.AnonymizedContent)
+		}
+		for _, tok := range resp.Tokens {
+			if tok.EntityType == "UUID" {
+				t.Fatalf("entities %v: a UUID token was minted: %+v", entities, resp.Tokens)
+			}
+		}
+		syn, err := newListsTestService().Synthesize(ctx, SynthesizeRequest{Content: doc, Language: "en", Entities: entities})
+		if err != nil {
+			t.Fatalf("Synthesize: %v", err)
+		}
+		if !strings.Contains(syn.Content, testUUID) {
+			t.Fatalf("entities %v: Synthesize replaced the UUID: %q", entities, syn.Content)
+		}
 	}
 }
