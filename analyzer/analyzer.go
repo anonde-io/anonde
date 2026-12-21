@@ -348,25 +348,30 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 				ch <- partial{err: fmt.Errorf("recognizer %s panicked: %v", r.Name(), rec), modelBacked: ner}
 			}
 		}()
-		res, err := r.Analyze(ctx, text, cfg.Entities, cfg.Language)
-		var srcRes []RecognizerResult
-		if norm.changed && !ner {
-			// Normalization can also break a match: removing a zero-width
-			// space between a label and an ID glues them ("IBAN\u200BDE…" ->
-			// "IBANDE…") and the pattern's \b anchor no longer fits. Pattern
-			// recognizers therefore also run on the un-normalized text; the
-			// shadow pass after step 8 uses these findings so that nothing
-			// the un-normalized run would redact is lost. Model-backed
-			// recognizers run on the normalized text only (cost).
-			var srcOK bool
-			srcRes, srcOK = analyzeSourcePass(ctx, r, cleanText, cfg)
-			if err != nil && srcOK {
-				// Only the normalized pass failed: the recognizer still
-				// contributes what it finds without normalization, as it did
-				// before normalization existed.
-				log.Printf("analyzer: pattern recognizer %s error on normalized text (tolerated, un-normalized findings kept): %v", r.Name(), err)
-				res, err = nil, nil
-			}
+		if !norm.changed || ner {
+			res, err := r.Analyze(ctx, text, cfg.Entities, cfg.Language)
+			ch <- partial{results: res, err: err, modelBacked: ner}
+			return
+		}
+		// Normalization changed the text and r is a pattern recognizer.
+		// Normalization can also break a match: removing a zero-width space
+		// between a label and an ID glues them ("IBAN\u200BDE…" -> "IBANDE…")
+		// and the pattern's \b anchor no longer fits. Pattern recognizers
+		// therefore also run on the un-normalized text; the shadow pass after
+		// step 8 uses these findings so that nothing the un-normalized run
+		// would redact is lost. Model-backed recognizers run on the
+		// normalized text only (cost).
+		//
+		// A panic on the normalized text becomes an error here, so the
+		// un-normalized pass still runs and can stand in for it.
+		res, err := analyzeRecovering(ctx, r, text, cfg)
+		srcRes, srcOK := analyzeSourcePass(ctx, r, cleanText, cfg)
+		if err != nil && srcOK {
+			// Only the normalized pass failed: the recognizer still
+			// contributes what it finds without normalization, as it did
+			// before normalization existed.
+			log.Printf("analyzer: pattern recognizer %s error on normalized text (tolerated, un-normalized findings kept): %v", r.Name(), err)
+			res, err = nil, nil
 		}
 		ch <- partial{results: res, err: err, modelBacked: ner, srcResults: srcRes}
 	}
@@ -460,6 +465,7 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 	var (
 		all     []RecognizerResult
 		srcAll  []RecognizerResult // shadow findings on cleanText, see after step 8
+		nerAll  []RecognizerResult // copies of model-backed findings, for the shadow pass
 		errs    []error
 		nerErrs []error
 		okCount int
@@ -478,6 +484,9 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 		okCount++
 		all = append(all, p.results...)
 		srcAll = append(srcAll, p.srcResults...)
+		if p.modelBacked && norm.changed {
+			nerAll = append(nerAll, p.results...)
+		}
 	}
 	// Two drain modes:
 	//   * ctxErr == nil: `ch` is closed; classic range drains all results.
@@ -536,7 +545,13 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 	// added back, so normalization can only add coverage: a wide normalized
 	// finding winning a conflict cannot leave characters that the
 	// un-normalized run redacted in the clear.
+	//
+	// Model-backed recognizers run only on the normalized text, but their
+	// findings join the shadow pass too (mapped to cleanText): otherwise a
+	// pattern that only matches after normalization could evict an NER span
+	// above, and nothing in the shadow pass would restore what it covered.
 	if norm.changed {
+		srcAll = append(srcAll, norm.findingsToSource(nerAll)...)
 		shadow := refineFindings(cleanText, srcAll, candidates, cfg, cfg.DenyList, cfg.AllowList, nil)
 		all = backfillFindings(cleanText, all, shadow, cfg.RemoveConflicts)
 	}
@@ -602,17 +617,21 @@ func refineFindings(text string, all []RecognizerResult, candidates []EntityReco
 	return all
 }
 
+// analyzeRecovering runs r on text and turns a panic into an error.
+func analyzeRecovering(ctx context.Context, r EntityRecognizer, text string, cfg AnalysisConfig) (out []RecognizerResult, err error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			out, err = nil, fmt.Errorf("recognizer %s panicked: %v", r.Name(), rec)
+		}
+	}()
+	return r.Analyze(ctx, text, cfg.Entities, cfg.Language)
+}
+
 // analyzeSourcePass runs a pattern recognizer on the un-normalized text.
 // ok is false if it failed; the failure is logged, and a panic here must
 // not discard the recognizer's findings on the normalized text.
-func analyzeSourcePass(ctx context.Context, r EntityRecognizer, src string, cfg AnalysisConfig) (out []RecognizerResult, ok bool) {
-	defer func() {
-		if rec := recover(); rec != nil {
-			log.Printf("analyzer: pattern recognizer %s panicked on un-normalized text (tolerated): %v", r.Name(), rec)
-			out, ok = nil, false
-		}
-	}()
-	res, err := r.Analyze(ctx, src, cfg.Entities, cfg.Language)
+func analyzeSourcePass(ctx context.Context, r EntityRecognizer, src string, cfg AnalysisConfig) ([]RecognizerResult, bool) {
+	res, err := analyzeRecovering(ctx, r, src, cfg)
 	if err != nil {
 		log.Printf("analyzer: pattern recognizer %s error on un-normalized text (tolerated): %v", r.Name(), err)
 		return nil, false

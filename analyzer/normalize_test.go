@@ -656,3 +656,79 @@ func TestEngineNormalization_BadRecognizerOffsets(t *testing.T) {
 		t.Errorf("got %+q", got)
 	}
 }
+
+// spanFinder returns a recognizer function that reports entity over the
+// stretch from the first occurrence of from to the end of the first later
+// occurrence of to, in whatever text it is given.
+func spanFinder(name, entity, from, to string, score float64) func(string) ([]RecognizerResult, error) {
+	return func(text string) ([]RecognizerResult, error) {
+		i := strings.Index(text, from)
+		if i < 0 {
+			return nil, nil
+		}
+		j := strings.Index(text[i:], to)
+		if j < 0 {
+			return nil, nil
+		}
+		return []RecognizerResult{{Start: i, End: i + j + len(to), Score: score, EntityType: entity, RecognizerName: name}}, nil
+	}
+}
+
+func TestEngineNormalization_ShadowPassKeepsModelBackedCoverage(t *testing.T) {
+	// The model-backed recognizer finds the full name on either text. The
+	// pattern only matches "Koch" once the zero-width space is gone, and its
+	// higher score evicts the name span in conflict resolution; the shadow
+	// pass must put "Gabriele" back.
+	text := "Kunde: Gabriele K\u200Boch\nRechnung"
+	newRecs := func() []EntityRecognizer {
+		return []EntityRecognizer{
+			&normFake{name: "FakeNERRecognizer", fn: spanFinder("FakeNERRecognizer", "PERSON", "Gabriele", "och", 0.5)},
+			&normFake{name: "FakeProfessionRecognizer", fn: findAll("FakeProfessionRecognizer", "Koch")},
+		}
+	}
+	on := analyzeWith(t, text, AnalysisConfig{RemoveConflicts: true}, newRecs()...)
+	off := analyzeWith(t, text, AnalysisConfig{RemoveConflicts: true, DisableTextNormalization: true}, newRecs()...)
+	covered := func(res []RecognizerResult, sub string) bool {
+		i := strings.Index(text, sub)
+		for p := i; p < i+len(sub); p++ {
+			hit := false
+			for _, r := range res {
+				if r.Start <= p && p < r.End {
+					hit = true
+				}
+			}
+			if !hit {
+				return false
+			}
+		}
+		return true
+	}
+	if !covered(off, "Gabriele K\u200Boch") {
+		t.Fatalf("setup: the run without normalization should cover the name: %+v", off)
+	}
+	if !covered(on, "Gabriele K\u200Boch") {
+		t.Fatalf("normalization left part of the name in the clear: %+q", surfaces(text, on))
+	}
+	for i := 1; i < len(on); i++ {
+		if on[i].Start < on[i-1].End {
+			t.Fatalf("result overlaps: %+v", on)
+		}
+	}
+}
+
+func TestEngineNormalization_PanicOnNormalizedTextKeepsSourceFindings(t *testing.T) {
+	text := "a\u200Bb SECRET"
+	pat := &normFake{name: "FakePatternRecognizer"}
+	pat.fn = func(s string) ([]RecognizerResult, error) {
+		if s != text {
+			panic("normalized pass blew up")
+		}
+		return findAll(pat.name, "SECRET")(s)
+	}
+	for _, removeConflicts := range []bool{false, true} {
+		res := analyzeWith(t, text, AnalysisConfig{RemoveConflicts: removeConflicts}, pat)
+		if got := surfaces(text, res); !reflect.DeepEqual(got, []string{"SECRET"}) {
+			t.Errorf("removeConflicts=%v: got %+q", removeConflicts, got)
+		}
+	}
+}
