@@ -13,8 +13,8 @@ import "regexp"
 // holder turns 100. The check digit is computed over the nine digits by
 // multiplying alternately by 2 and 1 (starting with 2), adding the digits of
 // the products, and subtracting the units digit of the sum from 10 (a
-// remainder of 10 gives 0); SKV 704's worked example is 640823-323 → 4. That
-// is the Luhn algorithm over the ten digits (luhn in credit_card.go). A
+// remainder of 10 gives 0), as SKV 704 works through for one number. That is
+// the Luhn algorithm over the ten digits (luhn in credit_card.go). A
 // samordningsnummer is built the same way with 60 added to the birth day
 // (SKV 704; Skatteverket, "Samordningsnummer"). The twelve-digit form adds
 // the century in front (YYYYMMDD-NNNC).

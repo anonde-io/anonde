@@ -4,7 +4,6 @@ import (
 	"log"
 	"sort"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 )
 
@@ -484,8 +483,10 @@ func backfillFindings(src string, kept, shadow []RecognizerResult, resolved bool
 }
 
 // appendUncovered appends to out the stretches of r outside every covered
-// interval (sorted, disjoint), each as a finding of r's type and score. A
-// stretch of whitespace and invisible characters alone is not added.
+// interval (sorted, disjoint), each as a finding of r's type and score. As
+// with the resolver's leftover pieces, a stretch with no letter or digit
+// (white space, invisible characters, a lone ".") is not added, and an edge
+// run of white space with a line break is left out of a stretch.
 func appendUncovered(src string, out []RecognizerResult, r RecognizerResult, covered [][2]int) []RecognizerResult {
 	pos := r.Start
 	k := sort.Search(len(covered), func(i int) bool { return covered[i][1] > r.Start })
@@ -499,7 +500,7 @@ func appendUncovered(src string, out []RecognizerResult, r RecognizerResult, cov
 		if k < len(covered) && covered[k][0] < gapEnd {
 			gapEnd = covered[k][0]
 		}
-		if ps, pe := trimLineBreakEdges(src, pos, gapEnd); ps < pe && hasVisibleRune(src[ps:pe]) {
+		if ps, pe := trimLineBreakEdges(src, pos, gapEnd); ps < pe && hasLetterOrDigit(src, ps, pe) {
 			piece := r
 			piece.Start, piece.End = ps, pe
 			out = append(out, piece)
@@ -530,21 +531,6 @@ func coveredIntervals(findings []RecognizerResult) [][2]int {
 		out = append(out, sp)
 	}
 	return out
-}
-
-// hasVisibleRune reports whether s holds anything but whitespace and the
-// invisible characters the normalizer removes or may remove.
-func hasVisibleRune(s string) bool {
-	for _, r := range s {
-		if unicode.IsSpace(r) {
-			continue
-		}
-		if c := classifyNormRune(r); c == ncRemove || c == ncJoiner {
-			continue
-		}
-		return true
-	}
-	return false
 }
 
 // normalizeTerms normalizes allow- and deny-list entries for comparison with

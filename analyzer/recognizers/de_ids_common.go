@@ -166,8 +166,8 @@ func deIDsHasContext(lower string, s, e int, c deIDsContext) bool {
 // "@" or "+" before or after a letter or digit, or "." or "," before or after
 // a digit. Such a token is part of a URL, an email address, a hyphenated case
 // number or an amount, which other recognizers cover whole; emitting the
-// inner part at a higher score would make the conflict resolver drop the
-// whole and leave the rest visible.
+// inner part at a higher score would relabel that part of the whole with
+// the wrong type.
 func deIDsIsolated(text string, urls deIDsURLIndex, s, e int) bool {
 	if urls.contains(s) {
 		return false
@@ -206,7 +206,8 @@ type deIDsURLIndex [][2]int
 
 // deIDsURLs indexes the URLs of text in one pass, so that an identifier in a
 // query value or fragment ("?kvnr=…&…", "#…"), which no joiner links, does not
-// evict the URL finding. Text without a URL costs one scan and no allocation.
+// take that part of the URL finding. Text without a URL costs one scan and no
+// allocation.
 func deIDsURLs(text string) deIDsURLIndex {
 	var marks []int
 	for i := 0; ; {
@@ -270,8 +271,8 @@ func deIDsJoins(sep, beyond rune) bool {
 // deIDsAfterDigitGroup reports whether text[:s] ends in a group of one to
 // five digits plus one space or tab: the area code of a phone number, as in
 // "030 123456601". A bare-digit identifier there is more likely the
-// subscriber part of that number; emitting it would let it evict the phone
-// finding and leave the area code visible.
+// subscriber part of that number; emitting it would take that part of the
+// phone finding under the wrong type.
 func deIDsAfterDigitGroup(text string, s int) bool {
 	if s < 2 || (text[s-1] != ' ' && text[s-1] != '\t') {
 		return false
@@ -288,7 +289,7 @@ func deIDsAfterDigitGroup(text string, s int) bool {
 // phone number whose rest could be text[s:]: an area-code digit group
 // (deIDsAfterDigitGroup), or a ")" or "+" before spaces and tabs
 // ("(040) 381234567", "+49 (40) …"). A bare-digit identifier there would
-// evict the phone finding and leave its prefix visible.
+// take that part of the phone finding under the wrong type.
 func deIDsAfterPhonePrefix(text string, s int) bool {
 	if deIDsAfterDigitGroup(text, s) {
 		return true

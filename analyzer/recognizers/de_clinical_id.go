@@ -254,12 +254,12 @@ func (r *DEClinicalIDRecognizer) Analyze(_ context.Context, text string, _ []str
 	// digit group, also across ")" or "/", is skipped, as in step 6, unless
 	// it has the full shape of a labelled number: it is the first group of
 	// a longer number (a phone number after the label, "BSNR (030) 1234567",
-	// "LANR: 030-1234567 89"), and an ID over it would make the conflict
-	// resolver drop the phone number. A full-shape value is a number on its
+	// "LANR: 030-1234567 89"), and an ID over it would take that part of
+	// the phone number under the wrong type. A full-shape value is a number on its
 	// own and is kept ("KVNR: Q482073155 2 Kinder"). A value inside a URL
 	// ("?kvnr=…", "#…") is skipped as the German ID recognizers skip it
 	// (deIDsURLs): URLRecognizer covers the whole URL, and a higher-scored ID
-	// inside it would make the conflict resolver drop the URL.
+	// inside it would take that part of the URL under the wrong type.
 	var labelURLs deIDsURLIndex
 	labelURLsDone := false
 	for _, m := range deClinicalIDNumberLabelRE.FindAllStringSubmatchIndex(text, -1) {
