@@ -40,9 +40,9 @@ import (
 // choices (who wins a shared surface) are pinned in parity_intl_b_test.go.
 //
 // Every recognizer is wrapped in intlbGuarded, which drops a finding that is
-// only part of a longer number, URL or e-mail address, so a finding of this
-// set never evicts a wider finding from another recognizer and exposes its
-// remainder.
+// only part of a longer number, URL or e-mail address: such a finding would
+// relabel part of the wider one, and a bare number inside a URL is not the
+// ID the recognizer claims.
 func ParityIntlB() []analyzer.EntityRecognizer {
 	return []analyzer.EntityRecognizer{
 		// South Korea (KR_RRN already ships in kr_rrn.go).
@@ -251,10 +251,14 @@ func (g intlbGuarded) Analyze(ctx context.Context, text string, entities []strin
 //   - a last group of exactly five digits followed by a town name: the
 //     German postal code and town ("NE 68501 Lincoln", "123-45-67891 Seoul")
 //     that DEPostalCodeRecognizer reports from those five digits onward;
-//   - an overlap with a URL or e-mail address in the same whitespace-delimited
+//   - lying inside a URL or e-mail address in the same whitespace-delimited
 //     token, as URLRecognizer and EmailRecognizer match them (urlRE,
-//     emailRE). Other fields of the token, such as the NIN in minified
-//     {"nin":"12345678901","email":"jane@example.com"}, are kept.
+//     emailRE). A finding that only partly overlaps one is kept: in
+//     "030 1234567-anna@praxis.de" the e-mail match starts at "1234567",
+//     and dropping the phone number would leave "030 " in clear text. The
+//     conflict resolver gives each its own bytes. Other fields of the token,
+//     such as the NIN in minified {"nin":"12345678901","email":"jane@example.com"},
+//     are kept.
 //
 // The \b anchors in this set's patterns already reject letters and digits
 // that touch the match directly; this catches what \b lets through.
@@ -293,7 +297,7 @@ func intlbEmbedded(text string, start, end int) bool {
 	s, e := start-ts, end-ts
 	for _, re := range []*regexp.Regexp{urlRE, emailRE} {
 		for _, m := range re.FindAllStringIndex(tok, -1) {
-			if m[0] < e && s < m[1] {
+			if m[0] <= s && e <= m[1] {
 				return true
 			}
 		}

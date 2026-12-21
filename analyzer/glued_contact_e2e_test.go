@@ -19,6 +19,8 @@ func TestEngine_GluedPhoneAndEmailFullyCovered(t *testing.T) {
 		{"Tel. 030 1234567-anna.müller@praxis.de", "030 1234567", "anna.müller@praxis.de"},
 		{"+49 170 1234567zoë@web.de", "+49 170 1234567", "zoë@web.de"},
 		{"(010) 1234-5678邮箱abc@qq.com", "(010) 1234-5678", "abc@qq.com"},
+		// ASCII local part: the e-mail match itself starts at "1234567".
+		{"Tel. 030 1234567-anna.mueller@praxis.de", "030 1234567", "anna.mueller@praxis.de"},
 	}
 	for _, lang := range []string{"de", "en", "fr", "es", "it"} {
 		for _, c := range cases {
