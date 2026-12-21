@@ -53,7 +53,7 @@
     },
     "/v1/anonymizations": {
       "post": {
-        "summary": "CreateAnonymization analyzes content, mints tokens for every\ndetected entity, persists the (token → cleartext) map in the\nvault, and stores the anonymization keyed by (tenant_id, id).",
+        "summary": "CreateAnonymization analyzes content, mints a token for each\ndetected entity, persists the (token → cleartext) map in the\nvault, and stores the anonymization keyed by (tenant_id, id).\nUUIDs are reported in findings but left as they are, with no\ntoken, unless the request's entities list names UUID or a\ndeny_list term lies inside that UUID.",
         "description": "REST: POST /v1/anonymizations   (tenant_id + optional id in body)",
         "operationId": "Service_CreateAnonymization",
         "responses": {

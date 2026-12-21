@@ -71,9 +71,12 @@ const (
 // directly on the message. Only the REST gateway URLs differ; the
 // underlying proto messages are identical across surfaces.
 type ServiceClient interface {
-	// CreateAnonymization analyzes content, mints tokens for every
+	// CreateAnonymization analyzes content, mints a token for each
 	// detected entity, persists the (token → cleartext) map in the
 	// vault, and stores the anonymization keyed by (tenant_id, id).
+	// UUIDs are reported in findings but left as they are, with no
+	// token, unless the request's entities list names UUID or a
+	// deny_list term lies inside that UUID.
 	//
 	// REST: POST /v1/anonymizations   (tenant_id + optional id in body)
 	CreateAnonymization(ctx context.Context, in *CreateAnonymizationRequest, opts ...grpc.CallOption) (*CreateAnonymizationResponse, error)
@@ -312,9 +315,12 @@ func (c *serviceClient) RevealPDF(ctx context.Context, in *RevealPDFRequest, opt
 // directly on the message. Only the REST gateway URLs differ; the
 // underlying proto messages are identical across surfaces.
 type ServiceServer interface {
-	// CreateAnonymization analyzes content, mints tokens for every
+	// CreateAnonymization analyzes content, mints a token for each
 	// detected entity, persists the (token → cleartext) map in the
 	// vault, and stores the anonymization keyed by (tenant_id, id).
+	// UUIDs are reported in findings but left as they are, with no
+	// token, unless the request's entities list names UUID or a
+	// deny_list term lies inside that UUID.
 	//
 	// REST: POST /v1/anonymizations   (tenant_id + optional id in body)
 	CreateAnonymization(context.Context, *CreateAnonymizationRequest) (*CreateAnonymizationResponse, error)
