@@ -131,20 +131,50 @@ space, equals a term, ignoring case. A request `deny_list` is the opposite:
 every occurrence of a term becomes a finding of type `DENY_LIST`, matched as
 a case-insensitive substring. A term in both lists is not redacted. Each
 list takes at most 256 entries of at most 256 bytes; a request whose deny
-terms match more than 100,000 times is rejected. Examples are in
+terms match more than 100,000 times is rejected, so no match is ever left
+in clear. Examples are in
 [QUICKSTART.md](QUICKSTART.md#8-allow-and-deny-lists).
+
+The Go library's `analyzer.AnalysisConfig.DenyList` matches the same way
+(every case-insensitive occurrence, overlapping ones included) and reports
+`DENY_LIST` findings at score 1.0. While it scans, hits that overlap or
+touch are joined into one span, so the covered bytes are the same and
+memory grows with the number of separate spans, not with the number of
+hits. It has no hit limit, because a limit would leave the hits past it in
+clear. A term that is also on `AnalysisConfig.AllowList` is not searched
+(a term in both lists is not redacted, as on the server), and a joined
+span is never dropped by the allow list.
 
 ## UUIDs are detect-only on the server
 
-The server's default operator for `UUID` findings is `Keep`: a UUID is
-listed in `findings`, but stays in the text verbatim, with no token and no
-vault entry. Logs and JSON payloads often carry thousands of request and
-object IDs, and tokenizing each one would fill the vault with low-value
-entries. To redact UUIDs, call the Go library with your own operator map.
-In the Go library, `DefaultAnalyzerEngine()` now detects UUIDs too, and
-they get whatever operator the map assigns (with `"*": &operators.Replace{}`,
-a UUID becomes `<UUID>`). `DetectOnlyTypes: map[string]bool{"UUID": true}`
-reproduces the server's behaviour.
+On `POST /v1/anonymizations` and `POST /v1/synthesize`, a `UUID` finding
+is listed in `findings` but its text stays verbatim: no token, no fake,
+no vault entry. Logs and JSON payloads often carry thousands of request
+and object IDs, and tokenizing each one would fill the vault with
+low-value entries.
+
+Two request options redact UUIDs after all:
+
+- **`entities` names `UUID`** (in any case, e.g.
+  `"entities": ["EMAIL_ADDRESS", "UUID"]`): every UUID in the request is
+  tokenized on `/v1/anonymizations` and replaced on `/v1/synthesize`, like
+  any other finding.
+- **A `deny_list` term lies inside a UUID**: that UUID is redacted. Other
+  UUIDs in the same document stay verbatim, and a deny term outside every
+  UUID leaves them all detect-only.
+
+The rule belongs to those two endpoints only:
+
+- `POST /v1/anonymizations/pdf` redacts UUIDs like any other finding.
+- `POST /presidio/anonymize` applies the operators the caller sends, as
+  Presidio does; it is stateless, so there is no vault to protect.
+- `POST /v1/analyses` and `POST /presidio/analyze` report UUIDs.
+
+In the Go library, `DefaultAnalyzerEngine()` detects UUIDs and the
+anonymizer gives them whatever operator the map assigns (with
+`"*": &operators.Replace{}`, a UUID becomes `<UUID>`); the detect-only rule
+lives in the server, not in the library. `DetectOnlyTypes:
+map[string]bool{"UUID": true}` keeps UUIDs verbatim in your own code.
 
 ## Reversibility
 

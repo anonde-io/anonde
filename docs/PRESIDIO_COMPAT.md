@@ -271,6 +271,12 @@ Operators:
 operator is `422`. All operator configs are validated before any text
 is touched, including configs no result uses.
 
+A `UUID` result gets its operator like any other result. The native
+`/v1/anonymizations` keeps UUIDs in the text by default
+([OPERATORS.md](OPERATORS.md#uuids-are-detect-only-on-the-server)); here
+the caller's `anonymizers` decide, as in Presidio (use `keep` for the
+same effect).
+
 Overlapping results are handled with Presidio's default strategy: same
 type overlaps are merged, results inside a larger one are dropped, two
 results of the same type separated only by spaces are joined, and

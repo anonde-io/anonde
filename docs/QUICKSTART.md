@@ -347,3 +347,7 @@ other.
   cleartext across docs does NOT, because `mintToken` is per-(tenant, entity)
   with a monotonic counter, not content-addressable.
 - Body size cap: `MAX_CONTENT_BYTES` env var, default 10 MiB.
+- UUIDs (request and object IDs) are listed in `findings` but left in
+  the text, with no token, on `/v1/anonymizations` and `/v1/synthesize`.
+  Name `UUID` in `options.entities` to tokenize them; see
+  [OPERATORS.md](OPERATORS.md#uuids-are-detect-only-on-the-server).

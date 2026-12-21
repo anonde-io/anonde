@@ -55,6 +55,17 @@ community-maintained project at `data-privacy-stack/presidio`.
   `==`.** The new `Salt []byte` field makes the struct incomparable, so
   code that compares two `Hash` values (or uses one as a map key) no
   longer compiles. Compare pointers or fields instead.
+- **Go library: `recognizers.NewEmailRecognizer()` returns
+  `*recognizers.EmailRecognizer`**, not `*recognizers.PatternRecognizer`.
+  The new type embeds `*PatternRecognizer` and has the same methods, so
+  code that only calls them, or adds the recognizer to a registry, is
+  unaffected; code that declares a `*PatternRecognizer` variable or
+  field for it no longer compiles.
+- **Go library: `DefaultAnalyzerEngine()` now reports `UUID` and
+  `GEO_COORDINATES` findings,** and the anonymizer applies whatever
+  operator your map gives them. The server keeps UUIDs in the text by
+  default; to do the same, see
+  [`docs/OPERATORS.md`](docs/OPERATORS.md#uuids-are-detect-only-on-the-server).
 - **Go library: `gopkg.in/yaml.v3` is now a direct dependency** of the
   module, through the new `config` package.
 
@@ -131,9 +142,16 @@ community-maintained project at `data-privacy-stack/presidio`.
   `GEO_COORDINATES` (decimal, hemisphere, degrees-minutes-seconds,
   `geo:` URIs and keyed lat/lon; a bare decimal pair needs a context
   word). Both score `0.30`, the server's default threshold, and never
-  displace another finding. The server reports UUIDs but keeps them in
-  the text by default (`Keep`), so logs full of request IDs do not fill
-  the vault.
+  displace another finding. UUIDs are detect-only on
+  `POST /v1/anonymizations` and `POST /v1/synthesize`: they are listed
+  in `findings` but stay in the text, with no token and no vault entry,
+  so logs full of request IDs do not fill the vault. Naming `UUID` in
+  the request's `entities` tokenizes them (on `/v1/synthesize`,
+  replaces them with fakes), and a request `deny_list` term inside a
+  UUID redacts that UUID only. The PDF endpoint still redacts UUIDs,
+  `/presidio/anonymize` applies the operators the caller sends, and
+  `/v1/analyses` and `/presidio/analyze` report them. See
+  `docs/OPERATORS.md`.
 - **Text normalization before detection.** Zero-width characters
   (U+200B, U+2060, U+FEFF, the soft hyphen, …) are removed and full-width
   letters, digits and identifier symbols folded to ASCII, so an e-mail
@@ -168,26 +186,64 @@ community-maintained project at `data-privacy-stack/presidio`.
   the loser's type and score, instead of being dropped with it. A custom
   or high-scoring finding inside a URL, a name or an address no longer
   leaves the rest of that span in clear. Results can therefore hold
-  several findings where one wider finding used to be. Ties between
-  overlapping findings are now broken by a fixed order (start, score,
-  length, validated recognizer, entity type, recognizer name), so the
-  same input always gives the same labels.
+  several findings where one wider finding used to be. A leftover part
+  with no letter or digit (a lone space, line break or `.`) is not
+  reported, so the line breaks between two findings stay in the
+  anonymized text. Ties between overlapping findings are now broken by
+  a fixed order (start, score, length, validated recognizer, entity
+  type, recognizer name), so the same input always gives the same
+  labels. The engine, `anonymizer.Anonymize`, `anonde-scan` and
+  `/presidio/analyze` all resolve overlaps this way. Go library:
+  `analyzer.SortResults` is now a stable sort with that order;
+  `RemoveConflicts` has no text, so it returns every leftover part,
+  and the new `RemoveConflictsInText` /
+  `RemoveConflictsInTextWithCallback(text, …)` drop the parts with no
+  letter or digit.
+- **Go library: `AnalysisConfig.DenyList` reports overlapping
+  occurrences and joins them.** Every case-insensitive occurrence of a
+  term is covered, overlapping ones included (`aa` in `aaa` used to
+  leave the last `a` in clear), and hits that overlap or touch are
+  joined into one `DENY_LIST` span while the text is scanned, so memory
+  grows with the number of separate spans, not with the number of hits.
+  There is no hit limit, since a limit would leave the hits past it in
+  clear. A term that is also on `AnalysisConfig.AllowList` is not
+  searched, so a term on both lists is not redacted, as with the
+  server's request lists; a joined span is never dropped by the allow
+  list. The server's request `deny_list` is unchanged: over 100,000
+  matches, the request is rejected.
 
 ### Fixed
 
 - **Offsets no longer drift after letters whose case forms differ in
-  length.** Text such as `KİMLİK NUMARASI: 12345678950` (Turkish dotted
-  capital `İ`) made the US bank number recognizer panic. A Go-library
+  length.** Some code lower-cased the whole text and then cut it with
+  offsets from the original, which go wrong after a letter such as the
+  Turkish dotted capital `İ` or the capital `ẞ`. Such text could make
+  the US bank number recognizer (`KİMLİK NUMARASI: 12345678950`), the
+  German bare postal code recognizer and the German year and partial
+  date recognizer panic; the engine caught the panic, so that
+  recognizer found nothing in the whole text. A Go-library
   `AnalysisConfig.DenyList` match after a `ẞ` landed a byte early, so the
-  term's last letter stayed in clear. The context-word window was
-  misaligned in such text.
-- **E-mail addresses with non-ASCII letters in the local part are
-  redacted whole.** For `aurélien@…` the finding started after the
-  accented letter, so `auré` stayed in clear.
+  term's last letter stayed in clear. The context-word window around a
+  finding was misaligned in such text, so a context word next to the
+  finding could be missed.
+- **E-mail addresses with non-ASCII letters are redacted whole.** For
+  `aurélien@…` the finding started after the accented letter, so `auré`
+  stayed in clear, and an address with a non-ASCII domain label
+  (`jan@müller.de`) was not found. The e-mail recognizer now also
+  matches internationalised addresses: an RFC 6531 local part of
+  letters, marks and digits of any script (except scripts written
+  without spaces between words, such as Chinese, Japanese kana or Thai,
+  where the letters before an address are the sentence in front of it),
+  a domain of IDNA U-labels,
+  and an ASCII top-level domain. ASCII addresses give the same spans as
+  before.
 - **Labelled German practice and insurance numbers that fail their
-  checksum are still redacted.** A number after `LANR`, `KVNR`, `BSNR`,
-  `RVNR`, `Arztnummer` or `Betriebsstättennummer` is redacted as `ID`
-  even when its check digit is wrong.
+  checksum are still redacted.** A number of at least seven digits
+  after `LANR`, `KVNR`, `BSNR`, `RVNR`, `Arztnummer` / `Arzt-Nr.` or
+  `Betriebsstättennummer` is redacted as `ID` even when its check digit
+  is wrong.
+- **`make proto` finds `buf` in `$(go env GOPATH)/bin`** without adding
+  that directory to `PATH`, also with the `make` 3.81 that macOS ships.
 - **IBANs written in groups of four are detected.** The IBAN recognizer
   only matched the unspaced form, so the usual printed form
   `DE89 3704 0044 0532 0130 00` was never seen as an IBAN. Other

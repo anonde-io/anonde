@@ -21,7 +21,7 @@ parity](#country-and-generic-recognizers-added-for-presidio-parity).
 
 | Region | Recognizers |
 |---|---|
-| Generic / international | `EmailRecognizer` · `PhoneRecognizer` · `CreditCardRecognizer` (Luhn) · `IBANRecognizer` (MOD-97) · `IPAddressRecognizer` · `MACAddressRecognizer` · `URLRecognizer` · `CryptoRecognizer` (Bitcoin/Ethereum) · `SecretRecognizer` (API keys and tokens) · `DateTimeRecognizer` · `TimeOfDayRecognizer` · `WellKnownOrgRecognizer` (ORGANIZATION gazetteer) · `SocialHandleRecognizer` · `UsernameRecognizer` · `BICRecognizer` · `ISINRecognizer` · `UUIDRecognizer` *new* · `GeoCoordinatesRecognizer` *new* |
+| Generic / international | `EmailRecognizer` (also internationalised addresses: RFC 6531 local part, IDNA U-label domain, ASCII top-level domain) · `PhoneRecognizer` · `CreditCardRecognizer` (Luhn) · `IBANRecognizer` (MOD-97) · `IPAddressRecognizer` · `MACAddressRecognizer` · `URLRecognizer` · `CryptoRecognizer` (Bitcoin/Ethereum) · `SecretRecognizer` (API keys and tokens) · `DateTimeRecognizer` · `TimeOfDayRecognizer` · `WellKnownOrgRecognizer` (ORGANIZATION gazetteer) · `SocialHandleRecognizer` · `UsernameRecognizer` · `BICRecognizer` · `ISINRecognizer` · `UUIDRecognizer` *new* · `GeoCoordinatesRecognizer` *new* |
 | English / US | `USSocialSecurityRecognizer` · `USPassportRecognizer` · `USBankRecognizer` · `USDriverLicenseRecognizer` · `USITINRecognizer` · `USZipRecognizer` · `MedicalLicenseRecognizer` · `USNPIRecognizer` (NPI, Luhn + context-gated) · `USDEARecognizer` (DEA, checksum) · `USMBIRecognizer` (Medicare MBI) · `ENAnomalyRecognizer` (clinical-context PERSON) · `ENOrganizationRecognizer` · `ENStreetRecognizer` · `ENPersonRecognizer` · `USABARoutingRecognizer` *new* · `USHealthInsuranceMemberIDRecognizer` *new* · `USPriorAuthorizationRecognizer` *new* · `USClaimNumberRecognizer` *new* · `USPrescriptionNumberRecognizer` *new* · `USReferralNumberRecognizer` *new* · `USProviderTaxIDRecognizer` *new* |
 | United Kingdom | `UKNHSRecognizer` · `UKNINORecognizer` · `UKPostcodeRecognizer` *new* · `UKVehicleRegistrationRecognizer` *new* · `UKPassportRecognizer` *new* · `UKDrivingLicenceRecognizer` *new* |
 | Canada | `CASINRecognizer` *new* · `CAPostalCodeRecognizer` *new* |
@@ -41,7 +41,7 @@ parity](#country-and-generic-recognizers-added-for-presidio-parity).
 | Philippines | `PHPassportRecognizer` *new* · `PHTINRecognizer` *new* · `PHUMIDRecognizer` *new* |
 | South Africa | `ZAIDNumberRecognizer` *new* · `ZAPassportRecognizer` *new* · `ZAIncomeTaxNumberRecognizer` *new* · `ZAVATNumberRecognizer` *new* · `ZADriverLicenseRecognizer` *new* · `ZACompanyRegistrationRecognizer` *new* · `ZATrafficRegisterNumberRecognizer` *new* · `ZALicensePlateRecognizer` *new* · `ZAPhoneRecognizer` *new* |
 | Romania | `RomanianPhoneRecognizer` · `RomanianCNPRecognizer` · `RomanianVehicleRegRecognizer` · `RomanianTreasuryAccountRecognizer` · `RomanianStreetRecognizer` · `RomanianObservationRecognizer` |
-| Germany (first-class) | `DEDateTimeRecognizer` · `DEDateContextRecognizer` · `DEPhoneRecognizer` · `DEPostalCodeRecognizer` · `DEStreetRecognizer` · `DEUnitRecognizer` · `DESteuerIDRecognizer` · `DEAgeRecognizer` · `DEPlaceRecognizer` · `DEClinicalIDRecognizer` · `DEOrganizationRecognizer` · `DELegalFinanceOrgRecognizer` · `DEProfessionRecognizer` · `DEAnomalyRecognizer` (closed-vocab clinical anomaly → PERSON candidate) · `DEIDCardRecognizer` *new* · `DEPassportRecognizer` *new* · `DESocialSecurityRecognizer` *new* · `DEHealthInsuranceRecognizer` *new* · `DEVATIDRecognizer` *new* · `DELANRRecognizer` *new* · `DEBSNRRecognizer` *new* · `DETaxNumberRecognizer` *new* · `DEKFZRecognizer` *new* · `DEHandelsregisterRecognizer` *new* · `DEFuehrerscheinRecognizer` *new* |
+| Germany (first-class) | `DEDateTimeRecognizer` · `DEDateContextRecognizer` · `DEPhoneRecognizer` · `DEPostalCodeRecognizer` · `DEStreetRecognizer` · `DEUnitRecognizer` · `DESteuerIDRecognizer` · `DEAgeRecognizer` · `DEPlaceRecognizer` · `DEClinicalIDRecognizer` (also `ID` for a number after a `LANR`, `KVNR`, `BSNR`, `RVNR`, `Arztnummer` or `Betriebsstättennummer` label that fails its check digit) · `DEOrganizationRecognizer` · `DELegalFinanceOrgRecognizer` · `DEProfessionRecognizer` · `DEAnomalyRecognizer` (closed-vocab clinical anomaly → PERSON candidate) · `DEIDCardRecognizer` *new* · `DEPassportRecognizer` *new* · `DESocialSecurityRecognizer` *new* · `DEHealthInsuranceRecognizer` *new* · `DEVATIDRecognizer` *new* · `DELANRRecognizer` *new* · `DEBSNRRecognizer` *new* · `DETaxNumberRecognizer` *new* · `DEKFZRecognizer` *new* · `DEHandelsregisterRecognizer` *new* · `DEFuehrerscheinRecognizer` *new* |
 
 Many of the older recognizers are language-gated (`SupportedLanguages()`), so
 a request with `language: "de"` skips US-specific recognizers and vice versa.
@@ -129,9 +129,11 @@ format and checksum come from.
 | `GeoCoordinatesRecognizer` | `GEO_COORDINATES` | WGS 84 ranges, five notations (decimal, hemisphere, DMS, `geo:` URI, keyed lat/lon) | only for a bare decimal pair |
 
 `UUID` and `GEO_COORDINATES` findings score `0.30`, the server's default
-threshold, so they never displace another finding; a request with a higher
-threshold gets none. The server reports UUIDs but leaves them in the text by
-default ([OPERATORS.md](OPERATORS.md#uuids-are-detect-only-on-the-server)).
+threshold, so a request with a higher threshold gets none. They never
+displace another finding, whatever the threshold: where one overlaps
+another finding, it keeps only the bytes no other finding covers. The
+server reports UUIDs but leaves them in the text by default
+([OPERATORS.md](OPERATORS.md#uuids-are-detect-only-on-the-server)).
 
 ## NER backends
 

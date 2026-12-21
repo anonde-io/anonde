@@ -352,10 +352,11 @@ anonde:
   ZA_TRAFFIC_REGISTER_NUMBER: ID
   ZA_LICENSE_PLATE: ID
   # Generic types (recognizers.ParityGeneric). The ai4privacy gold labels
-  # coordinates LOCATION. UUID is dropped from scoring: the server's default
-  # operator for UUID is Keep (detect only), so a UUID finding leaves the
-  # value in the anonymized text, and counting it as coverage would hide
-  # that leak.
+  # coordinates LOCATION. UUID is dropped from scoring: the server's
+  # anonymization and synthesis endpoints report UUIDs but leave them in
+  # the text (detect only) unless a request names UUID in its entities or
+  # has a deny_list term inside one, so a UUID finding is not coverage,
+  # and counting it as coverage would hide that leak.
   GEO_COORDINATES: LOCATION
   UUID: ~
 
