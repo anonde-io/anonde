@@ -105,8 +105,10 @@ func TestExitCodes(t *testing.T) {
 // TestValuesMaskedByDefault: CI logs are public, so no format may print a
 // matched value unless --show-values is set, on stdout or stderr.
 func TestValuesMaskedByDefault(t *testing.T) {
-	dir := t.TempDir()
-	f := filepath.Join(dir, "a.txt")
+	// Relative path: the output names the file, and a t.TempDir() path has
+	// a random suffix that can itself contain "4111".
+	t.Chdir(t.TempDir())
+	f := "a.txt"
 	writeFile(t, f, "mail "+email1+"\ncard "+card+"\n")
 	for _, format := range validFormats {
 		t.Run(format, func(t *testing.T) {
