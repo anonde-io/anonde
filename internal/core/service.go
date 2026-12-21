@@ -255,6 +255,9 @@ func (s *Service) Synthesize(ctx context.Context, req SynthesizeRequest) (_ *Syn
 	if req.Content == "" {
 		return nil, fmt.Errorf("content is required")
 	}
+	if err := validateTermLists(req.AllowList, req.DenyList); err != nil {
+		return nil, err
+	}
 	format := content.NormalizeFormat(req.ContentFormat)
 	if format == "" {
 		return nil, fmt.Errorf("unsupported content_format %q", req.ContentFormat)
@@ -268,23 +271,14 @@ func (s *Service) Synthesize(ctx context.Context, req SynthesizeRequest) (_ *Syn
 		return nil, err
 	}
 
-	resolvedLang := req.Language
-	if resolvedLang == "" {
-		resolvedLang = content.DetectLanguage(analyzableContent)
-	}
-	if resolvedLang == "" {
-		resolvedLang = s.defaultLang
-	}
-	analysisCfg := analyzer.AnalysisConfig{
-		Language:        resolvedLang,
-		ScoreThreshold:  req.ScoreThreshold,
-		RemoveConflicts: true,
-		Entities:        req.Entities,
-		DisableNER:      req.DisableNER,
-	}
-	if req.ScoreThreshold == 0 {
-		analysisCfg.ScoreThreshold = s.defaultScore
-	}
+	analysisCfg, deny := s.analysisConfigFor(analyzerOverrides{
+		Language:       req.Language,
+		Entities:       req.Entities,
+		ScoreThreshold: req.ScoreThreshold,
+		DisableNER:     req.DisableNER,
+		AllowList:      req.AllowList,
+		DenyList:       req.DenyList,
+	}, analyzableContent)
 
 	syn := &operators.Synthesize{
 		Consistent:     req.Consistent,
@@ -305,7 +299,7 @@ func (s *Service) Synthesize(ctx context.Context, req SynthesizeRequest) (_ *Syn
 			return input, nil
 		}
 		anlStart := time.Now()
-		findings, err := s.analyzer.Analyze(ctx, input, analysisCfg)
+		findings, err := content.AnalyzeWithDenyList(ctx, s.analyzer, input, analysisCfg, deny)
 		span.AnalyzeDuration(s.versionInfo.AnalyzerBackend, time.Since(anlStart).Seconds())
 		if err != nil {
 			return "", fmt.Errorf("analyze: %w", err)
@@ -370,6 +364,9 @@ func (s *Service) Ingest(ctx context.Context, req IngestRequest) (_ *IngestRespo
 	if err := validateIdentifier("id", req.ID); err != nil {
 		return nil, err
 	}
+	if err := validateTermLists(req.AllowList, req.DenyList); err != nil {
+		return nil, err
+	}
 	// Caller-supplied ID is the round-trip key (replayable from logs);
 	// empty means the caller doesn't care, so mint a Stripe-style
 	// `anon_<hex>` ID and return it. Either way the response always
@@ -421,27 +418,14 @@ func (s *Service) Ingest(ctx context.Context, req IngestRequest) (_ *IngestRespo
 		}
 	}()
 
-	// Language resolution: explicit request value wins. Otherwise auto-
-	// detect from the document's analyzable text. Fall back to the
-	// configured default only when detection returns "" (very short or
-	// stopword-free input).
-	resolvedLang := req.Language
-	if resolvedLang == "" {
-		resolvedLang = content.DetectLanguage(analyzableContent)
-	}
-	if resolvedLang == "" {
-		resolvedLang = s.defaultLang
-	}
-	analysisCfg := analyzer.AnalysisConfig{
-		Language:        resolvedLang,
-		ScoreThreshold:  req.ScoreThreshold,
-		RemoveConflicts: true,
-		Entities:        req.Entities,
-		DisableNER:      req.DisableNER,
-	}
-	if req.ScoreThreshold == 0 {
-		analysisCfg.ScoreThreshold = s.defaultScore
-	}
+	analysisCfg, deny := s.analysisConfigFor(analyzerOverrides{
+		Language:       req.Language,
+		Entities:       req.Entities,
+		ScoreThreshold: req.ScoreThreshold,
+		DisableNER:     req.DisableNER,
+		AllowList:      req.AllowList,
+		DenyList:       req.DenyList,
+	}, analyzableContent)
 
 	// anonymizeText anonymizes one input segment. base is the byte offset of
 	// that segment within the submitted document, used to translate the
@@ -460,7 +444,7 @@ func (s *Service) Ingest(ctx context.Context, req IngestRequest) (_ *IngestRespo
 			return input, nil, nil
 		}
 		anlStart := time.Now()
-		localFindings, err := s.analyzer.Analyze(ctx, input, analysisCfg)
+		localFindings, err := content.AnalyzeWithDenyList(ctx, s.analyzer, input, analysisCfg, deny)
 		span.AnalyzeDuration(s.versionInfo.AnalyzerBackend, time.Since(anlStart).Seconds())
 		if err != nil {
 			return "", nil, fmt.Errorf("analyze content: %w", err)

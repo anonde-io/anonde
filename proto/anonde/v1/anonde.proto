@@ -87,6 +87,46 @@ service Service {
     };
   }
 
+  // AnalyzeContent runs detection only: it returns the PII findings for
+  // the submitted content and anonymizes nothing. It never reads or writes
+  // the vault or the anonymization store and never mints tokens, so it
+  // needs no tenant_id. The analyzer runs exactly as it does for
+  // CreateAnonymization (same segmenting, sanitising, deny_list merge and
+  // adjacent same-type merge), so both endpoints detect the same spans.
+  // One exception: in JSON, AnalyzeContent also reports string values that
+  // a later duplicate key shadows. CreateAnonymization drops those values
+  // from its output (JSON keeps the last one), but they are still in the
+  // submitted content. Object keys are not analyzed, as in
+  // CreateAnonymization.
+  //
+  // Offsets are byte offsets into the submitted content and, unlike the
+  // general caveat on Finding, they are EXACT: they are mapped back
+  // through JSON string escapes, ANSI escape sequences, UTF-8 repair and
+  // the per-line split. A span that starts or ends inside an escape is
+  // widened to cover the whole escape, so slicing the submitted content
+  // by [start, end) always covers the detected text.
+  //
+  // REST: POST /v1/analyses
+  rpc AnalyzeContent(AnalyzeContentRequest) returns (AnalyzeContentResponse) {
+    option (google.api.http) = {
+      post: "/v1/analyses"
+      body: "*"
+    };
+  }
+
+  // ListEntities lists the entity types the running server can detect,
+  // with the recognizers that emit each one. It is read from the live
+  // recognizer registry on every call (never a hard-coded list), so it
+  // reflects the build (patterns-only vs NER) and any recognizer added
+  // or removed at runtime.
+  //
+  // REST: GET /v1/entities?language={language}
+  rpc ListEntities(ListEntitiesRequest) returns (ListEntitiesResponse) {
+    option (google.api.http) = {
+      get: "/v1/entities"
+    };
+  }
+
   // DeleteAnonymization removes the stored anonymization and every
   // vault entry it linked. Idempotent: returns OK even if nothing
   // existed (deleted=false in that case).
@@ -216,6 +256,27 @@ message AnalyzerOptions {
   bool score_threshold_set = 4;
   // disable_ner = true → skip NER recognizers (pattern-only path).
   bool disable_ner = 5;
+  // allow_list drops any finding whose matched text, trimmed of
+  // surrounding whitespace, equals one of these values
+  // (case-insensitive). Use it for known false positives such as a
+  // fixture e-mail or the company's own name. It is applied after
+  // deny_list, so a term listed in both is NOT redacted.
+  // At most 256 entries, each at most 256 bytes; a list or entry over
+  // either limit is rejected with InvalidArgument (HTTP 400).
+  repeated string allow_list = 6;
+  // deny_list forces a finding for every occurrence of each value, even
+  // where no recognizer fires. Matching is case-insensitive and by
+  // substring (no word boundary: "ann" also hits "Hannover", so use
+  // distinctive terms), overlapping occurrences included, and sees
+  // through ANSI escape sequences. Blank and duplicate entries are
+  // ignored. A match is reported as entity_type DENY_LIST, score 1.0,
+  // recognizer DenyListScanner, unless it lies inside another finding,
+  // which then stays as detected; a match that partly overlaps other
+  // findings is merged with them into one DENY_LIST span covering all of
+  // them. Adding a term therefore never redacts less. Same limits as
+  // allow_list, plus at most 100000 matches per request; more is
+  // rejected with InvalidArgument (HTTP 400).
+  repeated string deny_list = 7;
 }
 
 message CreateAnonymizationRequest {
@@ -286,6 +347,55 @@ message SynthesizeContentRequest {
 message SynthesizeContentResponse {
   string content = 1;
   repeated Finding findings = 2;
+}
+
+message AnalyzeContentRequest {
+  string content = 1;
+  // text | json | ndjson | logs | auto. Empty = text. pdf is rejected
+  // with InvalidArgument: use POST /v1/anonymizations/pdf for PDFs.
+  string content_format = 2;
+  AnalyzerOptions options = 3;
+}
+
+message AnalyzeContentResponse {
+  // Detected spans, document-relative byte offsets (see Finding).
+  repeated Finding findings = 1;
+  // language the analyzer ran with: options.language if set, else the
+  // auto-detected language, else the server default.
+  string language = 2;
+  // content_format the content was parsed as. Useful with "auto".
+  string content_format = 3;
+}
+
+message ListEntitiesRequest {
+  // Only list recognizers that run for this language (exact match, as
+  // AnalyzerOptions.language is matched) plus the language-agnostic
+  // ones. Empty = every recognizer.
+  string language = 1;
+}
+
+// EntityInfo is one entity type and the recognizers that can emit it.
+message EntityInfo {
+  string entity_type = 1;
+  // Recognizer names, sorted, de-duplicated.
+  repeated string recognizers = 2;
+}
+
+// RecognizerInfo describes one registered recognizer.
+message RecognizerInfo {
+  string name = 1;
+  // Entity types the recognizer can emit, sorted.
+  repeated string supported_entities = 2;
+  // Language codes the recognizer runs for; "*" = every language.
+  repeated string supported_languages = 3;
+}
+
+message ListEntitiesResponse {
+  // Sorted by entity_type. DENY_LIST is not listed: it is emitted only
+  // for a request's deny_list, not by a registered recognizer.
+  repeated EntityInfo entities = 1;
+  // Sorted by name.
+  repeated RecognizerInfo recognizers = 2;
 }
 
 message DeleteAnonymizationRequest {
@@ -368,6 +478,14 @@ message AnonymizePDFRequest {
   // catches signatures/stamps/logos. Inverted polarity so the zero
   // value keeps the heuristic on.
   bool disable_visual_heuristic = 13;
+
+  // allow_list / deny_list: same semantics and limits as
+  // AnalyzerOptions.allow_list / deny_list, applied to the text the PDF
+  // pipeline extracts (OCR words in visual mode). Over REST pass them as
+  // repeated query parameters: ?allow_list=ACME%20GmbH&allow_list=...
+  // They add to any server-side default list; they never replace it.
+  repeated string allow_list = 14;
+  repeated string deny_list = 15;
 }
 
 message AnonymizePDFResponse {

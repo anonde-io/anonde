@@ -58,6 +58,24 @@ func (h *ConnectServer) SynthesizeContent(ctx context.Context, req *connect.Requ
 	return connect.NewResponse(resp), nil
 }
 
+func (h *ConnectServer) AnalyzeContent(ctx context.Context, req *connect.Request[anondev1.AnalyzeContentRequest]) (*connect.Response[anondev1.AnalyzeContentResponse], error) {
+	resp, err := executeAnalyze(ctx, h.svc, req.Msg)
+	if err != nil {
+		return nil, connectErrFor(err, connect.CodeInvalidArgument)
+	}
+	return connect.NewResponse(resp), nil
+}
+
+// ListEntities fails only when the server has no analyzer wired, a
+// server-side fault, so it maps to Internal (same as GRPCServer).
+func (h *ConnectServer) ListEntities(ctx context.Context, req *connect.Request[anondev1.ListEntitiesRequest]) (*connect.Response[anondev1.ListEntitiesResponse], error) {
+	resp, err := executeListEntities(ctx, h.svc, req.Msg)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	return connect.NewResponse(resp), nil
+}
+
 func (h *ConnectServer) DeleteAnonymization(ctx context.Context, req *connect.Request[anondev1.DeleteAnonymizationRequest]) (*connect.Response[anondev1.DeleteAnonymizationResponse], error) {
 	resp, err := executeDelete(ctx, h.svc, req.Msg)
 	if err != nil {
