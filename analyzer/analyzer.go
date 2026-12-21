@@ -611,9 +611,12 @@ func refineFindings(text string, all []RecognizerResult, candidates []EntityReco
 		all = filtered
 	}
 
-	// 8. Conflict resolution.
+	// 8. Conflict resolution. The text-aware resolver drops a loser's
+	// leftover stretch that holds no letter or digit: a lone "\n" between
+	// two findings would otherwise come back as a finding of its own and be
+	// tokenized, taking the line break out of the anonymized text.
 	if cfg.RemoveConflicts {
-		all = RemoveConflictsWithCallback(all, conflictCB)
+		all = RemoveConflictsInTextWithCallback(text, all, conflictCB)
 	} else {
 		SortResults(all)
 	}
