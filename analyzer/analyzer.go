@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/anonde-io/anonde/internal/metrics"
+	"github.com/anonde-io/anonde/internal/textscan"
 )
 
 // ansiEscapeRE matches ANSI SGR / CSI sequences that real-world log
@@ -664,8 +665,10 @@ func analyzeSourcePass(ctx context.Context, r EntityRecognizer, src string, cfg 
 // found: "aa" in "aaaa" is one finding over all four bytes, not three. The
 // covered bytes are the same, and memory grows with the number of separate
 // spans, not with the number of hits; a periodic run with a long term would
-// otherwise produce a finding per byte. There is deliberately no hit cap: a
-// cap would leave the occurrences past it in clear text.
+// otherwise produce a finding per byte. The time is about linear in the
+// text for each term, also where a term occurs at almost every byte
+// (textscan.OverlapRuns). There is deliberately no hit cap: a cap would
+// leave the occurrences past it in clear text.
 //
 // Lower-casing can change a rune's UTF-8 length ("ẞ" -> "ß", "İ" -> "i"),
 // so a hit's offsets in the lower-cased copy are mapped back to text through
@@ -702,27 +705,20 @@ func scanDenyList(text string, deny, allow []string) []RecognizerResult {
 		}
 		skip[needle] = struct{}{}
 		needles++
+		// Overlapping occurrences are all found ("aa" occurs in "aaa" at 0
+		// and at 1); runs that touch join too.
 		runStart, runEnd := -1, -1 // the current merged run, in lower offsets
-		for from := 0; from < len(lower); {
-			i := strings.Index(lower[from:], needle)
-			if i < 0 {
-				break
+		textscan.OverlapRuns(lower, needle, func(start, end int) bool {
+			if runEnd >= start {
+				runEnd = end // touches the run
+				return true
 			}
-			pos := from + i
-			if runEnd >= pos {
-				runEnd = pos + len(needle) // overlaps or touches the run
-			} else {
-				if runEnd >= 0 {
-					emit(runStart, runEnd)
-				}
-				runStart, runEnd = pos, pos+len(needle)
+			if runEnd >= 0 {
+				emit(runStart, runEnd)
 			}
-			// Advance one byte, not len(needle): "aa" occurs in "aaa" at 0
-			// and at 1, and skipping the second would leave the last "a" in
-			// clear text. lower and needle are valid UTF-8, so a match can
-			// only start on a rune boundary.
-			from = pos + 1
-		}
+			runStart, runEnd = start, end
+			return true
+		})
 		if runEnd >= 0 {
 			emit(runStart, runEnd)
 		}

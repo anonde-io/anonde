@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/anonde-io/anonde/analyzer"
 )
@@ -116,5 +117,29 @@ func TestDenyListMatcher_MergedHitsMergeTheSame(t *testing.T) {
 				t.Fatalf("text %q deny %q findings %+v:\nmerged hits %+v -> %+v\nper-hit     %+v -> %+v", text, deny, fs, got, a, want, w)
 			}
 		}
+	}
+}
+
+// 255 periodic terms ("aa" up to 256 "a"s, the most a request may send)
+// over 10 MiB of "a": each term occurs at almost every byte. A search from
+// every byte took tens of seconds of CPU per request here; the scan takes
+// each term's run in one pass. The bound sits far from both.
+func TestDenyListMatcher_PeriodicTermsStayFast(t *testing.T) {
+	text := strings.Repeat("a", 10<<20)
+	terms := make([]string, 0, 255)
+	for n := 2; n <= 256; n++ {
+		terms = append(terms, strings.Repeat("a", n))
+	}
+	m := NewDenyListMatcher(terms, nil)
+	start := time.Now()
+	hits, err := m.Find(text)
+	if err != nil {
+		t.Fatalf("Find: %v", err)
+	}
+	if len(hits) != len(terms) {
+		t.Fatalf("got %d findings, want one per term", len(hits))
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("255 periodic terms over 10 MiB took %v", d)
 	}
 }

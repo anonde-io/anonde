@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Occurrences that overlap or touch, of one term or of several, become one
@@ -85,5 +86,25 @@ func TestAnalyze_DenyAndAllowListsTogether(t *testing.T) {
 	got := run("x aa y", []string{"a"}, []string{"aa"})
 	if len(got) != 1 || got[0].Start != 2 || got[0].End != 4 {
 		t.Fatalf("merged deny span over \"aa\" = %+v, want one finding [2:4]", got)
+	}
+}
+
+// 255 periodic terms ("aa" up to 256 "a"s) over 10 MiB of "a": each term
+// occurs at almost every byte. A search from every byte takes tens of
+// seconds of CPU here; the scan takes each term's run in one pass. The
+// bound sits far from both.
+func TestScanDenyList_PeriodicTermsStayFast(t *testing.T) {
+	text := strings.Repeat("a", 10<<20)
+	terms := make([]string, 0, 255)
+	for n := 2; n <= 256; n++ {
+		terms = append(terms, strings.Repeat("a", n))
+	}
+	start := time.Now()
+	got := scanDenyList(text, terms, nil)
+	if len(got) != 1 || got[0].Start != 0 || got[0].End != len(text) {
+		t.Fatalf("got %d findings, want one over the whole text", len(got))
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("255 periodic terms over 10 MiB took %v", d)
 	}
 }

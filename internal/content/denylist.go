@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/anonde-io/anonde/analyzer"
+	"github.com/anonde-io/anonde/internal/textscan"
 )
 
 // Request-supplied deny lists are matched here rather than through
@@ -96,7 +97,9 @@ func NewDenyListMatcher(deny, allow []string) *DenyListMatcher {
 // that spans one covers it. Occurrences of one term that overlap become one
 // finding over their union, so memory follows the number of separate spans,
 // not of hits; MergeDenyListFindings would have joined them into one span
-// anyway. Occurrences that only touch stay separate findings.
+// anyway. Occurrences that only touch stay separate findings. The time is
+// about linear in the text for each term, even where a term occurs at
+// almost every byte.
 func (d *DenyListMatcher) Find(text string) ([]analyzer.RecognizerResult, error) {
 	if d == nil || text == "" {
 		return nil, nil
@@ -133,33 +136,17 @@ func (d *DenyListMatcher) Find(text string) ([]analyzer.RecognizerResult, error)
 		})
 		return nil
 	}
+	var err error
 	for _, needle := range d.needles {
-		runStart, runEnd := -1, -1 // overlapping occurrences so far, in lower
-		for from := 0; from < len(lower); {
-			i := strings.Index(lower[from:], needle)
-			if i < 0 {
-				break
-			}
-			pos := from + i
-			if runEnd > pos {
-				runEnd = pos + len(needle) // overlaps the run: extend it
-			} else {
-				if runStart >= 0 {
-					if err := emit(runStart, runEnd); err != nil {
-						return nil, err
-					}
-				}
-				runStart, runEnd = pos, pos+len(needle)
-			}
-			// Advance one byte, not len(needle): "aa" in "aaa" occurs at 0
-			// AND 1, and skipping the second would leave its last byte
-			// unredacted. A UTF-8 needle can only match at a rune start.
-			from = pos + 1
-		}
-		if runStart >= 0 {
-			if err := emit(runStart, runEnd); err != nil {
-				return nil, err
-			}
+		// Overlapping occurrences are all found: "aa" in "aaa" occurs at 0
+		// and at 1, and keeping only the first would leave the last byte
+		// in clear text.
+		textscan.OverlapRuns(lower, needle, func(start, end int) bool {
+			err = emit(start, end)
+			return err == nil
+		})
+		if err != nil {
+			return nil, err
 		}
 	}
 	return out, nil
