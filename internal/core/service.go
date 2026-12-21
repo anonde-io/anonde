@@ -56,7 +56,37 @@ const DefaultScoreThreshold = 0.3
 // each one would flood the reversible vault with low-value entries.
 // Callers that treat a UUID as PII see it in the findings and can act on
 // it there.
+//
+// A request's deny_list overrides this: see holdsDenyTerm.
 var detectOnlyEntityTypes = map[string]bool{"UUID": true}
+
+// holdsDenyTerm reports whether a detect-only finding in findings (spans
+// into text) contains one of the request's deny_list terms. When every
+// deny hit lies inside one finding, content.MergeDenyListFindings keeps
+// that finding and its type, so a deny term inside a UUID arrives typed
+// UUID; the caller asked for the term to be redacted, so the segment's
+// detect-only findings are then anonymized as any other finding. probe is
+// a matcher of the request's deny terms of its own (nil without deny
+// terms), so the probe does not count against the analysis matcher's hit
+// cap. An invalid span or a probe error counts as a hit: redact.
+func holdsDenyTerm(probe *content.DenyListMatcher, text string, findings []analyzer.RecognizerResult) bool {
+	if probe == nil {
+		return false
+	}
+	for _, f := range findings {
+		if !detectOnlyEntityTypes[f.EntityType] {
+			continue
+		}
+		if f.Start < 0 || f.Start > f.End || f.End > len(text) {
+			return true
+		}
+		hits, err := probe.Find(text[f.Start:f.End])
+		if err != nil || len(hits) > 0 {
+			return true
+		}
+	}
+	return false
+}
 
 var ErrPolicyDenied = errors.New("policy denied")
 
@@ -314,10 +344,15 @@ func (s *Service) Synthesize(ctx context.Context, req SynthesizeRequest) (_ *Syn
 		Consistent:     req.Consistent,
 		DocumentScoped: req.DocScoped,
 	}
+	// anonCfg keeps detect-only types verbatim; synAllCfg synthesizes them
+	// too, for a segment where one holds a deny_list term (holdsDenyTerm).
+	// Both share syn, so Consistent mappings hold across segments.
 	anonCfg := anonymizer.AnonymizerConfig{Operators: anonymizer.OperatorMap{"*": syn}}
 	for entityType := range detectOnlyEntityTypes {
 		anonCfg.Operators[entityType] = &operators.Keep{}
 	}
+	synAllCfg := anonymizer.AnonymizerConfig{Operators: anonymizer.OperatorMap{"*": syn}}
+	denyProbe := content.NewDenyListMatcher(req.DenyList, req.AllowList)
 	allFindings := make([]analyzer.RecognizerResult, 0, 8)
 
 	// base is the byte offset of input within the submitted document; it
@@ -345,9 +380,13 @@ func (s *Service) Synthesize(ctx context.Context, req SynthesizeRequest) (_ *Syn
 		if len(findings) == 0 {
 			return input, nil
 		}
+		cfg := anonCfg
+		if holdsDenyTerm(denyProbe, input, findings) {
+			cfg = synAllCfg
+		}
 		// Anonymize needs the input-local spans, so pass the unshifted
 		// findings here — only the response copy above is document-relative.
-		out, err := s.anonymize.Anonymize(input, findings, anonCfg)
+		out, err := s.anonymize.Anonymize(input, findings, cfg)
 		if err != nil {
 			return "", fmt.Errorf("synthesize: %w", err)
 		}
@@ -459,6 +498,7 @@ func (s *Service) Ingest(ctx context.Context, req IngestRequest) (_ *IngestRespo
 		AllowList:      req.AllowList,
 		DenyList:       req.DenyList,
 	}, analyzableContent)
+	denyProbe := content.NewDenyListMatcher(req.DenyList, req.AllowList)
 
 	// anonymizeText anonymizes one input segment. base is the byte offset of
 	// that segment within the submitted document, used to translate the
@@ -496,6 +536,7 @@ func (s *Service) Ingest(ctx context.Context, req IngestRequest) (_ *IngestRespo
 
 		cfg := anonymizer.AnonymizerConfig{Operators: anonymizer.OperatorMap{}}
 		entityOperators := map[string]*tokenOperator{}
+		keepDetectOnly := !holdsDenyTerm(denyProbe, input, localFindings)
 		for _, finding := range localFindings {
 			if finding.Start < 0 || finding.End < 0 || finding.Start > finding.End || finding.End > len(input) {
 				return "", nil, fmt.Errorf(
@@ -503,7 +544,7 @@ func (s *Service) Ingest(ctx context.Context, req IngestRequest) (_ *IngestRespo
 					finding.Start, finding.End, len(input), finding.EntityType,
 				)
 			}
-			if detectOnlyEntityTypes[finding.EntityType] {
+			if keepDetectOnly && detectOnlyEntityTypes[finding.EntityType] {
 				// Reported in Findings, kept verbatim, no vault token.
 				cfg.Operators[finding.EntityType] = &operators.Keep{}
 				continue

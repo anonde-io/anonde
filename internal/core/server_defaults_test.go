@@ -193,3 +193,73 @@ func TestSynthesize_UUIDIsDetectOnly(t *testing.T) {
 		t.Fatalf("email left in clear: %q", resp.Content)
 	}
 }
+
+// TestUUIDDetectOnly_DenyListWins: a deny_list term the merge leaves
+// inside a UUID finding (the whole UUID, a part of it, in any case) is
+// still redacted: Ingest tokenizes the UUID as before D6 and Synthesize
+// replaces it. A deny term elsewhere leaves the UUID detect-only.
+func TestUUIDDetectOnly_DenyListWins(t *testing.T) {
+	ctx := context.Background()
+	doc := "Request " + testUUID + " failed."
+	for _, term := range []string{testUUID, "0badcafe0bad", "c0ffee42", "C0FFEE42", " " + testUUID + " "} {
+		t.Run("ingest "+term, func(t *testing.T) {
+			vault := newTestVault()
+			svc := NewService(anonde.DefaultAnalyzerEngine(), anonde.DefaultAnonymizerEngine(),
+				vault, newTestStore(), allowAllPolicy{}, metrics.NewNoop())
+			resp, err := svc.Ingest(ctx, IngestRequest{TenantID: "acme", Content: doc, Language: "en", DenyList: []string{term}})
+			if err != nil {
+				t.Fatalf("Ingest: %v", err)
+			}
+			if strings.Contains(strings.ToLower(resp.AnonymizedContent), "0badcafe0bad") ||
+				strings.Contains(strings.ToLower(resp.AnonymizedContent), "c0ffee42") {
+				t.Fatalf("deny term %q left in clear: %q", term, resp.AnonymizedContent)
+			}
+			if len(resp.Tokens) != 1 || vault.Stats().Entries != 1 {
+				t.Fatalf("tokens %+v, vault %d entries; want the UUID tokenized once", resp.Tokens, vault.Stats().Entries)
+			}
+			rev, err := svc.Reveal(ctx, RevealRequest{TenantID: "acme", ID: resp.ID, Actor: "test", Purpose: "test", Content: resp.AnonymizedContent})
+			if err != nil || rev.DeanonymizedContent != doc {
+				t.Fatalf("Reveal = %q, %v; want the original", rev.DeanonymizedContent, err)
+			}
+		})
+		t.Run("synthesize "+term, func(t *testing.T) {
+			resp, err := newListsTestService().Synthesize(ctx, SynthesizeRequest{Content: doc, Language: "en", DenyList: []string{term}})
+			if err != nil {
+				t.Fatalf("Synthesize: %v", err)
+			}
+			if strings.Contains(strings.ToLower(resp.Content), "0badcafe0bad") ||
+				strings.Contains(strings.ToLower(resp.Content), "c0ffee42") {
+				t.Fatalf("deny term %q left in clear: %q", term, resp.Content)
+			}
+		})
+	}
+
+	// A deny term outside the UUID does not lift D6 for it.
+	vault := newTestVault()
+	svc := NewService(anonde.DefaultAnalyzerEngine(), anonde.DefaultAnonymizerEngine(),
+		vault, newTestStore(), allowAllPolicy{}, metrics.NewNoop())
+	resp, err := svc.Ingest(ctx, IngestRequest{TenantID: "acme", Content: doc, Language: "en", DenyList: []string{"failed"}})
+	if err != nil {
+		t.Fatalf("Ingest: %v", err)
+	}
+	if !strings.Contains(resp.AnonymizedContent, testUUID) || strings.Contains(resp.AnonymizedContent, "failed") {
+		t.Fatalf("deny term outside the UUID: %q; want the UUID verbatim and %q redacted", resp.AnonymizedContent, "failed")
+	}
+	for _, tok := range resp.Tokens {
+		if tok.EntityType == "UUID" {
+			t.Fatalf("a UUID token was minted for a deny term outside it: %+v", resp.Tokens)
+		}
+	}
+
+	// The override is per segment: in JSON, the leaf that holds the deny
+	// term has its UUID tokenized, another leaf's UUID stays detect-only.
+	const other = "5eed1e55-aaaa-4bbb-9ccc-dddddddddddd"
+	jdoc := `{"a":"` + testUUID + `","b":"` + other + `"}`
+	resp, err = svc.Ingest(ctx, IngestRequest{TenantID: "acme", Content: jdoc, ContentFormat: "json", Language: "en", DenyList: []string{"c0ffee42"}})
+	if err != nil {
+		t.Fatalf("Ingest json: %v", err)
+	}
+	if strings.Contains(resp.AnonymizedContent, "c0ffee42") || !strings.Contains(resp.AnonymizedContent, other) {
+		t.Fatalf("json: %q; want the first UUID tokenized and the second verbatim", resp.AnonymizedContent)
+	}
+}
