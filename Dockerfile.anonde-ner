@@ -19,10 +19,12 @@
 #     yalue/onnxruntime_go, which is a CGO binding to libonnxruntime. The
 #     gomlx/onnx-gomlx pure-Go ONNX path was tried but cannot lower
 #     GLiNER's `NonZero` op (data-dependent shape).
-#   - Runtime base switched from distroless/static to distroless/cc so
-#     the dynamic linker (ld-linux) is present for libonnxruntime.
-#   - libonnxruntime.so.1 (~14 MB) is fetched from the Microsoft release
-#     tarball at build time and COPYed into the runtime image.
+#   - The runtime base is debian:bookworm-slim: it has glibc and the
+#     dynamic linker (ld-linux) that libonnxruntime needs, and the
+#     poppler and tesseract packages the PDF endpoint uses.
+#   - libonnxruntime.so.1 is fetched from Microsoft's NuGet package
+#     (Microsoft.ML.OnnxRuntime) at build time, checked against a pinned
+#     SHA-256, and COPYed into the runtime image.
 #   - The English-trained PII model (`knowledgator/gliner-pii-base-v1.0`,
 #     ~370 MB FP32 ONNX) is downloaded during the build stage and baked
 #     into /models in the runtime image. The matrix proved FP32 leaks

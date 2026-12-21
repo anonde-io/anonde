@@ -220,7 +220,8 @@ ONNX Runtime and model memory is outside the Go heap.
 {{- end }}
 
 {{/*
-Container memory limit in MiB (request = limit): GOMEMLIMIT + 10%,
+Container memory limit in MiB (request = limit): GOMEMLIMIT x 10/9, so
+GOMEMLIMIT is 90% of the limit;
 at least 512Mi for patterns (docs/DEPLOYMENT.md "256-512 MiB VM").
 ner adds native memory measured on the 0.2.0 NER image (FP32):
   ~900 MiB per GLiNER pool instance;

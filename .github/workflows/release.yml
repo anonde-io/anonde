@@ -3,7 +3,7 @@ name: release
 # Tagged-release publisher for the two image variants:
 #
 #   - ghcr.io/anonde-io/anonde            (patterns-only, ~12 MB)
-#   - ghcr.io/anonde-io/anonde-ner        (BASE GLiNER, CGO, ~770 MB)
+#   - ghcr.io/anonde-io/anonde-ner        (BASE GLiNER, CGO)
 #
 # Sibling of docker-build.yml — same Dockerfiles, same multi-arch
 # strategy (buildx + QEMU for arm64), same GitHub-hosted runners

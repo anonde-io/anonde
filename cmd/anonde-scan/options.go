@@ -29,8 +29,8 @@ const (
 
 const (
 	// defaultThreshold matches the anonde server's default score floor
-	// (internal/core NewService, defaultScore 0.3), so the CLI and the
-	// server report the same findings for the same text.
+	// (core.DefaultScoreThreshold; a test keeps the two equal), so the CLI
+	// and the server report the same findings for the same text.
 	defaultThreshold = 0.3
 	// defaultMaxFileBytes matches the server's default request cap
 	// (internal/api DefaultMaxRequestBytes, 10 MiB, env MAX_CONTENT_BYTES).
