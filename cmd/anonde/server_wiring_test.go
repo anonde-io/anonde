@@ -115,7 +115,7 @@ func TestSupportedEntityTypes(t *testing.T) {
 }
 
 // TestServer_UUIDDetectOnly composes the HTTP surface the way main() does
-// and checks plan decision D6 end to end: a UUID is reported on the
+// and checks the UUID detect-only default end to end: a UUID is reported on the
 // native API and on /presidio/analyze, and neither mints a vault token
 // for it.
 func TestServer_UUIDDetectOnly(t *testing.T) {

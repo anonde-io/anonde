@@ -56,9 +56,8 @@ import (
 //     digits are joined by U+200D.
 //   - Presidio folds symbols only between letters or digits, which misses a
 //     full-width phone number led by "＋" or written "（０３０） …". The
-//     before-a-letter-or-digit rule and the "）" after-rule above were both
-//     approved as deviations from the Presidio-parity plan on 2026-12-21;
-//     without the "）" rule "（０３０） １２３" still leaks. The normalized
+//     before-a-letter-or-digit rule and the "）" after-rule above are both
+//     deliberate deviations from Presidio; without the "）" rule "（０３０） １２３" still leaks. The normalized
 //     text only feeds detection and offsets map back to the original, so
 //     folding more can only change which spans are found, and the shadow
 //     pass in Analyze keeps whatever the un-normalized text yields.

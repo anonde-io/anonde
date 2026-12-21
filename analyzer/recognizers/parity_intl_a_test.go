@@ -11,7 +11,7 @@ import (
 	"github.com/anonde-io/anonde/analyzer/recognizers"
 )
 
-// Lane L7 (international set A) test helpers. Every ID in the L7 tests is
+// ParityIntlA (international set A) test helpers. Every ID in these tests is
 // synthetic: an arbitrary body with its check digits computed by the
 // independent helpers below (not by the code under test).
 
@@ -69,7 +69,7 @@ func intlaTestGSTIN(body string) string {
 }
 
 // intlaTestBump returns id with its last character changed, which breaks
-// every check digit used by L7.
+// every check digit used by ParityIntlA.
 func intlaTestBump(id string) string {
 	last := id[len(id)-1]
 	switch {
@@ -196,7 +196,7 @@ func TestParityIntlA_Recognizers(t *testing.T) {
 	}
 }
 
-// TestParityIntlA_ScoresOnGrid pins every score L7 can emit to the 0.05 grid
+// TestParityIntlA_ScoresOnGrid pins every score ParityIntlA can emit to the 0.05 grid
 // that pattern recognizers use. The bench's NER canary counts off-grid
 // scores as NER-attributable; an off-grid pattern score would make a silent
 // NER fallback look like NER fired.
@@ -244,14 +244,14 @@ func TestParityIntlA_ContextWindow(t *testing.T) {
 	})
 }
 
-// TestParityIntlA_EngineOverlaps pins who wins when an L7 finding overlaps
+// TestParityIntlA_EngineOverlaps pins who wins when a ParityIntlA finding overlaps
 // another recognizer's in the default engine. Each row is resolved 25 times:
 // an exact tie (same span, score and length) would flip between runs, so a
 // stable answer also proves no row is a tie.
 //
-// The design rule the rows encode: an L7 recognizer never outscores an
+// The design rule the rows encode: a ParityIntlA recognizer never outscores an
 // existing checksum recognizer that also validates the same span (those
-// score 1.0, L7 stays at or below 0.95), so L7 never relabels a span such a
+// score 1.0, ParityIntlA stays at or below 0.95), so it never relabels a span such a
 // recognizer already claims; it does outscore format-only overlaps.
 func TestParityIntlA_EngineOverlaps(t *testing.T) {
 	eng := anonde.DefaultAnalyzerEngine()

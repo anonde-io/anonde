@@ -24,7 +24,7 @@ func TestUKUSEngine_ABA(t *testing.T) {
 	// the URL finding covers the whole URL; a request for ABA numbers only
 	// (no URL recognizer) still gets it.
 	// (Keep bank words out of this URL: USBankRecognizer boosted to 0.65
-	// replaces a 0.6 URL on its own, before this lane.)
+	// replaces a 0.6 URL on its own, without the ABA recognizer.)
 	url := "ABA lookup https://pay.example/p?id=019174008 today"
 	ukusExpectWinner(t, url, "en", "https://pay.example/p?id=019174008", "URL")
 	only := ukusEngine(t, url, "en", "ABA_ROUTING_NUMBER")
@@ -33,7 +33,7 @@ func TestUKUSEngine_ABA(t *testing.T) {
 	}
 
 	// A wrong check digit is not a routing number; the bank recognizer
-	// still covers it, as before this lane.
+	// still covers it, as without the ABA recognizer.
 	ukusExpectNone(t, "Routing number: 019174009", "en", "ABA_ROUTING_NUMBER")
 	ukusExpectCovered(t, "Routing number: 019174009", "en", "019174009")
 }

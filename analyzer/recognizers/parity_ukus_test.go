@@ -8,7 +8,7 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// Shared helpers for the lane-L6 (UK + US) recognizer tests. Every ID in these
+// Shared helpers for the UK and US recognizer tests. Every ID in these
 // tests is synthetic: ABA numbers are generated from the checksum, driver
 // numbers are built field by field from INS57P's layout, and postcodes are
 // the format examples published in the UPU and ESFA sheets (postcodes name
@@ -71,7 +71,7 @@ func TestParityUKUS_ConstructsAll(t *testing.T) {
 		// No engine context boost: scores are fixed so conflict winners are
 		// predictable (see ukusRecognizer).
 		if _, ok := r.(analyzer.ContextProvider); ok {
-			t.Errorf("%s implements ContextProvider; L6 scores are meant to be fixed", r.Name())
+			t.Errorf("%s implements ContextProvider; UK/US scores are meant to be fixed", r.Name())
 		}
 	}
 }

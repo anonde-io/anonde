@@ -51,8 +51,8 @@ func TestScanDenyList_ExactOffsetsAfterLengthChangingRunes(t *testing.T) {
 		deny []string
 		want []string // the original surfaces the hits must cover, sorted
 	}{
-		{"sharp s before the hit (L2 repro)", "STRAẞE: Projekt STARFLEET startet", []string{"starfleet"}, []string{"STARFLEET"}},
-		{"dotted I before the hit (L2 repro)", "İstanbul STARFLEET", []string{"starfleet"}, []string{"STARFLEET"}},
+		{"sharp s before the hit", "STRAẞE: Projekt STARFLEET startet", []string{"starfleet"}, []string{"STARFLEET"}},
+		{"dotted I before the hit", "İstanbul STARFLEET", []string{"starfleet"}, []string{"STARFLEET"}},
 		{"Kelvin sign before the hit", "273 " + kelvinSign + " STARFLEET", []string{"Starfleet"}, []string{"STARFLEET"}},
 		{"rune that grows before the hit", aWithStroke + aWithStroke + " STARFLEET", []string{"starfleet"}, []string{"STARFLEET"}},
 		{"invalid byte before the hit", invalidByte + " STARFLEET", []string{"starfleet"}, []string{"STARFLEET"}},

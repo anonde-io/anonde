@@ -23,8 +23,8 @@ import (
 // Check digit: no BZSt or EU publication of one was found. The ninth digit
 // is an ISO 7064 MOD 11,10 check digit over the first eight by community
 // consensus (python-stdnum stdnum.de.vat, Presidio DeVatIdRecognizer), not by
-// a normative source. Following plan rule §1.9 (no authoritative source →
-// context-gated), every match needs a context word near; the check digit
+// a normative source. With no authoritative source the recognizer is
+// context-gated: every match needs a context word near; the check digit
 // only sets the score (deIDsScoreValidated when it passes, deIDsScoreSoft
 // when it fails).
 

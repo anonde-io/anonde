@@ -10,11 +10,11 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// Shared plumbing for the German identifier recognizers (Presidio-parity lane
-// L5): Personalausweis, Reisepass, Rentenversicherungsnummer, KVNR, USt-IdNr.,
+// Shared plumbing for the German identifier recognizers added for Presidio
+// parity: Personalausweis, Reisepass, Rentenversicherungsnummer, KVNR, USt-IdNr.,
 // LANR, BSNR, Steuernummer, KFZ-Kennzeichen, Handelsregister, Führerschein.
 //
-// Gating policy (plan §2.3, founder decision D5):
+// Gating policy:
 //
 //   - A finding whose checksum comes from an authoritative spec and passes is
 //     emitted everywhere, for every language, without a context word.
@@ -321,7 +321,7 @@ func deIDsHasDigit(s string) bool {
 
 // deIDsTokens returns the maximal runs of upper-case ASCII letters and
 // digits whose length is within [minLen, maxLen]: the surface of every
-// letter-and-digit identifier this lane handles. A byte loop, because a
+// letter-and-digit identifier these recognizers handle. A byte loop, because a
 // regexp here costs several times more on long texts.
 func deIDsTokens(text string, minLen, maxLen int) [][2]int {
 	var out [][2]int
@@ -369,7 +369,8 @@ func (q deIDsQuery) requests(t string) bool {
 	return false
 }
 
-// deIDsRecognizer is the EntityRecognizer behind every lane-L5 constructor.
+// deIDsRecognizer is the EntityRecognizer behind every German ID constructor
+// in this file set.
 // find returns the spans for one text; findQ, when set, is used instead and
 // also gets the request parameters. The recognizer adds the entity type and
 // its own name.

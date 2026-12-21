@@ -55,7 +55,7 @@ func TestCaseMap_RecognizersKeepOriginalOffsets(t *testing.T) {
 		text string
 		want []string // surfaces, sorted
 	}{
-		// us_bank.go: the L7 reviewer's repro panicked
+		// us_bank.go: a review repro panicked
 		// ("slice bounds out of range [:30] with length 28").
 		{"us bank, Turkish label without a keyword", recognizers.NewUSBankRecognizer(), "en",
 			"KİMLİK NUMARASI: 12345678950", nil},
@@ -291,7 +291,7 @@ func TestEmailRecognizer_NoSpaceScriptsStayOutOfTheLocalPart(t *testing.T) {
 	}
 }
 
-// A recognizer of the parity_intl_b lane drops its finding when an address
+// A ParityIntlB recognizer drops its finding when an address
 // in the same token overlaps it (intlbEmbedded, which uses emailRE). The
 // address it checks against is the ASCII one, so a phone number glued to a
 // non-ASCII local part is not dropped: "030 " is not part of any address and
@@ -337,8 +337,8 @@ func TestEmailRecognizer_DomainIsADotAtom(t *testing.T) {
 // DEClinicalIDRecognizer: a number after LANR / KVNR / BSNR / RVNR /
 // Arztnummer / Betriebsstättennummer is redacted as a generic ID even when
 // it fails the checksum of its own recognizer (a typo, a pseudo-number).
-// The vectors are L5's synthetic failing vectors; the test first proves the
-// L5 recognizer drops each one.
+// The vectors are the German ID tests' synthetic failing vectors; the test
+// first proves the German ID recognizer drops each one.
 func TestDEClinicalID_NumberLabelAnchors(t *testing.T) {
 	t.Parallel()
 	id := recognizers.NewDEClinicalIDRecognizer()
@@ -424,7 +424,7 @@ func TestDEClinicalID_NumberLabelAnchors(t *testing.T) {
 	}
 }
 
-// Through the default engine: a valid number keeps its own type (the L5
+// Through the default engine: a valid number keeps its own type (the German ID
 // recognizer outscores the generic ID), and a failing one is still covered.
 func TestDEClinicalID_NumberLabelAnchorsInEngine(t *testing.T) {
 	t.Parallel()

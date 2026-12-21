@@ -9,7 +9,7 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// Lane L8 (international set B) unit tests. Every identifier below is
+// ParityIntlB (international set B) unit tests. Every identifier below is
 // SYNTHETIC: built to satisfy (or, in the negative cases, to break) the
 // documented format and check digit. None is a real person's or company's
 // number. The helpers here are shared by kr_ids_test.go, ng_ids_test.go,
@@ -81,7 +81,7 @@ func TestIntlbValidDate(t *testing.T) {
 	}
 }
 
-// TestIntlbEmbedded pins the guard every lane recognizer runs behind: a
+// TestIntlbEmbedded pins the guard every ParityIntlB recognizer runs behind: a
 // match that is only part of a longer number, URL or e-mail address is
 // dropped (byte offsets; the multibyte prefix proves they are bytes).
 func TestIntlbEmbedded(t *testing.T) {
@@ -161,7 +161,7 @@ func TestIntlbTiered_MergesAndStamps(t *testing.T) {
 	}
 }
 
-// TestParityIntlB_Registry pins the lane's recognizer set: unique names that
+// TestParityIntlB_Registry pins the ParityIntlB recognizer set: unique names that
 // follow New<Country><Thing>Recognizer / <Country><Thing>Recognizer, one
 // entity each, language "*".
 func TestParityIntlB_Registry(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Checksum vectors for the lane-L5 German identifiers. Every value here is
+// Checksum vectors for the German identifiers in de_ids_*.go. Every value here is
 // synthetic: the bodies were made up and the check digits computed by an
 // independent reference implementation written from the cited specs (not by
 // the code under test). None is a real person's or company's number.

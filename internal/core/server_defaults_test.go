@@ -98,7 +98,7 @@ func uuidFinding(findings []analyzer.RecognizerResult, doc string) bool {
 	return false
 }
 
-// TestIngest_UUIDIsDetectOnly pins plan decision D6: a UUID is reported
+// TestIngest_UUIDIsDetectOnly pins the detect-only UUID default: a UUID is reported
 // in the findings, stays verbatim in the anonymized text and mints no
 // vault token, while the other PII in the same document is tokenized as
 // before and still reveals.
@@ -196,7 +196,7 @@ func TestSynthesize_UUIDIsDetectOnly(t *testing.T) {
 
 // TestUUIDDetectOnly_DenyListWins: a deny_list term the merge leaves
 // inside a UUID finding (the whole UUID, a part of it, in any case) is
-// still redacted: Ingest tokenizes the UUID as before D6 and Synthesize
+// still redacted: Ingest tokenizes the UUID as for any finding and Synthesize
 // replaces it. A deny term elsewhere leaves the UUID detect-only.
 func TestUUIDDetectOnly_DenyListWins(t *testing.T) {
 	ctx := context.Background()
@@ -234,7 +234,7 @@ func TestUUIDDetectOnly_DenyListWins(t *testing.T) {
 		})
 	}
 
-	// A deny term outside the UUID does not lift D6 for it.
+	// A deny term outside the UUID does not lift detect-only for it.
 	vault := newTestVault()
 	svc := NewService(anonde.DefaultAnalyzerEngine(), anonde.DefaultAnonymizerEngine(),
 		vault, newTestStore(), allowAllPolicy{}, metrics.NewNoop())
@@ -309,7 +309,7 @@ func TestUUIDDetectOnly_DenyListPerFinding(t *testing.T) {
 }
 
 // TestUUIDDetectOnly_EntitiesOverride: a request whose entities list
-// names UUID (any case) gets its UUIDs anonymized as before D6; without
+// names UUID (any case) gets its UUIDs anonymized like any finding; without
 // UUID in the list they stay verbatim.
 func TestUUIDDetectOnly_EntitiesOverride(t *testing.T) {
 	ctx := context.Background()

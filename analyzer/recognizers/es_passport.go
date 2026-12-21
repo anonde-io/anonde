@@ -13,7 +13,7 @@ import "regexp"
 // series has expired, but archived documents still carry it, and the gate
 // below keeps the wider surface precise).
 //
-// Gated: a format-only surface (PLAN §2.3); three letters and six digits is
+// Gated: a format-only surface needs context; three letters and six digits is
 // also the shape of order references and product codes. Keywords cover the
 // languages a Spanish passport is mentioned in (es, ca, gl, eu, en) plus fr,
 // it, de and pt, so a passport number in a foreign-language form is still

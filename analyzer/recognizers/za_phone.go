@@ -81,7 +81,7 @@ func NewZAPhoneRecognizer() analyzer.EntityRecognizer {
 // intlbBoostlessRecognizer hides a recognizer's ContextKeywords from the
 // engine's context boost while keeping them for its own RequireContext gate.
 // Used where the entity type (PHONE_NUMBER) is shared with existing
-// recognizers whose scores this lane must not change.
+// recognizers whose scores these recognizers must not change.
 type intlbBoostlessRecognizer struct{ *intlbTieredRecognizer }
 
 // ContextKeywords returns nil: see NewZAPhoneRecognizer.

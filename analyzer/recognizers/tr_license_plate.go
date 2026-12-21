@@ -19,7 +19,7 @@ import "regexp"
 // "15 Kas 24"). Written with spaces ("34 ABC 123"), hyphens, or no
 // separator.
 //
-// Gated: a format-only surface (PLAN §2.3). A match that is the tail of an
+// Gated: a format-only surface needs context. A match that is the tail of an
 // Indian registration ("MH 12 AB 1234") is rejected when
 // INVehicleRegistrationRecognizer would report the whole registration, so
 // the narrower TR span never displaces it.

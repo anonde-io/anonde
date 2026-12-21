@@ -167,8 +167,8 @@ func TestAnalyze_TextNormalizationFollowsDeps(t *testing.T) {
 }
 
 // TestAnalyze_UUIDReported: the compat surface reports a UUID like any
-// other finding. It never mints tokens (TestStateless_*); D6's detect-only
-// default applies to the native API's anonymizer, while /anonymize
+// other finding. It never mints tokens (TestStateless_*); the detect-only
+// UUID default applies to the native API's anonymizer, while /anonymize
 // applies whatever operator the caller chose, as Presidio does.
 func TestAnalyze_UUIDReported(t *testing.T) {
 	const id = "c0ffee42-beef-4cab-8dad-0badcafe0bad"

@@ -17,8 +17,8 @@ import "regexp"
 // the one implemented identically by Presidio's tr_national_id_recognizer.py,
 // python-stdnum (stdnum/tr/tckimlik.py) and the Wikipedia article, and it
 // implies the last digit is always even, which the Ministry statement also
-// notes. Because no issuing-authority text was reachable (PLAN §1.9) the
-// recognizer is context-gated; with a source accepted, the two checks (one
+// notes. Because no issuing-authority text was reachable the recognizer is
+// context-gated; with a source accepted, the two checks (one
 // random number in a hundred passes) are strong enough to run context-free.
 func NewTRNationalIDRecognizer() *intlaRecognizer {
 	return &intlaRecognizer{

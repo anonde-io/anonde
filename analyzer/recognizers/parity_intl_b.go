@@ -10,16 +10,17 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// ParityIntlB returns the recognizers lane L8 adds to the default engine.
+// ParityIntlB returns the second set of international recognizers added for
+// Presidio parity (KR, NG, PH, ZA).
 // anonde.go's patternRecognizers() appends its output, so every engine
 // constructor (patterns-only and the -tags ner variants) picks them up
 // without another edit to anonde.go.
 //
-// Enablement follows the plan's D5 default (anonde deliberately differs from
+// Enablement follows anonde's default (it deliberately differs from
 // Presidio, which ships its ZA set disabled): a recognizer whose finding is
 // proven by a published checksum runs on every document; a format-only
 // recognizer keeps a match only when one of its context keywords sits nearby
-// (RequireContext). In this lane only ZA_ID_NUMBER (date, citizenship digit,
+// (RequireContext). In this set only ZA_ID_NUMBER (date, citizenship digit,
 // Luhn) and the unambiguous +27 / 0027 forms of ZA phone numbers run
 // context-free. KR_BRN, KR_FRN and NG_NIN are gated too: their issuers
 // publish no check-digit algorithm (NTS), none was reachable (KR FRN), or
@@ -39,8 +40,9 @@ import (
 // choices (who wins a shared surface) are pinned in parity_intl_b_test.go.
 //
 // Every recognizer is wrapped in intlbGuarded, which drops a finding that is
-// only part of a longer number, URL or e-mail address, so a lane finding never
-// evicts a wider finding from another recognizer and exposes its remainder.
+// only part of a longer number, URL or e-mail address, so a finding of this
+// set never evicts a wider finding from another recognizer and exposes its
+// remainder.
 func ParityIntlB() []analyzer.EntityRecognizer {
 	return []analyzer.EntityRecognizer{
 		// South Korea (KR_RRN already ships in kr_rrn.go).
@@ -254,7 +256,7 @@ func (g intlbGuarded) Analyze(ctx context.Context, text string, entities []strin
 //     emailRE). Other fields of the token, such as the NIN in minified
 //     {"nin":"12345678901","email":"jane@example.com"}, are kept.
 //
-// The \b anchors in the lane's patterns already reject letters and digits
+// The \b anchors in this set's patterns already reject letters and digits
 // that touch the match directly; this catches what \b lets through.
 func intlbEmbedded(text string, start, end int) bool {
 	i := start

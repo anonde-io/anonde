@@ -24,7 +24,7 @@ import (
 // number by computer". NTS does NOT publish the check-digit algorithm.
 //
 // Because the check rule is unpublished, this recognizer is context-gated
-// (plan §1.9) and the widely used rule (intlbKRBRNCheck) is only a score
+// and the widely used rule (intlbKRBRNCheck) is only a score
 // signal, never a filter: 0.55 (0.9 boosted) when it passes, 0.45 (0.8
 // boosted) when it does not. The NTS block ranges are hard filters.
 func NewKRBRNRecognizer() analyzer.EntityRecognizer {

@@ -11,7 +11,7 @@ import (
 // Presidio ships its whole ZA set disabled by default. Here only
 // ZA_ID_NUMBER runs on every document (a date, a citizenship digit and a Luhn
 // check prove it); every other ZA recognizer keeps a match only next to one
-// of its context words, which is anonde's D5 default for format-only and
+// of its context words, which is anonde's default for format-only and
 // weak-checksum identifiers.
 
 // NewZAIDNumberRecognizer detects South African identity numbers

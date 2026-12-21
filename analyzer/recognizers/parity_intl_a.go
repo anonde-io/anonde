@@ -10,12 +10,13 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// ParityIntlA returns the recognizers lane L7 adds to the default engine.
+// ParityIntlA returns the first set of international recognizers added for
+// Presidio parity (CA, ES, IN, SE, TH, TR).
 // anonde.go's patternRecognizers() appends its output, so every engine
 // constructor (patterns-only and the -tags ner variants) picks them up
 // without another edit to anonde.go.
 //
-// Gating policy (PLAN §2.3 / §1.9), per recognizer:
+// Gating policy, per recognizer:
 //
 //   - A surface runs context-free only when its format AND checksum come
 //     from a reachable issuing-authority source AND the checksum is strong
@@ -78,8 +79,8 @@ type intlaPattern struct {
 	require func(text string, start, end int, language string) bool
 }
 
-// intlaRecognizer is the lane-L7 recognizer shape. It differs from
-// validatedRecognizer (regional.go) in three ways this lane needs:
+// intlaRecognizer is the shape of the ParityIntlA recognizers. It differs
+// from validatedRecognizer (regional.go) in three ways they need:
 //
 //   - the context gate is per surface, so one recognizer can run a
 //     separator-written form context-free and keep the bare digit run gated;
@@ -88,8 +89,8 @@ type intlaPattern struct {
 //     case-sensitive acronym list (whole words), so "SIN" and "NAS" open the
 //     gate but the Spanish "sin" and Portuguese "nas" do not;
 //   - it deliberately does NOT implement analyzer.ContextProvider, so this
-//     lane's keywords never boost other recognizers' findings of a shared
-//     type, and no L7-only entity type has keywords the engine-level boost
+//     set's keywords never boost other recognizers' findings of a shared
+//     type, and no entity type only this set reports has keywords the engine-level boost
 //     could apply: those scores are final. The one exception is the shared
 //     POSTAL_CODE type (CA postal codes): other recognizers' POSTAL_CODE
 //     keywords (USZipRecognizer's "zip", "address", ...) do boost it, up to

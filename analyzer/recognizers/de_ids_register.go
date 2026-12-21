@@ -29,7 +29,7 @@ import (
 // An HRA entry of a sole trader (Einzelkaufmann) identifies a natural person.
 //
 // Gating: the HRA/HRB prefix anchors the match, and a context word must be
-// near (plan §2.3: format-only recognizers need context). The context list is
+// near (format-only recognizers need context). The context list is
 // broad (court, register and legal-form words), since the anchor already
 // carries most of the precision.
 

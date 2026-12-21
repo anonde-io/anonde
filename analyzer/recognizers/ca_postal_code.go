@@ -3,7 +3,7 @@ package recognizers
 import "regexp"
 
 // NewCAPostalCodeRecognizer detects Canadian postal codes. It emits the
-// shared POSTAL_CODE type, not Presidio's CA_POSTAL_CODE (PLAN §2.3: the
+// shared POSTAL_CODE type, not Presidio's CA_POSTAL_CODE (the
 // Presidio-compat layer keeps the alias).
 //
 // Format source: Canada Post, Addressing Guidelines, "Postal codes"
@@ -17,7 +17,7 @@ import "regexp"
 // real code). The province and territory symbols are Canada Post's
 // two-letter symbols (AB BC MB NB NL NS NT NU ON PE QC SK YT).
 //
-// Gated: a format-only surface (PLAN §2.3). Two things open the gate:
+// Gated: a format-only surface needs context. Two things open the gate:
 //
 //   - an upper-case province or territory symbol directly before the code,
 //     the way every Canadian address line ends ("Toronto ON M5V 3L9"). That

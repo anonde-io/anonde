@@ -10,7 +10,7 @@ import (
 	"github.com/anonde-io/anonde/analyzer/recognizers"
 )
 
-// Engine-level tests for lane L8 (international set B): the recognizers from
+// Engine-level tests for ParityIntlB (international set B): the recognizers from
 // ParityIntlB inside the real default engine, next to every existing
 // recognizer, with the server's defaults (threshold 0.3, conflicts removed).
 // They pin which finding wins on a shared surface. Every expected winner
@@ -48,7 +48,7 @@ func TestParityIntlB_EngineWinners(t *testing.T) {
 	cases := []struct {
 		lang, text, span, entity, why string
 	}{
-		// Each lane entity, detected end to end.
+		// Each ParityIntlB entity, detected end to end.
 		{"en", "사업자등록번호: 123-45-67891", "123-45-67891", "KR_BRN", ""},
 		{"en", "BRN 1234567891", "1234567891", "KR_BRN", ""},
 		{"en", "외국인등록번호 900101-5123467", "900101-5123467", "KR_FRN", ""},
@@ -119,9 +119,9 @@ func TestParityIntlB_ZAIDBareCovered(t *testing.T) {
 	}
 }
 
-// intlbFPTexts are shapes the lane's recognizers must not claim: phone
+// intlbFPTexts are shapes the ParityIntlB recognizers must not claim: phone
 // numbers, dates, IBANs, order/invoice numbers, prices, UUIDs and other
-// countries' IDs, with no lane context word nearby.
+// countries' IDs, with no ParityIntlB context word nearby.
 var intlbFPTexts = []string{
 	"Invoice 4123456784 total R 1 234.50",
 	"Order 123-45-67891 shipped on 2026-01-01",
@@ -149,10 +149,10 @@ var intlbFPTexts = []string{
 	"Bir musteri 123456789012 numarasi ile geldi",
 }
 
-// intlbEmbeddedTexts put lane context words next to phone numbers, URLs and
-// e-mail addresses whose digits a lane pattern can match in part. The base
-// engine reports each whole; a narrower lane finding must not evict it
-// (TestParityIntlB_NoLostCoverage), and no lane ID type may be reported.
+// intlbEmbeddedTexts put ParityIntlB context words next to phone numbers, URLs and
+// e-mail addresses whose digits a ParityIntlB pattern can match in part. The base
+// engine reports each whole; a narrower ParityIntlB finding must not evict it
+// (TestParityIntlB_NoLostCoverage), and no ParityIntlB ID type may be reported.
 var intlbEmbeddedTexts = []string{
 	"Okafor Ltd, TIN 12345678-0001, +234 803 123 4567",
 	"TIN hotline 917 123 456 7890 open",
@@ -179,9 +179,9 @@ var intlbEmbeddedTexts = []string{
 	"number plate CY 12345 Bellville",
 }
 
-// intlbPhoneTexts are real phone numbers from the lane's countries and
-// others. ZAPhoneRecognizer may claim them (as PHONE_NUMBER); no lane ID
-// type may.
+// intlbPhoneTexts are real phone numbers from the ParityIntlB countries and
+// others. ZAPhoneRecognizer may claim them (as PHONE_NUMBER); no ParityIntlB
+// ID type may.
 var intlbPhoneTexts = []string{
 	"Call me on 082 555 12 34 tomorrow",
 	"NIN office line +234 803 123 4567",
@@ -206,7 +206,7 @@ func TestParityIntlB_EngineNegatives(t *testing.T) {
 		for _, text := range intlbFPTexts {
 			for _, f := range intlbAnalyze(t, eng, lang, text) {
 				if intlbLaneEntities[f.EntityType] || f.RecognizerName == "ZAPhoneRecognizer" {
-					t.Errorf("%s %q: lane finding %s %q (%s)", lang, text, f.EntityType, text[f.Start:f.End], f.RecognizerName)
+					t.Errorf("%s %q: ParityIntlB finding %s %q (%s)", lang, text, f.EntityType, text[f.Start:f.End], f.RecognizerName)
 				}
 			}
 		}
@@ -220,8 +220,8 @@ func TestParityIntlB_EngineNegatives(t *testing.T) {
 	}
 }
 
-// TestParityIntlB_NoLostCoverage is the leak guard: on every lane sample and
-// every FP shape, each byte the engine covered without the lane's
+// TestParityIntlB_NoLostCoverage is the leak guard: on every ParityIntlB sample
+// and every FP shape, each byte the engine covered without the ParityIntlB
 // recognizers is still covered with them.
 func TestParityIntlB_NoLostCoverage(t *testing.T) {
 	full := anonde.DefaultAnalyzerEngine()

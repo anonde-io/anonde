@@ -10,7 +10,7 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// Recognizer-level tests for lane L5. All identifiers are synthetic (see
+// Recognizer-level tests for the German ID recognizers. All identifiers are synthetic (see
 // de_ids_checksums_test.go).
 
 // deIDsHit is a finding reduced to what the tests compare.
@@ -258,7 +258,7 @@ func TestDEIDs_Recognizers(t *testing.T) {
 	}
 }
 
-// TestDEIDs_Negatives runs every lane-L5 recognizer over shapes that must not
+// TestDEIDs_Negatives runs every German ID recognizer over shapes that must not
 // be reported, each with the context words that would open the gates.
 func TestDEIDs_Negatives(t *testing.T) {
 	t.Parallel()

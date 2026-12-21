@@ -2,7 +2,7 @@ package recognizers
 
 import "github.com/anonde-io/anonde/analyzer"
 
-// ParityDE returns the recognizers lane L5 adds to the default engine.
+// ParityDE returns the German ID recognizers added for Presidio parity.
 // anonde.go's patternRecognizers() appends its output, so every engine
 // constructor (patterns-only and the -tags ner variants) picks them up
 // without another edit to anonde.go.

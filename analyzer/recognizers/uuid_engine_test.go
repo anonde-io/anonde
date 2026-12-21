@@ -1,6 +1,6 @@
 package recognizers_test
 
-// Engine-level checks for lane L9's recognizers, run through the real default
+// Engine-level checks for the UUID and GEO_COORDINATES recognizers, run through the real default
 // engine (every pattern recognizer, context boost, threshold, conflict
 // resolution). External test package so it can import the root package.
 
@@ -20,7 +20,7 @@ import (
 // threshold 0.30).
 var genEngineCfg = analyzer.AnalysisConfig{Language: "en", RemoveConflicts: true, ScoreThreshold: 0.3}
 
-// genEngineWithoutL9 is the default engine minus this lane's recognizers: the
+// genEngineWithoutL9 is the default engine minus the UUID and GEO recognizers: the
 // baseline every coverage check compares against.
 func genEngineWithoutL9() *analyzer.AnalyzerEngine {
 	e := anonde.DefaultAnalyzerEngine()
@@ -40,7 +40,7 @@ func genCovered(n int, fs []analyzer.RecognizerResult) []bool {
 }
 
 // genAssertNoCoverageLoss fails if the default engine leaves any byte of text
-// uncovered that the engine without L9 covered. A new recognizer may only add
+// uncovered that the engine without the UUID and GEO recognizers covered. A new recognizer may only add
 // coverage; RemoveConflicts drops a loser whole, so a badly scored new span
 // can un-redact a wider one.
 func genAssertNoCoverageLoss(t *testing.T, with, without *analyzer.AnalyzerEngine, text string, cfg analyzer.AnalysisConfig) {
@@ -56,7 +56,7 @@ func genAssertNoCoverageLoss(t *testing.T, with, without *analyzer.AnalyzerEngin
 	cw, co := genCovered(len(text), fw), genCovered(len(text), fo)
 	for i := range co {
 		if co[i] && !cw[i] {
-			t.Errorf("threshold %.2f: byte %d of %q covered without L9, uncovered with it\n with:    %+v\n without: %+v", cfg.ScoreThreshold, i, text, fw, fo)
+			t.Errorf("threshold %.2f: byte %d of %q covered without UUID/GEO, uncovered with them\n with:    %+v\n without: %+v", cfg.ScoreThreshold, i, text, fw, fo)
 			return
 		}
 	}
@@ -157,7 +157,7 @@ func TestUUIDEngine_SecretContext(t *testing.T) {
 }
 
 // TestUUIDEngine_NoCoverageLoss is the leak guard: over random UUIDs in log,
-// URL, JSON, email and prose templates, the engine with L9 covers every byte
+// URL, JSON, email and prose templates, the engine with the UUID and GEO recognizers covers every byte
 // the engine without it covered, at the server threshold and, for these
 // templates, at zero. Below the server threshold the guarantee is not
 // general: a span scored under 0.30 that overlaps a UUID loses to it (see

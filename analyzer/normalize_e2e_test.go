@@ -189,7 +189,7 @@ func TestNormalizeE2E_AnonymizeLeavesNoFragment(t *testing.T) {
 // starts with "＋" or "（" after a space or a Han character, where the
 // between-letters-or-digits rule keeps the symbol full-width and no phone
 // pattern matches. Lead symbols fold before a digit and "）" after one
-// (orchestrator-approved deviation from Presidio, 2026-12-21).
+// (a deliberate deviation from Presidio).
 func TestNormalizeE2E_FullWidthPhoneLedBySymbol(t *testing.T) {
 	cases := []struct {
 		name, prefix, pii, suffix, lang string

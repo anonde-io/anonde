@@ -101,9 +101,9 @@ var validatedStructuredRecognizers = map[string]bool{
 	"USNPIRecognizer": true,
 	"USDEARecognizer": true,
 	"USMBIRecognizer": true,
-	// Presidio-parity recognizers. Each emits a finding only when its check
-	// passes (re-checked at integration; the guard test also proves that a
-	// broken check digit yields no finding): Rentenversicherungsnummer,
+	// Recognizers added for Presidio parity. Each emits a finding only when
+	// its check passes (the guard test proves that a broken check digit
+	// yields no finding): Rentenversicherungsnummer,
 	// KVNR and LANR check digits; the ABA routing checksum; Luhn for CA_SIN,
 	// the Swedish numbers and ZA_ID (with date and citizenship) and the ZA
 	// income tax number; the TCKN digits 10 and 11; the Thai TNIN mod 11;
@@ -544,7 +544,7 @@ func shouldReplace(kept, candidate RecognizerResult) bool {
 	// Detect-only types never displace another finding. UUID's default
 	// operator is Keep, so a UUID that won an overlap would leave the bytes
 	// it took from a redacting finding in clear text; GEO_COORDINATES scores
-	// at the server threshold and must not win either (decisions log, L9).
+	// at the server threshold and must not win either.
 	// The UUID or GEO finding keeps whatever the other finding does not
 	// cover, through the coverage rule in RemoveConflicts.
 	if neverEvicts(candidate) != neverEvicts(kept) {

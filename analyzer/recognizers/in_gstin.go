@@ -17,7 +17,7 @@ import "regexp"
 // algorithm is python-stdnum's (stdnum/in_/gstin.py), which we cross-checked
 // against it. Presidio's in_gstin_recognizer.py checks the structure only,
 // not the check character. Because no issuing-authority text was reachable
-// (PLAN §1.9) the recognizer is context-gated; GSTINs are printed next to a
+// the recognizer is context-gated; GSTINs are printed next to a
 // "GSTIN" label on invoices, so the gate costs little recall.
 //
 // State codes accepted: 01-38 (38 is Ladakh, created in 2020 after

@@ -9,7 +9,7 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// ParityUKUS returns the recognizers lane L6 adds to the default engine.
+// ParityUKUS returns the UK and US recognizers added for Presidio parity.
 // anonde.go's patternRecognizers() appends its output, so every engine
 // constructor (patterns-only and the -tags ner variants) picks them up
 // without another edit to anonde.go.
@@ -39,7 +39,7 @@ func ParityUKUS() []analyzer.EntityRecognizer {
 // every hard-gated recognizer in the package sees the same neighbourhood.
 const ukusCueWindow = 48
 
-// ukusPattern is one surface of an L6 recognizer.
+// ukusPattern is one surface of a UK or US recognizer.
 //
 // Scores sit on the 0.05 grid on purpose: the bench's silent-fallback canary
 // counts any off-grid score as NER output, so a pattern score such as 0.81
@@ -68,7 +68,7 @@ type ukusPattern struct {
 	chain bool
 }
 
-// ukusRecognizer is the shared engine for the L6 recognizers. It runs every
+// ukusRecognizer is the shared engine for the UK and US recognizers. It runs every
 // pattern, drops matches that overlap a URL or are fragments of longer
 // tokens, applies the optional validators and the per-pattern cue gate, and
 // keeps the highest score per span.

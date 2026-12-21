@@ -69,7 +69,7 @@ func TestValidatedStructuredAllowlist_NamesMatchConstructors(t *testing.T) {
 	}
 }
 
-// validatedParityCase is one Presidio-parity recognizer on the allowlist,
+// validatedParityCase is one recognizer added for Presidio parity on the allowlist,
 // with a carrier text that holds a synthetic value of its format. The value
 // is written with '?' at its check positions; filling them over alphabet
 // must give exactly one value the recognizer reports.
@@ -105,7 +105,7 @@ func validatedParityCases() []validatedParityCase {
 }
 
 // TestValidatedStructuredAllowlist_ParityRecognizersDropOnCheckFailure proves
-// the membership rule for every recognizer the Presidio-parity lanes added to
+// the membership rule for every recognizer added for Presidio parity to
 // the allowlist: a finding exists only for a value that passes the check.
 // For each one, every fill of the check positions is run through the
 // recognizer; exactly one fill is reported, and no other fill yields a

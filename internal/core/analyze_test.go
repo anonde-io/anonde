@@ -661,7 +661,7 @@ func TestListEntities_ReadsLiveRegistry(t *testing.T) {
 
 // TestListEntities_DefaultEngineCoversEveryRegisteredType checks the real
 // pattern registry end to end: every type any registered recognizer
-// declares is listed, so a recognizer a later lane adds appears without
+// declares is listed, so a recognizer added later appears without
 // touching this code.
 func TestListEntities_DefaultEngineCoversEveryRegisteredType(t *testing.T) {
 	eng := anonde.DefaultAnalyzerEngine()

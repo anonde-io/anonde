@@ -257,7 +257,7 @@ func (r *DEClinicalIDRecognizer) Analyze(_ context.Context, text string, _ []str
 	// "LANR: 030-1234567 89"), and an ID over it would make the conflict
 	// resolver drop the phone number. A full-shape value is a number on its
 	// own and is kept ("KVNR: Q482073155 2 Kinder"). A value inside a URL
-	// ("?kvnr=…", "#…") is skipped as the L5 recognizers skip it
+	// ("?kvnr=…", "#…") is skipped as the German ID recognizers skip it
 	// (deIDsURLs): URLRecognizer covers the whole URL, and a higher-scored ID
 	// inside it would make the conflict resolver drop the URL.
 	var labelURLs deIDsURLIndex

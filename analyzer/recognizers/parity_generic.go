@@ -2,7 +2,8 @@ package recognizers
 
 import "github.com/anonde-io/anonde/analyzer"
 
-// ParityGeneric returns the recognizers lane L9 adds to the default engine.
+// ParityGeneric returns the language-independent recognizers added for
+// Presidio parity.
 // anonde.go's patternRecognizers() appends its output, so every engine
 // constructor (patterns-only and the -tags ner variants) picks them up
 // without another edit to anonde.go.

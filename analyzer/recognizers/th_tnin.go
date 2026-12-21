@@ -16,7 +16,7 @@ import "regexp"
 // algorithm in a form we could reach; the formula and the province ranges
 // are the ones Presidio's th_tnin_recognizer.py implements (citing the Thai
 // Wikipedia article and ISO 3166-2:TH). Because no issuing-authority text
-// was reachable (PLAN §1.9) the recognizer is context-gated.
+// was reachable the recognizer is context-gated.
 //
 // Surfaces: thirteen bare digits, and the 1-4-5-2-1 grouping printed on the
 // ID card ("1 2345 67890 12 3", also with hyphens). The province rule is

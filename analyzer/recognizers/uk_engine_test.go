@@ -9,7 +9,7 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// Engine-level tests for the lane-L6 recognizers: they run the real default
+// Engine-level tests for the UK and US recognizers: they run the real default
 // pattern engine (anonde.DefaultAnalyzerEngine, no NER) with conflict
 // resolution on, so they prove both that the recognizers are registered and
 // which finding survives an overlap. No test relies on an exact tie (same
@@ -60,7 +60,7 @@ func ukusExpectWinner(t *testing.T, text, lang, want, entity string) {
 }
 
 // ukusExpectCovered asserts that one surviving finding covers all of want,
-// whatever its type. For overlaps whose winner belongs to another lane's
+// whatever its type. For overlaps whose winner is another set's
 // recognizer, only the leak outcome is pinned.
 func ukusExpectCovered(t *testing.T, text, lang, want string) {
 	t.Helper()
@@ -122,7 +122,7 @@ func ukusDescribe(text string, out []analyzer.RecognizerResult) string {
 	return b.String()
 }
 
-// ukusL6Entities are the entity types lane L6 introduces (POSTAL_CODE is
+// ukusL6Entities are the entity types the UK and US recognizers introduce (POSTAL_CODE is
 // shared, so negative tests check it separately).
 var ukusL6Entities = []string{
 	"UK_VEHICLE_REGISTRATION", "UK_PASSPORT", "UK_DRIVING_LICENCE", "ABA_ROUTING_NUMBER",
@@ -166,7 +166,7 @@ func TestUKUSEngine_UK(t *testing.T) {
 	// phone finding, which must cover the country code too.
 	ukusExpectWinner(t, "Passport: 512730468 - Telephone: +999 123456789", "en", "+999 123456789", "PHONE_NUMBER")
 
-	// An L6 value inside a URL, even a wrapped one, leaves the whole URL to
+	// A UK or US value inside a URL, even a wrapped one, leaves the whole URL to
 	// URLRecognizer.
 	ukusExpectWinner(t, "Passport scan (www.example.com/p?id=123456789)", "en",
 		"www.example.com/p?id=123456789", "URL")
@@ -190,7 +190,7 @@ func TestUKUSEngine_UK(t *testing.T) {
 }
 
 // TestUKUSEngine_Negatives runs everyday numbers that sit next to the cue
-// words through the engine: none may surface as an L6 type.
+// words through the engine: none may surface as a UK or US type.
 func TestUKUSEngine_Negatives(t *testing.T) {
 	en := []string{
 		"Call the claims line at 212-555-0143 or +44 20 7946 0958.",
