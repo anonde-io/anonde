@@ -21,10 +21,11 @@ make run-ner-pdf        # host needs pdftoppm (poppler) and tesseract on PATH
 ```
 
 `make run-ner-pdf` is the full developer suite: text/JSON/PDF anonymize,
-reveal, and `/metrics`. There's no separate CLI binary any more; the
-server is the only surface and all the legacy CLI knobs (mode, dpi,
-box-padding, entities, score-threshold, etc.) bind from URL query
-parameters on `POST /v1/anonymizations/pdf` (see §3).
+reveal, and `/metrics`. The old PDF CLI is gone: all its knobs (mode,
+dpi, box-padding, entities, score-threshold, etc.) bind from URL query
+parameters on `POST /v1/anonymizations/pdf` (see §3). To scan files
+offline, for example in CI, use `anonde-scan`: `make build-scan` builds
+it to `bin/anonde-scan` ([CLI.md](CLI.md)).
 
 ### Docker (one container, everything wired)
 

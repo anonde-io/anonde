@@ -170,13 +170,28 @@ community-maintained project at `data-privacy-stack/presidio`.
 - **`anonde-scan`, a PII scanner for files and CI.** Scans files,
   directories or standard input offline with the patterns engine and
   fails the run on findings. Output as text, JSON, GitHub annotations or
-  SARIF; exit codes `0` clean, `1` findings, `2` bad arguments, `3`
-  incomplete scan. `--config` loads a recognizer config file. Build with
-  `make build-scan`. See `docs/CLI.md`.
+  SARIF; exit codes `0` clean, `1` findings, `2` bad arguments or a
+  missing or invalid `--config` file, `3` incomplete scan. `--config` loads a
+  recognizer config file in the server's format, and its custom entity
+  types work with `--entities` and `--list-entities`.
+  `make build-scan` builds it to `bin/anonde-scan` with
+  `CGO_ENABLED=0`. See `docs/CLI.md`.
 - **Helm chart** in `deploy/helm/anonde` for either image, with a
   memory plan derived from the concurrency cap, body cap and pool size,
   probes, optional bbolt persistence, a metrics Service and
-  `recognizersConfig`. `make helm-lint` lints and renders it.
+  `recognizersConfig`. `make helm-lint` lints and renders it with its
+  defaults and every `ci/*.yaml` values file, and checks that four value
+  sets the chart must refuse fail with their own error; without `helm`
+  installed it prints that it skipped and exits 0.
+- **Metrics.** The gauge `anonde_config_recognizers` reports how many
+  recognizers the `ANONDE_RECOGNIZERS_CONFIG` file added (0 without
+  one); `anonde_custom_recognizers` still reports the size of the whole
+  recognizer registry. The `operation` label gains `analyze`,
+  `list_entities`, `presidio_analyze`, `presidio_anonymize` and
+  `presidio_deanonymize`. Findings of `/presidio/analyze` ad-hoc
+  recognizers are recorded as entity type `CUSTOM`, recognizer
+  `PresidioAdHocRecognizer`, so a request cannot create new label
+  values.
 
 ### Changed
 

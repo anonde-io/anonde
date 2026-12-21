@@ -212,9 +212,12 @@ Each pod has its own vault, so a reveal has to reach the pod that minted
 the token; with more than one replica the Service defaults to
 `sessionAffinity: ClientIP`.
 
-`make helm-lint` runs `helm lint` and `helm template` over the chart's
-`ci/*.yaml` values files; it skips with a message when `helm` is not
-installed.
+`make helm-lint` runs `helm lint` and `helm template` on the chart with
+its defaults and with each `ci/*.yaml` values file, then renders four
+value sets the chart must refuse and checks that each fails with its own
+error message. Without `helm` it prints
+`helm-lint: SKIPPED: 'helm' is not installed ...` and exits 0; it never
+installs helm. `HELM=/path/to/helm make helm-lint` picks another binary.
 
 ## PDF + OCR
 

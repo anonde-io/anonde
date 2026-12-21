@@ -83,7 +83,14 @@ Day-to-day dev targets live in the top-level [`Makefile`](Makefile);
 - `make ci` — what CI runs (`go vet ./...` + `go test ./...`).
 - `make proto` — regenerate `gen/` after editing anything under `proto/`.
   `proto/anonde/v1/anonde.proto` is the single source of truth; never
-  edit `gen/` by hand. `make tools` installs the protoc-gen-* plugins.
+  edit `gen/` by hand. `make tools` installs the protoc-gen-* plugins;
+  `make proto` runs the `buf` in `$(go env GOPATH)/bin`, else the one on
+  `PATH`.
+- `make build-scan` — build `anonde-scan` to `bin/anonde-scan`
+  (`CGO_ENABLED=0`).
+- `make helm-lint` — `helm lint` + `helm template` on the chart (defaults,
+  every `ci/*.yaml`, four must-fail value sets); prints SKIPPED and exits
+  0 when `helm` is not installed.
 - `make run` / `make run-ner` — start the server on `:8081` locally.
 - `make docker-build` / `make docker-run` + `make smoke` — round-trip
   ingest → reveal → delete against the running container.
