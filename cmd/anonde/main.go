@@ -1097,8 +1097,9 @@ func glinerLabelSetFromEnv() ([]string, map[string]string) {
 // saturated text this is invisible, but on lower-confidence multilingual
 // legal / clinical corpora it pushes a band of true spans below the
 // 0.40 threshold and leaks PII. Memory-constrained deployments that
-// need to keep the image small (~530 MB instead of ~770 MB) can opt
-// back into INT8 with GLINER_QUANT=int8 and accept the recall cost.
+// need a smaller model (the INT8 ONNX file is a fraction of the FP32 one)
+// can opt back into INT8 with GLINER_QUANT=int8 and accept the recall
+// cost.
 // See bench/probes/fp32_vs_int8/REPORT.md.
 func glinerOnnxFileFromEnv(modelName string) string {
 	// Explicit path wins outright.
@@ -1119,7 +1120,7 @@ func glinerOnnxFileFromEnv(modelName string) string {
 		// FP32 is the production default: the matrix proved INT8
 		// uniformly depresses recall vs full precision (Σ ALL leak
 		// 20.7% FP32 vs 26.6% INT8 across 30 corpora × 5 languages).
-		// The image grows from ~530 MB to ~770 MB; small price for
+		// The FP32 file makes the image larger; small price for a
 		// 6pp better leak rate.
 		return "onnx/model.onnx"
 	case "int8", "quint8", "quantized":

@@ -173,7 +173,7 @@ docker-build: ## Build the patterns-only image ($(IMAGE):patterns)
 	docker build -f Dockerfile.anonde -t $(IMAGE):patterns .
 
 .PHONY: docker-build-ner
-docker-build-ner: ## Build the NER image (~1.13 GB, $(IMAGE):ner, GLiNER base + YOLOS sig + tesseract + poppler)
+docker-build-ner: ## Build the NER image ($(IMAGE):ner; the published 0.2.0 image is 1.19 GB compressed; GLiNER base + YOLOS sig + tesseract + poppler)
 	docker build -f Dockerfile.anonde-ner -t $(IMAGE):ner .
 
 .PHONY: docker-run
