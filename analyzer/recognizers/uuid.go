@@ -41,30 +41,23 @@ import (
 // genUUIDScore is the fixed score of every UUID finding: 0.30, the server's
 // default threshold (the threshold filter keeps scores >= the threshold).
 //
-// RemoveConflicts keeps the higher score when spans overlap and drops the
-// loser whole; on an exact tie the span sorted first (earlier start, then
-// longer) stays. A UUID often sits inside or next to another finding: a URL
-// (URLRecognizer, 0.6), an email local part (1.0), a SECRET value, a model
-// span (GLiNER URL / ID / PERSON). If the UUID outscored such a span it would
-// replace it and leave the rest of it in clear text, a leak the engine did not
-// have before this recognizer existed. At the threshold itself, every other
-// span that passes the threshold scores at least as much, so the UUID never
-// replaces one; it only covers bytes nothing else claims. That includes
-// GLiNER's per-class floors (ID and ORGANIZATION 0.30, PERSON 0.22), which a
-// higher score would not clear.
+// A UUID often sits inside or next to another finding: a URL (URLRecognizer,
+// 0.6), an email local part (1.0), a SECRET value, a model span (GLiNER URL /
+// ID / PERSON). The server leaves UUIDs verbatim by default, so a UUID must
+// never take bytes such a span covers. RemoveConflicts never lets a UUID
+// displace an overlapping finding, at any score, and gives it only the bytes
+// no other finding covers. The score adds a second guard: at the threshold
+// itself every other span that passes the threshold scores at least as much,
+// including GLiNER's per-class floors (ID and ORGANIZATION 0.30, PERSON
+// 0.22), which a higher score would not clear.
 //
-// Limits: a caller whose threshold is above 0.30 gets no UUID findings, and
-// with a threshold below 0.30 (the library default is 0) a UUID can still
-// replace a lower-scored span that overlaps it. A rule in RemoveConflicts
-// that never lets a UUID span evict an overlapping finding would close both;
-// the score cannot.
+// Limit: a caller whose threshold is above 0.30 gets no UUID findings.
 //
-// The cost: a pattern sub-span that fires inside a UUID with a higher score
-// (IN_PASSPORT / IN_VEHICLE_REGISTRATION 0.5, US_DRIVER_LICENSE 0.6, a
-// boosted US_BANK_NUMBER, IN_AADHAAR 1.0, or a PHONE_NUMBER that starts on a
-// "+02" timezone offset just before the UUID) evicts it, and the rest of
-// that UUID stays as visible as it was before this recognizer.
-// TestUUIDEngine_NoCoverageLoss pins that trade.
+// A pattern sub-span that fires inside a UUID (IN_PASSPORT /
+// IN_VEHICLE_REGISTRATION 0.5, US_DRIVER_LICENSE 0.6, a boosted
+// US_BANK_NUMBER, IN_AADHAAR 1.0, or a PHONE_NUMBER that starts on a "+02"
+// timezone offset just before the UUID) takes its own bytes, and the UUID is
+// reported for the rest. TestUUIDEngine_NoCoverageLoss pins that trade.
 //
 // No context words means no boost, so the score never moves and the winner
 // of an overlap is decided by this constant alone. No other pattern

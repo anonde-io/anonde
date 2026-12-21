@@ -62,8 +62,9 @@ var ukusPostcodeCues = []string{
 // languages the postcode does not evict a wider NER span at or above that
 // threshold. Two limits: in English the engine boost lifts it to 0.75,
 // because USZipRecognizer supplies context keywords for POSTAL_CODE, and a
-// wider span scored below 0.4 can still lose to it. Preventing that needs a
-// containment rule in RemoveConflicts.
+// wider span scored below 0.4 can still lose to it. Either way the wider span
+// keeps its other bytes under its own type; only the postcode's bytes are
+// labelled POSTAL_CODE.
 func NewUKPostcodeRecognizer() *ukusRecognizer {
 	return &ukusRecognizer{
 		name:      "UKPostcodeRecognizer",

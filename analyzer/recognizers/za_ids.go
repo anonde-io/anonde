@@ -34,8 +34,9 @@ import (
 //
 // Always on, score 1.0. A bare Luhn-valid 13-digit run is also a 1.0
 // CREDIT_CARD finding (credit_card.go scores any Luhn-valid 13-19 digit run
-// 1.0), so on a bare ZA ID the two tie exactly and the engine's unstable sort
-// picks the label; the span is identical either way, so nothing leaks. The
+// 1.0), so on a bare ZA ID the two tie exactly. SortResults puts a validated
+// recognizer first on such a tie, so the label is ZA_ID_NUMBER; the span is
+// identical either way, so nothing leaks. The
 // printed "YYMMDD SSSS CAZ" grouping is new coverage that CREDIT_CARD does
 // not match.
 func NewZAIDNumberRecognizer() analyzer.EntityRecognizer {

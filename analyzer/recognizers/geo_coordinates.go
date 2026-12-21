@@ -93,18 +93,16 @@ import (
 // default threshold, for the reasons given at genUUIDScore.
 //
 // GLiNER often labels a coordinate pair as LOCATION, either the whole pair
-// (sometimes with the bracket before it) or each number as its own span. A
-// geo score above the first number's span but below the second's would beat
-// the first, then lose to the second, and leave the first number in clear
-// text; a geo score above a wider span would drop the part of it outside the
-// pair. TestGeo_LosesToNERSpans replays both. URL (0.6, a maps link with
-// ?q=lat,lon) is above it too.
+// (sometimes with the bracket before it) or each number as its own span.
+// RemoveConflicts never lets a geo finding displace an overlapping one, at any
+// score, and gives it only the bytes no other finding covers, so those NER
+// spans keep their own type; TestGeo_LosesToNERSpans replays both shapes. URL
+// (0.6, a maps link with ?q=lat,lon) is above it too.
 //
-// The cost: a higher-scoring pattern sub-span inside the pair evicts the geo
-// finding, and the rest of the pair stays as visible as it was without this
-// recognizer. The common case is USZipRecognizer (POSTAL_CODE, 0.55) on a
-// five-digit fraction such as the "61982" in "8.61982"
-// (TestGeoEngine_ZipInFraction).
+// A higher-scoring pattern sub-span inside the pair takes its own bytes, and
+// the geo finding is reported for the rest of the pair. The common case is
+// USZipRecognizer (POSTAL_CODE, 0.55) on a five-digit fraction such as the
+// "61982" in "8.61982" (TestGeoEngine_ZipInFraction).
 //
 // No context words are registered for the engine's boost, so the score never
 // moves; the bare-pair context words are a hard gate inside this recognizer.

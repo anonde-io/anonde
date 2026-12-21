@@ -22,9 +22,10 @@ import (
 //     emitted only when one of its context words sits within
 //     deIDsContextWindow bytes of the span.
 //
-// Scores, chosen so that the winner of every overlap the tests pin is
-// deterministic (SortResults is unstable, so exact ties of span, score and
-// length must never decide a type):
+// Scores, chosen so that the winner of every overlap the tests pin is decided
+// by score (an exact tie of span, score and length falls to SortResults'
+// tie-break on entity type and recognizer name, which says nothing about
+// which type is right):
 //
 //   - deIDsScoreValidated (1.0): checksum passed. Beats the generic ID
 //     (DEClinicalIDRecognizer, 0.75-0.90) on the same value.

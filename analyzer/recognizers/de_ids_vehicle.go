@@ -32,10 +32,9 @@ import (
 // One-letter districts with a hyphen ("B-XY 98E") after a capitalised word:
 // DEAnomalyRecognizer (de_anomaly.go) reads "Erika Mustermann B-" as one
 // PERSON span, because "B-" fits its name-token pattern. A plate span starting
-// at "B" would overlap that span from inside, and the conflict resolver would
-// drop the whole PERSON span for the higher-scoring plate, leaving the name
-// visible. In that position the span starts after the hyphen ("XY 98E"), so
-// the two spans meet without overlapping. The exception is a run made only of
+// at "B" would overlap that span from inside and take "B-" from it. In that
+// position the span starts after the hyphen ("XY 98E"), so the two spans meet
+// without overlapping and each keeps its own bytes. The exception is a run made only of
 // context words ("Kennzeichen B-XY 98E"): no name to lose there, so the plate
 // keeps its full span. See deIDsKFZStart.
 

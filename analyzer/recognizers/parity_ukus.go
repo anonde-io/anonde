@@ -373,14 +373,12 @@ func ukusSplitKeys(w string) string {
 //   - for a span that starts with a digit, one or two blanks after a short
 //     number group ("+999 123456789", "0099 123456789", "(0) 123456789").
 //
-// RemoveConflicts lets a higher-scoring span replace an overlapping one
-// outright, and a same-start shorter span with a higher score sorts first and
-// wins. Either way the longer span's overhang ("+999 ", "-01") would go
-// unredacted if this fragment won. Dropping the fragment leaves the token to
-// the recognizer that matched all of it (phone, URL, DEClinicalID). This
-// covers the token shapes above only: a wider, lower-scored span of any other
-// shape (an NER span, say) can still be evicted by a contained, higher-scored
-// match; only a containment rule in RemoveConflicts can prevent that.
+// RemoveConflicts lets a higher-scoring span win an overlap, and a same-start
+// shorter span with a higher score sorts first and wins. The longer span's
+// overhang ("+999 ", "-01") stays covered under its own type, but the token
+// is then reported as two findings of two types, a UK or US ID inside a phone
+// number or URL. Dropping the fragment leaves the token whole to the
+// recognizer that matched all of it (phone, URL, DEClinicalID).
 func ukusFragment(text string, s, e int) bool {
 	if s > 0 {
 		c := text[s-1]

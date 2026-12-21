@@ -203,15 +203,14 @@ func (r *intlbTieredRecognizer) Analyze(ctx context.Context, text string, entiti
 	return out, nil
 }
 
-// intlbGuarded wraps every recognizer this lane registers and drops each of
-// its findings that is only part of a longer token. The engine's
-// RemoveConflicts keeps or drops a finding whole, so a lane finding that
-// outscores a longer, overlapping finding from another recognizer would evict
-// it and expose the rest of that span: "+234 " and " 4567" around a nine-digit
-// TIN read inside the phone number "+234 803 123 4567", or "https://…/" in
-// front of an ID at the end of a URL path. Only the wrapped recognizer's own
-// findings are dropped, so the guard can never remove coverage the engine had
-// without this lane.
+// intlbGuarded wraps every recognizer of this file and drops each of its
+// findings that is only part of a longer token. A finding that outscores a
+// longer, overlapping finding from another recognizer takes the type of the
+// bytes it covers; RemoveConflicts keeps the rest of the longer span covered,
+// but the token is then reported as two findings of two types: a nine-digit
+// TIN read inside the phone number "+234 803 123 4567", or an ID at the end of
+// a URL path. Only the wrapped recognizer's own findings are dropped, so the
+// guard can never remove coverage the engine had without these recognizers.
 type intlbGuarded struct{ analyzer.EntityRecognizer }
 
 // ContextKeywords forwards the wrapped recognizer's keywords (nil when it
