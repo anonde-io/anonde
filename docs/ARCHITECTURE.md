@@ -23,11 +23,11 @@ The detection bias is **recall > precision**: anonde would rather over-tokenise 
 0. Strip ANSI escapes, then **normalize** the text: remove zero-width characters (U+200B, U+2060, U+FEFF, the soft hyphen, …) and fold full-width letters and digits, and full-width symbols inside identifiers, to ASCII. An e-mail split by a zero-width space or an IBAN typed with a full-width input method then matches the ordinary patterns. There is no NFKC; the rules are in [`analyzer/normalize.go`](../analyzer/normalize.go). `AnalysisConfig.DisableTextNormalization` turns it off; on the server, `ANONDE_TEXT_NORMALIZATION=off` turns it off for every surface that analyzes text ([DEPLOYMENT.md](DEPLOYMENT.md#detection-both-variants)).
 1. Keep the recognizers for the request's language and entity set; drop NER ones under `DisableNER`.
 2. Run them concurrently on the normalized text.
-3. Raise scores for context words, add `AnalysisConfig.DenyList` findings (overlapping or touching hits joined into one span), drop allow-listed ones, apply the score threshold.
+3. Raise scores for context words, drop allow-listed findings, add `AnalysisConfig.DenyList` findings (hits that overlap or touch, of one term or several, joined into one span; a term also on the allow list is not searched), apply the score threshold.
 4. Resolve overlaps (next section).
 5. Map every offset back through normalization and ANSI stripping to the caller's bytes.
 
-When normalization changed the text, the pattern recognizers also run on the un-normalized text, and a **shadow pass** puts those findings (plus the NER findings, mapped back) through steps 3 and 4 as if normalization did not exist. Anything the shadow result covers that the main result does not is added back; as in conflict resolution, a `UUID` or `GEO_COORDINATES` finding only gets back bytes that no other finding covers. Normalization can therefore only add coverage, never remove it.
+When normalization changed the text, the pattern recognizers also run on the un-normalized text, and a **shadow pass** puts those findings (plus the NER findings, mapped back) through steps 3 and 4 as if normalization did not exist. Anything the shadow result covers that the main result does not is added back. As in conflict resolution, a `UUID` or `GEO_COORDINATES` finding does not count as coverage: a kept one gives way to the shadow findings under it, and one from the shadow pass only gets back bytes that no other finding covers. Normalization can therefore only add coverage, never remove it.
 
 ## Directory layout
 

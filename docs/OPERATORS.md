@@ -138,12 +138,13 @@ in clear. Examples are in
 The Go library's `analyzer.AnalysisConfig.DenyList` matches the same way
 (every case-insensitive occurrence, overlapping ones included) and reports
 `DENY_LIST` findings at score 1.0. While it scans, hits that overlap or
-touch are joined into one span, so the covered bytes are the same and
-memory grows with the number of separate spans, not with the number of
-hits. It has no hit limit, because a limit would leave the hits past it in
-clear. A term that is also on `AnalysisConfig.AllowList` is not searched
-(a term in both lists is not redacted, as on the server), and a joined
-span is never dropped by the allow list.
+touch, of one term or of several, are joined into one finding over their
+union, so the covered bytes are the same and memory grows with the number
+of separate spans, not with the number of hits. It has no hit limit,
+because a limit would leave the hits past it in clear. The allow list runs
+first: a term that is also on `AnalysisConfig.AllowList` is not searched
+(a term in both lists is not redacted, as on the server), and a deny-list
+finding is never dropped by the allow list.
 
 ## UUIDs are detect-only on the server
 

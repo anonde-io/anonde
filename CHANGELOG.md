@@ -212,7 +212,10 @@ community-maintained project at `data-privacy-stack/presidio`.
   a fixed order (start, score, length, validated recognizer, entity
   type, recognizer name), so the same input always gives the same
   labels. The engine, `anonymizer.Anonymize`, `anonde-scan` and
-  `/presidio/analyze` all resolve overlaps this way. Go library:
+  `/presidio/analyze` all resolve overlaps this way; where
+  `/presidio/analyze` merges a request's ad-hoc results with the
+  engine's, only a leftover part that is all white space is dropped.
+  Go library:
   `analyzer.SortResults` is now a stable sort with that order;
   `RemoveConflicts` has no text, so it returns every leftover part,
   and the new `RemoveConflictsInText` /
@@ -221,15 +224,17 @@ community-maintained project at `data-privacy-stack/presidio`.
 - **Go library: `AnalysisConfig.DenyList` reports overlapping
   occurrences and joins them.** Every case-insensitive occurrence of a
   term is covered, overlapping ones included (`aa` in `aaa` used to
-  leave the last `a` in clear), and hits that overlap or touch are
-  joined into one `DENY_LIST` span while the text is scanned, so memory
-  grows with the number of separate spans, not with the number of hits.
-  There is no hit limit, since a limit would leave the hits past it in
-  clear. A term that is also on `AnalysisConfig.AllowList` is not
-  searched, so a term on both lists is not redacted, as with the
-  server's request lists; a joined span is never dropped by the allow
-  list. The server's request `deny_list` is unchanged: over 100,000
-  matches, the request is rejected.
+  leave the last `a` in clear), and hits that overlap or touch, of one
+  term or of several, are joined into one `DENY_LIST` finding over their
+  union while the text is scanned, so memory grows with the number of
+  separate spans, not with the number of hits. There is no hit limit,
+  since a limit would leave the hits past it in clear. The allow list
+  now runs before the deny-list scan: a term that is also on
+  `AnalysisConfig.AllowList` is not searched, so a term on both lists is
+  not redacted, as with the server's request lists, and a deny-list
+  finding is never dropped by the allow list. The server's request
+  `deny_list` is unchanged: over 100,000 matches, the request is
+  rejected.
 
 ### Fixed
 
