@@ -173,7 +173,8 @@ UUIDs after all:
   UUIDs in the same document stay verbatim, and a deny term outside every
   UUID leaves them all detect-only.
 
-The rule belongs to those three endpoints only:
+The rule belongs to `/v1/anonymizations`, `/v1/synthesize` and the proxy
+only:
 
 - `POST /v1/anonymizations/pdf` redacts UUIDs like any other finding.
 - `POST /presidio/anonymize` applies the operators the caller sends, as

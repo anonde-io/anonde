@@ -210,8 +210,11 @@ community-maintained project at `data-privacy-stack/presidio`.
   leaves the rest of that span in clear. Results can therefore hold
   several findings where one wider finding used to be. A leftover part
   with no letter or digit (a lone space, line break or `.`) is not
-  reported, so it is not replaced by a token of its own and a line
-  break left between two findings stays in the text. Ties between overlapping findings are now broken by
+  reported, so it is not replaced by a token of its own, and a line
+  break left between two findings of different types stays in the
+  text. (Two findings of the same type that only white space separates,
+  line breaks included, are still joined into one token, as before.)
+  Ties between overlapping findings are now broken by
   a fixed order (start, score, length, validated recognizer, entity
   type, recognizer name), so the same input always gives the same
   labels. The engine, `anonymizer.Anonymize`, `anonde-scan` and

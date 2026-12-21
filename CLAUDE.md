@@ -46,7 +46,7 @@ state.
 ## Production deployment shape
 
 - Two image variants ship from the repo:
-  - `Dockerfile.anonde` → patterns-only (~12 MB compressed)
+  - `Dockerfile.anonde` → patterns-only (12.4 MB compressed, published 0.2.0)
   - `Dockerfile.anonde-ner` → GLiNER PII baked in (1.19 GB compressed,
     CGO_ENABLED=1, debian:bookworm-slim runtime, libonnxruntime 1.26.0
     from NuGet with a pinned SHA256 at `/lib/libonnxruntime.so.1`)
