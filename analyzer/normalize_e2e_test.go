@@ -215,6 +215,30 @@ func TestNormalizeE2E_FullWidthPhoneLedBySymbol(t *testing.T) {
 	}
 }
 
+// TestNormalizeE2E_LeadSymbolsInProseAreNotPhones: full-width brackets and
+// colons before digits in Japanese prose fold, but must not turn notes,
+// times, amounts or ratios into phone numbers.
+func TestNormalizeE2E_LeadSymbolsInProseAreNotPhones(t *testing.T) {
+	for _, text := range []string{
+		"\uFF08注\uFF09\uFF11件のみ",
+		"時刻\uFF1A\uFF11\uFF10\uFF1A\uFF13\uFF10に集合",
+		"損益\uFF08\uFF11\uFF12\uFF13\uFF0C\uFF14\uFF15\uFF16\uFF09円",
+		"第\uFF08\uFF11\uFF09項",
+		"比率\u3000\uFF11\uFF1A\uFF12",
+	} {
+		for _, removeConflicts := range []bool{false, true} {
+			res, err := anonde.DefaultAnalyzerEngine().Analyze(context.Background(), text,
+				analyzer.AnalysisConfig{Language: "ja", RemoveConflicts: removeConflicts})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if normHasEntity(res, "PHONE_NUMBER") {
+				t.Errorf("%+q (removeConflicts=%v): unexpected PHONE_NUMBER: %s", text, removeConflicts, normDescribe(text, res))
+			}
+		}
+	}
+}
+
 // TestNormalizeE2E_DisabledKeepsOldBehaviour pins the opt-out: with
 // DisableTextNormalization the five probe inputs are still missed exactly as
 // before normalization existed (a regression guard for the flag, not a
@@ -342,6 +366,9 @@ func TestNormalizeE2E_DenyListEdgeSymbols(t *testing.T) {
 		{"Order\uFF03\uFF11\uFF12\uFF13\uFF14\uFF15 shipped", "\uFF03\uFF11\uFF12\uFF13\uFF14\uFF15"},
 		{"Ref\uFF1A\uFF21\uFF22\uFF0D\uFF11\uFF12\uFF13 ok", "\uFF21\uFF22\uFF0D"},
 		{"Kunde \uFF03\uFF11\uFF12 offen", "\uFF03\uFF11\uFF12"},
+		// "！" is not a lead symbol: kept after a space, folded after a letter.
+		{"Kunde \uFF01\uFF11\uFF12 offen", "\uFF01\uFF11\uFF12"},
+		{"Code\uFF01\uFF11\uFF12 offen", "\uFF01\uFF11\uFF12"},
 	}
 	for _, tc := range cases {
 		for _, removeConflicts := range []bool{false, true} {

@@ -265,10 +265,11 @@ func TestNormalizeText_Differential(t *testing.T) {
 		"a", "Z", "4", "@", ".", " ", "-", "é", "中", "ب", "क्", "👩",
 		"\u200B", "\u00AD", "\u2060", "\u2062", "\uFEFF", "\u200C", "\u200D",
 		"\uFF14", "\uFF41", "\uFF3A", "\uFF20", "\uFF0E", "\uFF0C", "\uFF5E", "\uFF01",
+		"\uFF0B", "\uFF08", "\uFF09", "\uFF0D", "\uFF0F", "\uFF03", "\uFF3F", "\uFF1A",
 		"\uFF71", "\u3000", "\x1b", "\xff",
 	}
 	rng := rand.New(rand.NewSource(20261221))
-	for iter := 0; iter < 3000; iter++ {
+	for iter := 0; iter < 6000; iter++ {
 		var b strings.Builder
 		for n := rng.Intn(14); n >= 0; n-- {
 			b.WriteString(alphabet[rng.Intn(len(alphabet))])
@@ -287,6 +288,8 @@ func FuzzNormalizeText(f *testing.F) {
 		"jane\u200B@example.com", "jane\uFF20example.com", "4000\u200D0012\u200D3456",
 		"\uFF14\uFF10\uFF10\uFF10", "DE12\u200B3456", "a\u200D\uFF20\u200Bb", "中\u200D\uFF20b",
 		"من می\u200Cخواهم", "\xEF\xBC\u200B",
+		"Call \uFF0B\uFF14\uFF14 \uFF12\uFF10", "电话\uFF1A\uFF0B\uFF14\uFF14", "Tel. \uFF08\uFF10\uFF13\uFF10\uFF09 \uFF11",
+		"\uFF08注\uFF09\uFF11", "a\uFF09\u200D\uFF0C\u200B\uFF0Bb",
 	} {
 		f.Add(s)
 	}
@@ -407,13 +410,14 @@ func TestNormalizeTerms(t *testing.T) {
 	if got := normalizeTerms(plain); &got[0] != &plain[0] {
 		t.Fatalf("unchanged terms should be returned as is")
 	}
-	in := []string{"keep", "jane\uFF20example\uFF0Ecom", "x\u200By", "\uFF03\uFF11\uFF12", "\uFF21\uFF22\uFF0D", "ab\u200D"}
+	in := []string{"keep", "jane\uFF20example\uFF0Ecom", "x\u200By", "\uFF03\uFF11\uFF12", "\uFF01\uFF11\uFF12", "\uFF21\uFF22\uFF0D", "ab\u200D"}
 	got := normalizeTerms(in)
 	want := []string{
 		"keep",
 		"jane@example.com",
 		"xy",
 		"#12",             // a lead symbol before a digit folds on its own too
+		"\uFF0112", "!12", // leading non-lead symbol: kept alone, folded between letters in text
 		"AB\uFF0D", "AB-", // trailing symbol: kept alone, folded between letters in text
 		"ab\u200D", "ab", // trailing joiner: kept alone, removed before ASCII
 	}

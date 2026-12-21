@@ -26,7 +26,7 @@ import (
 //     NO-BREAK SPACE (byte order mark).
 //   - Folded to ASCII, always: full-width digits and letters (U+FF10..U+FF19,
 //     U+FF21..U+FF3A, U+FF41..U+FF5A).
-//   - Folded to ASCII only between letters or digits: the other full-width
+//   - Folded to ASCII between letters or digits: the other full-width
 //     ASCII forms in U+FF01..U+FF5E (＠ ． － …). A run of them is folded when
 //     the nearest visible character on each side is an ASCII or full-width
 //     letter or digit, as in an e-mail address or an ID. Full-width
@@ -55,12 +55,14 @@ import (
 //   - Presidio keeps U+200C / U+200D everywhere, which misses a card whose
 //     digits are joined by U+200D.
 //   - Presidio folds symbols only between letters or digits, which misses a
-//     full-width phone number led by "＋" or written "（０３０） …" (the
-//     before / after a letter or digit rules above). Approved as a deviation
-//     from the Presidio-parity plan on 2026-12-21. The normalized text only
-//     feeds detection and offsets map back to the original, so folding more
-//     can only change which spans are found, and the shadow pass in Analyze
-//     keeps whatever the un-normalized text yields.
+//     full-width phone number led by "＋" or written "（０３０） …". The
+//     before-a-letter-or-digit rule above was approved as a deviation from
+//     the Presidio-parity plan on 2026-12-21. The "）" after-rule goes beyond
+//     that approval and awaits ratification; without it "（０３０） １２３"
+//     still leaks. The normalized text only feeds detection and offsets map
+//     back to the original, so folding more can only change which spans are
+//     found, and the shadow pass in Analyze keeps whatever the un-normalized
+//     text yields.
 
 // normRun maps a stretch of normalized bytes back to the source text. The
 // normalized bytes [norm, norm+n) come from the source bytes
@@ -102,7 +104,7 @@ const (
 	ncRemove                      // always removed
 	ncJoiner                      // U+200C / U+200D: removed between ASCII neighbours
 	ncFullAlnum                   // full-width letter or digit: always folded
-	ncFullSymbol                  // other full-width ASCII form: folded between letters or digits
+	ncFullSymbol                  // other full-width ASCII form: folded next to letters or digits (see above)
 )
 
 func classifyNormRune(r rune) normClass {
@@ -514,7 +516,7 @@ func hasVisibleRune(s string) bool {
 // normalizeTerms normalizes allow- and deny-list entries for comparison with
 // the normalized text. A term is normalized without the text around it, so
 // a full-width symbol at its edge would be kept even where the text folds
-// it ("＃１２３４５" is "#12345" after a letter, "＃12345" after a space).
+// it ("！１２" is "!12" after a letter, "！12" after a space).
 // Each changed term therefore yields two forms: normalized on its own, and
 // normalized between ASCII digits (as if the text folded its edges). Returns
 // terms itself when no term changes.
