@@ -69,9 +69,11 @@ func TestUSProviderTaxIDRecognizer(t *testing.T) {
 		{name: "camel key", text: `"billingProviderTaxId": "12-3456789"`, want: []string{"12-3456789"}, score: 0.9},
 		{name: "cue only", text: "Federal tax ID 98-7654321", want: []string{"98-7654321"}, score: 0.6},
 
-		// Prefixes the IRS does not list.
-		{name: "prefix 00", text: "provider EIN 00-1234567"},
-		{name: "prefix 07", text: "provider EIN 07-1234567"},
+		// After a label any prefix counts: the IRS adds prefixes over time.
+		{name: "labelled prefix 07", text: "Billing provider tax ID: 07-1234567", want: []string{"07-1234567"}, score: 0.9},
+		// Without a label, prefixes the IRS does not list are dropped.
+		{name: "prefix 00", text: "federal tax id 00-1234567"},
+		{name: "prefix 07", text: "employer identification 07-1234567"},
 		{name: "prefix 89", text: "tax id 89-1234567"},
 		{name: "prefix 97", text: "tax id 97-1234567"},
 		// SSN shape and no cue.

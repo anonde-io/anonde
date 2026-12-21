@@ -34,8 +34,17 @@ func TestUKVehicleRegistrationRecognizer(t *testing.T) {
 		// is the suffix shape.
 		{name: "car model", text: "the car is a BMW 320D estate"},
 		{name: "prefix no reg cue", text: "the car A123 BCD"},
-		// Lower case and embedded tokens.
-		{name: "lower", text: "registration ab51 abc"},
+		// Any case next to a registration word; a plain vehicle word is not
+		// enough for lower case ("my gt86 and the car").
+		{name: "lower with reg cue", text: "registration ab51 abc", want: []string{"ab51 abc"}, score: 0.6},
+		{name: "lower with car only", text: "my gt86 and the car"},
+		{name: "upper with car", text: "my car GT86 ABC", want: []string{"GT86 ABC"}},
+		// Keys without separators, and French / Spanish / Italian cues.
+		{name: "caps key", text: `{"LICENSEPLATE":"AB51 ABC"}`, want: []string{"AB51 ABC"}},
+		{name: "glued key", text: `{"VEHICLEREGISTRATION": "AB51 ABC"}`, want: []string{"AB51 ABC"}},
+		{name: "French cue", text: "Immatriculation : AB51 ABC", want: []string{"AB51 ABC"}},
+		{name: "Italian cue", text: "targa AB51 ABC", want: []string{"AB51 ABC"}},
+		// Embedded tokens.
 		{name: "embedded", text: "registration XAB51 ABCX"},
 		// Neighbouring UK shapes.
 		{name: "postcode", text: "vehicle kept at EC1A 1BB"},

@@ -16,11 +16,13 @@ import (
 // span, score and length), which the resolver settles nondeterministically.
 
 // ukusEngine runs the default engine the way the server does (threshold 0.3,
-// conflicts removed).
-func ukusEngine(t *testing.T, text, lang string) []analyzer.RecognizerResult {
+// conflicts removed). entities, when given, restricts the request as the
+// Presidio-compat API does.
+func ukusEngine(t *testing.T, text, lang string, entities ...string) []analyzer.RecognizerResult {
 	t.Helper()
 	out, err := anonde.DefaultAnalyzerEngine().Analyze(context.Background(), text, analyzer.AnalysisConfig{
 		Language:        lang,
+		Entities:        entities,
 		ScoreThreshold:  0.3,
 		RemoveConflicts: true,
 	})
@@ -73,6 +75,30 @@ func ukusExpectCovered(t *testing.T, text, lang, want string) {
 		}
 	}
 	t.Errorf("%q: nothing covers %q; got %s", text, want, ukusDescribe(text, out))
+}
+
+// ukusExpectBytesCovered asserts that every byte of want is inside some
+// surviving finding (the findings together redact it).
+func ukusExpectBytesCovered(t *testing.T, text, lang, want string) {
+	t.Helper()
+	out := ukusEngine(t, text, lang)
+	s := strings.Index(text, want)
+	if s < 0 {
+		t.Fatalf("test bug: %q not in %q", want, text)
+	}
+	for i := s; i < s+len(want); i++ {
+		covered := false
+		for _, f := range out {
+			if f.Start <= i && i < f.End {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			t.Errorf("%q: byte %d (%q) of %q is not redacted; got %s", text, i, text[i], want, ukusDescribe(text, out))
+			return
+		}
+	}
 }
 
 // ukusExpectNone asserts that none of the given entity types survives.
@@ -148,6 +174,10 @@ func TestUKUSEngine_UK(t *testing.T) {
 		"www.example.co.uk/dl?n=WALKE803214JD9AB", "URL")
 	ukusExpectWinner(t, "Postal code lookup (www.example.co.uk/pc?q=SW1A1AA)", "en",
 		"www.example.co.uk/pc?q=SW1A1AA", "URL")
+	// In compact JSON urlRE runs across '","' into the next value and stops
+	// at its first blank; the licence finding covers the rest.
+	ukusExpectBytesCovered(t, `{"photo":"https://example.com/p/1","driving_licence":"WALKE 803214 JD 9AB"}`, "en",
+		"WALKE 803214 JD 9AB")
 	// A URL elsewhere in compact JSON does not switch the others off.
 	ukusExpectWinner(t, `{"reisepass":"512730468","profil":"https://example.com/u/1"}`, "de",
 		"512730468", "UK_PASSPORT")

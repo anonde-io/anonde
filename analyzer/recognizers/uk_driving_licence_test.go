@@ -16,6 +16,13 @@ func TestUKDrivingLicenceRecognizer(t *testing.T) {
 		{name: "German cue", text: "Britischer Führerschein: WALKE803214JD9AB", want: []string{"WALKE803214JD9AB"}},
 		{name: "snake key", text: `{"driver_license": "WALKE803214JD9AB"}`, want: []string{"WALKE803214JD9AB"}},
 		{name: "licence number key", text: `{"licence_number":"WALKE803214JD9AB"}`, want: []string{"WALKE803214JD9AB"}},
+		{name: "lower case", text: "Driving licence walke803214jd9ab", want: []string{"walke803214jd9ab"}},
+		{name: "caps key", text: `{"DRIVERLICENSE": "WALKE 803214 JD 9AB"}`, want: []string{"WALKE 803214 JD 9AB"}},
+		{name: "glued key", text: `{"driverslicense":"WALKE803214JD9AB"}`, want: []string{"WALKE803214JD9AB"}},
+		{name: "German abbreviation", text: "Führerscheinnr.: WALKE803214JD9AB", want: []string{"WALKE803214JD9AB"}},
+		{name: "German ASCII", text: "Fuehrerschein-Nr.: WALKE803214JD9AB", want: []string{"WALKE803214JD9AB"}},
+		{name: "French cue", text: "Permis de conduire : WALKE803214JD9AB", want: []string{"WALKE803214JD9AB"}},
+		{name: "Spanish cue", text: "Permiso de conducir británico WALKE803214JD9AB", want: []string{"WALKE803214JD9AB"}},
 
 		// Group B must be a possible birth date.
 		{name: "month 13", text: "Driving licence WALKE813214JD9AB"},
@@ -30,7 +37,8 @@ func TestUKDrivingLicenceRecognizer(t *testing.T) {
 		{name: "no cue", text: "token WALKE803214JD9AB in a log"},
 		// Wrong length / case / embedded.
 		{name: "15 chars", text: "Driving licence WALKE803214JD9A"},
-		{name: "lower case", text: "Driving licence walke803214jd9ab"},
+		// Upper-case letters inside the surname field still need the date.
+		{name: "lower month 13", text: "Driving licence walke813214jd9ab"},
 		{name: "embedded", text: "Driving licence XWALKE803214JD9AB"},
 	})
 }

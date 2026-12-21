@@ -159,8 +159,8 @@ func NewUSReferralNumberRecognizer() *ukusRecognizer {
 }
 
 // NewUSProviderTaxIDRecognizer detects provider EINs (US_PROVIDER_TAX_ID).
-// Only the EIN shape (XX-XXXXXXX) with an assigned IRS prefix, so an SSN
-// (XXX-XX-XXXX) never matches. Presidio ships this recognizer disabled;
+// Only the EIN shape (XX-XXXXXXX), so an SSN (XXX-XX-XXXX) never matches;
+// without a label, the prefix must also be one the IRS lists. Presidio ships this recognizer disabled;
 // anonde keeps it on but hard-gated: a provider label, or a tax cue nearby.
 func NewUSProviderTaxIDRecognizer() *ukusRecognizer {
 	return &ukusRecognizer{
@@ -168,9 +168,10 @@ func NewUSProviderTaxIDRecognizer() *ukusRecognizer {
 		entity:    "US_PROVIDER_TAX_ID",
 		languages: []string{"en"},
 		patterns: []ukusPattern{
+			// After a provider-tax label the label carries the precision,
+			// and the IRS adds prefixes over time, so no prefix check.
 			{re: ukusProviderTaxIDLabelledRE, group: 1, score: 0.9},
-			{re: ukusEINRE, score: 0.6, cues: ukusProviderTaxCues},
+			{re: ukusEINRE, score: 0.6, cues: ukusProviderTaxCues, valid: ukusEINPrefixValid},
 		},
-		valid: ukusEINPrefixValid,
 	}
 }

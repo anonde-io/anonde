@@ -20,7 +20,9 @@ func TestUKUSABAValid(t *testing.T) {
 	}
 	for _, tc := range []struct{ s, why string }{
 		{"019174009", "check digit off by one"},
-		{"019174018", "transposed digits"},
+		{"019174018", "one digit changed"},
+		{"019174080", "adjacent digits swapped"},
+		{"019714008", "adjacent digits swapped"},
 		{"130935731", "prefix 13 unassigned"},
 		{"458980536", "prefix 45 unassigned"},
 		{"01917400", "8 digits"},
@@ -65,6 +67,8 @@ func TestUSABARoutingRecognizer(t *testing.T) {
 		{name: "German", text: "Routingnummer 019174008", want: []string{"019174008"}},
 		{name: "snake key", text: `{"routing_number":"019174008"}`, want: []string{"019174008"}},
 		{name: "camel key", text: `routingNumber=019174008`, want: []string{"019174008"}},
+		{name: "caps key", text: `{"ROUTINGNUMBER":"019174008"}`, want: []string{"019174008"}},
+		{name: "lower key", text: `{"routingnumber":"019174008"}`, want: []string{"019174008"}},
 		{name: "two numbers", text: "routing 019174008 / 112975502", want: []string{"019174008", "112975502"}},
 
 		// The checksum alone is not enough: a cue must be near.

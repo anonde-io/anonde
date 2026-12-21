@@ -93,28 +93,62 @@ func TestUKUS_ScoresOnGrid(t *testing.T) {
 	}
 }
 
-func TestUKUS_InURL(t *testing.T) {
+func TestUKUS_ClipToURLs(t *testing.T) {
 	cases := []struct {
-		text, sub string
-		want      bool
+		name, text, sub string
+		want            string // reported text; "" = nothing left
+		inURL           bool
 	}{
-		{"see https://bank.example/routing/019174008 now", "019174008", true},
-		{"see www.example.com/a/019174008", "019174008", true},
-		// Wrapped URLs: the token is not whitespace-delimited.
-		{"Passport scan (www.example.com/p?id=123456789)", "123456789", true},
-		{"Passport upload <www.example.co.uk/track?ref=123456789>", "123456789", true},
-		{"lookup [https://example.co.uk/pc?q=SW1A1AA]", "SW1A1AA", true},
-		{"routing number 019174008 now", "019174008", false},
-		{"routing:019174008", "019174008", false},
-		// A URL elsewhere in the same whitespace-free token does not count.
-		{`{"postcode":"SW1A 1AA","profile":"https://example.com/u/1"}`, "SW1A 1AA", false},
-		{"postcode=SW1A1AA&ref=https://example.com", "SW1A1AA", false},
+		{"inside https", "see https://bank.example/routing/019174008 now", "019174008", "019174008", true},
+		{"inside www", "see www.example.com/a/019174008", "019174008", "019174008", true},
+		{"wrapped www", "Passport scan (www.example.com/p?id=123456789)", "123456789", "123456789", true},
+		{"wrapped angle", "upload <www.example.co.uk/track?ref=123456789>", "123456789", "123456789", true},
+		{"no URL", "routing number 019174008 now", "019174008", "019174008", false},
+		{"URL after", `{"postcode":"SW1A 1AA","profile":"https://example.com/u/1"}`, "SW1A 1AA", "SW1A 1AA", false},
+		{"URL after, query", "postcode=SW1A1AA&ref=https://example.com", "SW1A1AA", "SW1A1AA", false},
+		// urlRE runs across '","' and stops at the first blank of the value.
+		{"URL eats head", `{"photo":"https://example.com/p/1","dl":"WALKE 803214 JD 9AB"}`,
+			"WALKE 803214 JD 9AB", " 803214 JD 9AB", false},
+		{"URL eats all", `{"photo":"https://example.com/p/1","postcode":"SW1A1AA"}`, "SW1A1AA", "SW1A1AA", true},
 	}
 	for _, tc := range cases {
 		s := strings.Index(tc.text, tc.sub)
 		urls := urlRE.FindAllStringIndex(tc.text, -1)
-		if got := ukusOverlapsAny(urls, s, s+len(tc.sub)); got != tc.want {
-			t.Errorf("ukusOverlapsAny(urls of %q, %q) = %v, want %v", tc.text, tc.sub, got, tc.want)
+		rs, rend, in := ukusClipToURLs(tc.text, urls, s, s+len(tc.sub))
+		got := ""
+		if rs < rend {
+			got = tc.text[rs:rend]
+		}
+		if got != tc.want || in != tc.inURL {
+			t.Errorf("%s: got %q inURL=%v, want %q inURL=%v", tc.name, got, in, tc.want, tc.inURL)
+		}
+	}
+}
+
+func TestUKUS_CueMatch(t *testing.T) {
+	for _, tc := range []struct {
+		w, cue string
+		want   bool
+	}{
+		{"the passport number", "passport", true},
+		{"passportnumber", "passport", true},
+		{"passportno", "passport", true},
+		{"driverlicense", "driver license", true},
+		{"driverslicense", "drivers license", true},
+		{"licenseplate", "license plate", true},
+		{"routingnumber", "routing", true},
+		{"führerscheinnr.:", "führerschein", true},
+		{"regplate", "reg", true},
+		// Boundaries still apply.
+		{"first", "st", false},
+		{"stno1", "st", false},
+		{"passports", "passport", false}, // "passports" is its own cue
+		{"xdriverlicense", "driver license", false},
+		{"driverlicensee", "driver license", false},
+		{"passportnumberx", "passport", false},
+	} {
+		if got := ukusCueMatch(tc.w, tc.cue); got != tc.want {
+			t.Errorf("ukusCueMatch(%q, %q) = %v, want %v", tc.w, tc.cue, got, tc.want)
 		}
 	}
 }
@@ -158,6 +192,8 @@ func TestUKUS_Fragment(t *testing.T) {
 		{"Postcodes: DN55 1PT, DN55 1PU", "DN55 1PU", false},
 		{"passport 1234567 123456789", "123456789", false}, // 7-digit group is not a prefix
 		{"Nr2 123456789", "123456789", false},
+		{"Passport (exp. 2031) 123456789", "123456789", false},
+		{"Tel +49 (0) 123456789", "123456789", true},
 		{"Passport No.123456789", "123456789", false},
 		{"Passport no._123456789", "123456789", false},
 	}

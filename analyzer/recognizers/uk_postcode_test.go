@@ -26,6 +26,8 @@ func TestUKPostcodeRecognizer(t *testing.T) {
 		{name: "XML key", text: "<PostalCode>ST11 9FJ</PostalCode>", want: []string{"ST11 9FJ"}},
 		{name: "snake key", text: `"Postal_Code": "BN8 4SU"`, want: []string{"BN8 4SU"}},
 		{name: "region code", text: "Codsall, ENG, WV8 2EL", want: []string{"WV8 2EL"}},
+		{name: "French cue", text: "Code postal : SY8 2DD", want: []string{"SY8 2DD"}},
+		{name: "Spanish cue", text: "Código Postal: CM9 6QE", want: []string{"CM9 6QE"}},
 
 		// No address cue within the window: format alone is not enough.
 		{name: "no cue", text: "Ticket M60 1NW was closed"},

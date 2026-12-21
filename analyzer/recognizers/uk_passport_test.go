@@ -30,5 +30,12 @@ func TestUKPassportRecognizer(t *testing.T) {
 		{name: "abbreviated label", text: "Passport No.512730468", want: []string{"512730468"}},
 		{name: "snake key", text: `{"passport_number":"512730468"}`, want: []string{"512730468"}},
 		{name: "camel key", text: `{"passportNo": "512730468"}`, want: []string{"512730468"}},
+		{name: "caps key", text: `{"PASSPORTNUMBER":"512730468"}`, want: []string{"512730468"}},
+		{name: "caps no key", text: `{"PASSPORTNO":"512730468"}`, want: []string{"512730468"}},
+		{name: "German abbreviation", text: "Reisepassnr. 512730468", want: []string{"512730468"}},
+		{name: "French cue", text: "Numéro de passeport : 512730468", want: []string{"512730468"}},
+		{name: "Spanish cue", text: "Pasaporte británico 512730468", want: []string{"512730468"}},
+		// A year in brackets before the number is not a phone prefix.
+		{name: "after year", text: "Reisepass (gültig bis 2031) 512730468", want: []string{"512730468"}},
 	})
 }

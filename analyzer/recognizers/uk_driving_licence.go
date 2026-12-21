@@ -20,12 +20,17 @@ import (
 // verify; the date in group B is the only internal consistency check.
 //
 // The groups may be written together or with single spaces, as on the card.
-var ukusDrivingLicenceRE = regexp.MustCompile(`\b[A-Z][A-Z9]{4} ?\d{6} ?[A-Z][A-Z9] ?[A-Z0-9]{3}\b`)
+// Any case: people type "walke803214jd9ab" in chat, and the date check below
+// carries the precision (Presidio matches case-insensitively too).
+var ukusDrivingLicenceRE = regexp.MustCompile(`(?i)\b[A-Z][A-Z9]{4} ?\d{6} ?[A-Z][A-Z9] ?[A-Z0-9]{3}\b`)
 
 // ukusSurnameFieldRE is group A: letters, then only 9-padding.
 var ukusSurnameFieldRE = regexp.MustCompile(`^[A-Z]+9*$`)
 
-// ukusDrivingLicenceCues gate the match. English and German.
+// ukusDrivingLicenceCues gate the match. English and German first, then
+// French, Spanish and Italian, because the recognizer runs for every
+// language. Keys without separators ("DRIVERLICENSE", "führerscheinnr") are
+// matched by ukusCueMatch.
 var ukusDrivingLicenceCues = []string{
 	// en
 	"driving licence", "driving license", "driver's licence", "driver's license",
@@ -34,13 +39,17 @@ var ukusDrivingLicenceCues = []string{
 	"dvla", "dl", "dl number", "photocard",
 	// de
 	"führerschein", "führerscheinnummer", "führerschein-nr", "fahrerlaubnis",
+	"fuehrerschein", "fuehrerscheinnummer",
+	// fr, es, it
+	"permis de conduire", "permis", "permiso de conducir", "carnet de conducir",
+	"licencia de conducir", "patente di guida", "patente",
 }
 
 // ukusDrivingLicenceValid checks group A (letters, then 9-padding only) and
 // that group B encodes a calendar-possible birth date. February accepts 29
 // because the century is not encoded.
 func ukusDrivingLicenceValid(s string) bool {
-	s = strings.ReplaceAll(s, " ", "")
+	s = strings.ToUpper(strings.ReplaceAll(s, " ", ""))
 	if len(s) != 16 || !ukusSurnameFieldRE.MatchString(s[:5]) {
 		return false
 	}

@@ -17,13 +17,16 @@ var ukusPassportRE = regexp.MustCompile(`\b\d{9}\b`)
 
 // ukusPassportCues gate the bare 9 digits. A 9-digit number is everywhere
 // (bank and routing numbers, US driver's licences, order numbers), so the
-// passport word is the whole signal. English and German.
+// passport word is the whole signal. English and German, then French,
+// Spanish and Italian, because the recognizer runs for every language.
 var ukusPassportCues = []string{
 	// en
 	"passport", "passports", "passport no", "passport number", "passport #", "uk passport",
 	"british passport", "hmpo", "hm passport office", "travel document",
 	// de
 	"reisepass", "reisepassnummer", "reisepass-nr", "passnummer", "pass-nr", "passnr",
+	// fr, es, it
+	"passeport", "numéro de passeport", "pasaporte", "passaporto",
 }
 
 // NewUKPassportRecognizer detects UK passport numbers (UK_PASSPORT).

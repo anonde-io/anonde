@@ -19,6 +19,12 @@ import "regexp"
 //     ("we will only use Z as a random letter"), so all of A-Z are accepted.
 var ukusVRMCurrentRE = regexp.MustCompile(`\b[A-HK-PR-SVWY][A-HJ-PR-Y](\d{2})[ -]?[A-Z]{3}\b`)
 
+// ukusVRMCurrentAnyCaseRE is the same shape in any case ("ab51 abc", as
+// people type it). Lower case collides with prose ("my gt86 and the car"),
+// so it only counts next to a registration word (ukusVRMLegacyCues), never a
+// plain vehicle word.
+var ukusVRMCurrentAnyCaseRE = regexp.MustCompile(`(?i)\b[A-HK-PR-SVWY][A-HJ-PR-Y](\d{2})[ -]?[A-Z]{3}\b`)
+
 // Older formats, still seen on classic cars and in historic records. INF104
 // documents only the current format, and no authoritative source for these
 // was reachable, so they follow Presidio's uk_vehicle_registration_recognizer
@@ -44,6 +50,9 @@ var ukusVRMCues = []string{
 	"motorbike", "lorry", "mot", "insured vehicle",
 	// de
 	"kennzeichen", "fahrzeugkennzeichen", "nummernschild", "fahrzeug", "kfz",
+	// fr, es, it
+	"immatriculation", "plaque", "matrícula", "matricula", "targa", "véhicule", "vehículo",
+	"veicolo",
 }
 
 // ukusVRMLegacyCues gate the older formats. Plain vehicle words are left out:
@@ -51,15 +60,16 @@ var ukusVRMCues = []string{
 var ukusVRMLegacyCues = []string{
 	"registration", "registration number", "registration mark", "reg", "reg no",
 	"number plate", "numberplate", "licence plate", "license plate", "plate", "vrn", "vrm",
-	"dvla", "v5c", "logbook", "registered keeper",
+	"dvla", "v5c", "logbook", "registered keeper", "vehicle registration",
 	"kennzeichen", "fahrzeugkennzeichen", "nummernschild",
+	"immatriculation", "plaque", "matrícula", "matricula", "targa",
 }
 
 // ukusVRMAgeIDValid accepts a current-format registration unless its age
 // identifier is 00 or 01, the two values the INF104 scheme never issues.
 // Older formats carry no age identifier and always pass.
 func ukusVRMAgeIDValid(s string) bool {
-	m := ukusVRMCurrentRE.FindStringSubmatch(s)
+	m := ukusVRMCurrentAnyCaseRE.FindStringSubmatch(s)
 	if m == nil || len(m[0]) != len(s) {
 		return true // prefix or suffix format
 	}
@@ -76,6 +86,7 @@ func NewUKVehicleRegistrationRecognizer() *ukusRecognizer {
 		languages: []string{"*"},
 		patterns: []ukusPattern{
 			{re: ukusVRMCurrentRE, score: 0.6, cues: ukusVRMCues},
+			{re: ukusVRMCurrentAnyCaseRE, score: 0.6, cues: ukusVRMLegacyCues},
 			{re: ukusVRMPrefixRE, score: 0.5, cues: ukusVRMLegacyCues},
 			{re: ukusVRMSuffixRE, score: 0.5, cues: ukusVRMLegacyCues},
 		},

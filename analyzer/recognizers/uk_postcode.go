@@ -47,6 +47,9 @@ var ukusPostcodeCues = []string{
 	// de
 	"adresse", "anschrift", "postanschrift", "postleitzahl", "plz", "wohnhaft", "wohnort",
 	"großbritannien", "vereinigtes königreich", "schottland",
+	// fr, es, it
+	"code postal", "royaume-uni", "código postal", "codigo postal", "dirección", "direccion",
+	"domicilio", "reino unido", "indirizzo", "regno unito",
 }
 
 // NewUKPostcodeRecognizer detects UK postcodes and emits POSTAL_CODE (the

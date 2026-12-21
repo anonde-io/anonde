@@ -117,12 +117,6 @@ func (r *ukusRecognizer) Analyze(_ context.Context, text string, _ []string, _ s
 			if ukusFragment(text, s, e) {
 				continue
 			}
-			if !urlsDone {
-				urls, urlsDone = urlRE.FindAllStringIndex(text, -1), true
-			}
-			if ukusOverlapsAny(urls, s, e) {
-				continue
-			}
 			if r.valid != nil && !r.valid(text[s:e]) {
 				continue
 			}
@@ -133,7 +127,23 @@ func (r *ukusRecognizer) Analyze(_ context.Context, text string, _ []string, _ s
 			if !ok && !p.chain {
 				continue
 			}
-			cands = append(cands, ukusCandidate{s: s, e: e, ok: ok})
+			if !urlsDone {
+				urls, urlsDone = urlRE.FindAllStringIndex(text, -1), true
+			}
+			rs, rend, inURL := ukusClipToURLs(text, urls, s, e)
+			score := p.score
+			switch {
+			case rs >= rend:
+				continue
+			case inURL && r.entity == "POSTAL_CODE":
+				// The English engine boost (+0.35) would lift any score
+				// above the URL's 0.6, so a postcode in a URL is left to
+				// the URL finding alone.
+				continue
+			case inURL:
+				score = ukusInURLScore
+			}
+			cands = append(cands, ukusCandidate{s: rs, e: rend, score: score, ok: ok})
 		}
 		if p.chain {
 			ukusChainLists(text, cands)
@@ -143,8 +153,8 @@ func (r *ukusRecognizer) Analyze(_ context.Context, text string, _ []string, _ s
 				continue
 			}
 			k := span{c.s, c.e}
-			if cur, ok := best[k]; !ok || p.score > cur {
-				best[k] = p.score
+			if cur, ok := best[k]; !ok || c.score > cur {
+				best[k] = c.score
 			}
 		}
 	}
@@ -171,10 +181,12 @@ func (r *ukusRecognizer) Analyze(_ context.Context, text string, _ []string, _ s
 }
 
 // ukusCandidate is one match of a pattern that passed every filter except,
-// possibly, the cue gate (ok is false then).
+// possibly, the cue gate (ok is false then). [s,e) and score are what will
+// be reported (see ukusClipToURLs).
 type ukusCandidate struct {
-	s, e int
-	ok   bool
+	s, e  int
+	score float64
+	ok    bool
 }
 
 // ukusChainLists marks a candidate ok when its neighbour in the list is ok and
@@ -218,25 +230,62 @@ func ukusListGap(gap string) bool {
 
 func ukusIsBlank(b byte) bool { return b == ' ' || b == '\t' }
 
-// ukusOverlapsAny reports whether [s,e) overlaps any of spans. The spans
-// are URLRecognizer's own matches (urlRE), so a match in a URL is dropped
-// exactly where the URL finding will cover it. The URL recognizer scores 0.6,
-// and the conflict resolver lets a higher-scoring span that starts later
-// replace it outright, which would leave the rest of the URL unredacted.
-func ukusOverlapsAny(spans [][]int, s, e int) bool {
-	for _, u := range spans {
-		if u[0] < e && u[1] > s {
-			return true
+// ukusInURLScore is the score of a match that lies wholly inside a URL. It
+// sits just below URLRecognizer's 0.6, so when the URL recognizer runs, the
+// URL finding wins the conflict and covers the whole URL (a higher-scored
+// inner span that starts later would replace it and leave the rest of the
+// URL unredacted). When it does not run, for example because the request
+// asks for UK_PASSPORT only, the value is still reported. A request whose
+// threshold is above 0.55 loses both, as it loses the URL today.
+const ukusInURLScore = 0.55
+
+// ukusClipToURLs returns the span to report for the match [s,e), given the
+// urlRE matches in the text (the spans URLRecognizer reports):
+//
+//   - no overlap: [s,e) unchanged;
+//   - wholly inside a URL: [s,e) with inURL set;
+//   - partly inside: the part outside. urlRE's [^\s]* runs across '","' in
+//     compact JSON and stops at the first blank inside the next value
+//     ("https://x/p","licence":"WALKE 803214 ..."), so the URL finding covers
+//     the head of the value and this finding the rest, blank included.
+//
+// rs >= rend means nothing is left to report: no part outside the URL, or
+// only blanks and quotes.
+func ukusClipToURLs(text string, urls [][]int, s, e int) (rs, rend int, inURL bool) {
+	rs, rend = s, e
+	for _, u := range urls {
+		if u[0] >= rend || u[1] <= rs {
+			continue
+		}
+		switch {
+		case u[0] <= rs && u[1] >= rend:
+			return s, e, true
+		case u[0] <= rs:
+			rs = u[1]
+		case u[1] >= rend:
+			rend = u[0]
+		}
+		// A URL strictly inside the match leaves it whole: the match
+		// starts first and outscores the URL, so it covers the URL too.
+	}
+	for i := rs; i < rend; i++ {
+		if !ukusIsTrim(text[i]) {
+			return rs, rend, false
 		}
 	}
-	return false
+	return rs, rs, false
+}
+
+func ukusIsTrim(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '"' || b == '\''
 }
 
 // ukusHasCue is hasLocalContextCueExcludingSelf with key names split into
 // words first: "passport_number", "passportNumber" and "PASSPORT_NO" read as
 // "passport number" / "passport no". Structured data (JSON, CSV headers,
 // query strings) names its fields that way, and the shared cue matcher treats
-// '_' and a following letter as part of one word.
+// '_' and a following letter as part of one word. Keys with no separator at
+// all ("DRIVERLICENSE", "passportnumber") are handled by ukusCueMatch.
 func ukusHasCue(text string, s, e int, cues []string) bool {
 	lo := s - ukusCueWindow
 	if lo < 0 {
@@ -249,8 +298,49 @@ func ukusHasCue(text string, s, e int, cues []string) bool {
 	before, after := ukusSplitKeys(text[lo:s]), ukusSplitKeys(text[e:hi])
 	for _, c := range cues {
 		c = strings.ToLower(c)
-		if hasContextCue(before, c) || hasContextCue(after, c) {
+		if ukusCueMatch(before, c) || ukusCueMatch(after, c) {
 			return true
+		}
+	}
+	return false
+}
+
+// ukusCueSuffixes may follow a one-word cue, or a multi-word cue written
+// without blanks, inside one key: "passportnumber", "ROUTINGNO",
+// "führerscheinnr", "regplate".
+var ukusCueSuffixes = []string{"number", "nummer", "num", "nbr", "no", "nr", "id", "plate"}
+
+// ukusCueMatch reports whether cue occurs in the lower-cased window w: as
+// hasContextCue finds it, or, for keys without separators, with the blanks of
+// a multi-word cue removed ("driver license" in "driverlicense") and with one
+// of ukusCueSuffixes glued on. Both of those still need a word boundary on
+// each side, so "st" does not match inside "first" or "stno1".
+func ukusCueMatch(w, cue string) bool {
+	if hasContextCue(w, cue) {
+		return true
+	}
+	form := strings.Join(strings.Fields(cue), "")
+	if form == "" {
+		return false
+	}
+	for off := 0; off < len(w); {
+		i := strings.Index(w[off:], form)
+		if i < 0 {
+			return false
+		}
+		i += off
+		off = i + 1
+		if !isCueBoundary(w, i-1) {
+			continue
+		}
+		j := i + len(form)
+		if form != cue && isCueBoundary(w, j) {
+			return true
+		}
+		for _, suf := range ukusCueSuffixes {
+			if strings.HasPrefix(w[j:], suf) && isCueBoundary(w, j+len(suf)) {
+				return true
+			}
 		}
 	}
 	return false
@@ -332,6 +422,11 @@ func ukusFragment(text string, s, e int) bool {
 		}
 	}
 	if digits == 0 || i-j > 6 {
+		return false
+	}
+	// A ')' with no '(' closes a parenthetical ("(valid to 2031) 123456789"),
+	// not a phone group such as "(0)".
+	if g := text[j:i]; strings.Contains(g, ")") && !strings.Contains(g, "(") {
 		return false
 	}
 	// The group must stand alone, not end a word such as "Nr2".
