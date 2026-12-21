@@ -14,6 +14,7 @@ import (
 
 	"github.com/anonde-io/anonde"
 	"github.com/anonde-io/anonde/analyzer"
+	"github.com/anonde-io/anonde/config"
 )
 
 // engine is built once per process. The analyzer engine is safe for
@@ -37,7 +38,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitClean
 	}
 
-	eng := engine()
+	eng, err := scanEngine(opts.config, opts.threshold, stderr)
+	if err != nil {
+		// A config error lists every problem as file:line:col.
+		fmt.Fprintf(stderr, "anonde-scan: %v\n", err)
+		return exitUsage
+	}
 	supported := supportedEntities(eng, opts.languages)
 	for _, lang := range opts.languages {
 		if !languageKnown(eng, lang) {
@@ -84,6 +90,28 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitError
 	}
 	return code
+}
+
+// scanEngine returns the engine to scan with: the shared default engine,
+// or with --config a fresh one with the recognizer config applied (the
+// shared engine is never changed). Custom recognizers whose findings
+// --threshold drops are reported as warnings, as the server logs them.
+func scanEngine(configPath string, threshold float64, stderr io.Writer) (*analyzer.AnalyzerEngine, error) {
+	if configPath == "" {
+		return engine(), nil
+	}
+	cfg, err := config.LoadRecognizers(configPath)
+	if err != nil {
+		return nil, err
+	}
+	eng := anonde.DefaultAnalyzerEngine()
+	if err := cfg.Apply(eng.Registry); err != nil {
+		return nil, err
+	}
+	for _, w := range cfg.Warnings(threshold) {
+		fmt.Fprintf(stderr, "anonde-scan: warning: %s:%s\n", configPath, w)
+	}
+	return eng, nil
 }
 
 // supportedEntities lists, sorted, every entity type that a recognizer for

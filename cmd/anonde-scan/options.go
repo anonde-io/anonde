@@ -18,7 +18,8 @@ const (
 	exitClean = 0
 	// exitFindings: the scan completed and found at least --fail-on findings.
 	exitFindings = 1
-	// exitUsage: invalid flags or arguments. Nothing was scanned.
+	// exitUsage: invalid flags or arguments, or a --config file that does
+	// not load or apply. Nothing was scanned.
 	exitUsage = 2
 	// exitError: the scan is incomplete. At least one path could not be
 	// read or analyzed, a text file was over --max-file-bytes, or the report
@@ -58,6 +59,9 @@ Flags:
                          repeatable
   --exclude GLOB         skip files and directories whose name or path matches
                          GLOB (path/filepath.Match syntax); repeatable
+  --config FILE          recognizer config file (the server's
+                         ANONDE_RECOGNIZERS_CONFIG format, docs/CONFIG.md):
+                         add custom recognizers, disable built-ins
   --max-file-bytes N     do not read text files larger than N bytes; such a
                          file makes the scan incomplete (exit 3), so raise N
                          or --exclude it (default 10485760, the server default)
@@ -72,7 +76,8 @@ Flags:
 Exit codes:
   0  no findings, or fewer than --fail-on
   1  at least --fail-on findings
-  2  invalid flags or arguments; nothing was scanned
+  2  invalid flags or arguments, or an invalid --config file; nothing was
+     scanned
   3  the scan is incomplete: a path could not be read or analyzed, a text
      file was over --max-file-bytes, or output failed (takes precedence
      over 1)
@@ -94,6 +99,7 @@ type options struct {
 	threshold    float64
 	allow        []string
 	exclude      []string
+	config       string // recognizer config file; "" = built-ins only
 	maxFileBytes int64
 	failOn       int
 	showValues   bool
@@ -151,6 +157,13 @@ func newFlagSet(o *options) *flag.FlagSet {
 	fs.Float64Var(&o.threshold, "threshold", defaultThreshold, "")
 	fs.Var(listFlag{values: &o.allow}, "allow", "")
 	fs.Var(listFlag{values: &o.exclude}, "exclude", "")
+	fs.Func("config", "", func(v string) error {
+		if strings.TrimSpace(v) == "" {
+			return errors.New("empty path")
+		}
+		o.config = v
+		return nil
+	})
 	fs.Int64Var(&o.maxFileBytes, "max-file-bytes", defaultMaxFileBytes, "")
 	fs.IntVar(&o.failOn, "fail-on", 1, "")
 	fs.BoolVar(&o.showValues, "show-values", false, "")
