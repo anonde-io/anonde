@@ -409,8 +409,10 @@ func (nt *normalizedText) findingsToSource(findings []RecognizerResult) []Recogn
 // With resolved (RemoveConflicts), kept and shadow are each free of overlaps
 // and the result must stay so, or the anonymizer's own conflict pass would
 // drop spans again. Each shadow finding therefore contributes only its
-// stretches outside every kept span, as findings of its own type and score.
-// A stretch of whitespace and invisible characters alone is not added.
+// stretches outside every kept span, as findings of its own type and score;
+// a kept UUID or GEO_COORDINATES finding does not count as covering, and
+// gives way to them. A stretch of whitespace and invisible characters alone
+// is not added.
 // Without resolved, the caller gets every finding anyway, so shadow findings
 // are added whole unless an identical one (same span and type) is present.
 func backfillFindings(src string, kept, shadow []RecognizerResult, resolved bool) []RecognizerResult {
@@ -444,34 +446,68 @@ func backfillFindings(src string, kept, shadow []RecognizerResult, resolved bool
 		return kept
 	}
 
-	covered := coveredIntervals(kept)
-	added := false
-	for _, r := range shadow {
-		pos := r.Start
-		k := sort.Search(len(covered), func(i int) bool { return covered[i][1] > r.Start })
-		for pos < r.End {
-			if k < len(covered) && covered[k][0] <= pos {
-				pos = covered[k][1] // inside a kept span: skip to its end
-				k++
-				continue
-			}
-			gapEnd := r.End
-			if k < len(covered) && covered[k][0] < gapEnd {
-				gapEnd = covered[k][0]
-			}
-			if hasVisibleRune(src[pos:gapEnd]) {
-				piece := r
-				piece.Start, piece.End = pos, gapEnd
-				kept = append(kept, piece)
-				added = true
-			}
-			pos = gapEnd
+	// A UUID or GEO_COORDINATES finding is detect-only, so it is not
+	// coverage: the server leaves a UUID verbatim, and another finding under
+	// it would otherwise stay in clear text. As in RemoveConflicts, such a
+	// finding keeps only the bytes no other finding covers. Kept and shadow
+	// findings of other types are placed first, then the kept UUID/GEO
+	// findings fill what is left, then the shadow ones.
+	var hard, soft, shadowSoft []RecognizerResult
+	for _, r := range kept {
+		if neverEvicts(r) {
+			soft = append(soft, r)
+		} else {
+			hard = append(hard, r)
 		}
 	}
-	if added {
-		SortResults(kept)
+	covered := coveredIntervals(hard)
+	out := hard
+	for _, r := range shadow {
+		if neverEvicts(r) {
+			shadowSoft = append(shadowSoft, r)
+			continue
+		}
+		out = appendUncovered(src, out, r, covered)
 	}
-	return kept
+	for _, group := range [][]RecognizerResult{soft, shadowSoft} {
+		if len(group) == 0 {
+			continue
+		}
+		covered = coveredIntervals(out)
+		for _, r := range group {
+			out = appendUncovered(src, out, r, covered)
+		}
+	}
+	if len(out) != len(kept) || len(soft) > 0 {
+		SortResults(out)
+	}
+	return out
+}
+
+// appendUncovered appends to out the stretches of r outside every covered
+// interval (sorted, disjoint), each as a finding of r's type and score. A
+// stretch of whitespace and invisible characters alone is not added.
+func appendUncovered(src string, out []RecognizerResult, r RecognizerResult, covered [][2]int) []RecognizerResult {
+	pos := r.Start
+	k := sort.Search(len(covered), func(i int) bool { return covered[i][1] > r.Start })
+	for pos < r.End {
+		if k < len(covered) && covered[k][0] <= pos {
+			pos = covered[k][1] // inside a covered span: skip to its end
+			k++
+			continue
+		}
+		gapEnd := r.End
+		if k < len(covered) && covered[k][0] < gapEnd {
+			gapEnd = covered[k][0]
+		}
+		if hasVisibleRune(src[pos:gapEnd]) {
+			piece := r
+			piece.Start, piece.End = pos, gapEnd
+			out = append(out, piece)
+		}
+		pos = gapEnd
+	}
+	return out
 }
 
 // coveredIntervals returns the union of the findings' spans as sorted,
