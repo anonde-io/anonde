@@ -142,40 +142,26 @@ func TestEmailRecognizer_NonASCIILocalPart(t *testing.T) {
 	}
 }
 
-// On ASCII text the pattern finds what the old ASCII-only pattern found,
-// compared match for match on random strings built from address fragments
-// and separators. One difference is allowed: where an address follows the
-// end of another directly ("a@b.de.c@d.de"), the old "\b" let the second
-// match start on the ". % + -" after the first one's last letter; the new
-// pattern starts at the next letter or digit. Those characters are no part
-// of either address.
+// On ASCII text the pattern finds exactly what the old ASCII-only pattern
+// found, compared match for match on random strings built from address
+// fragments and separators, glued addresses ("a@b.de.c@d.de") and ".."
+// runs included.
 func TestEmailRecognizer_ASCIIUnchanged(t *testing.T) {
 	t.Parallel()
 	oldRE := regexp.MustCompile(`(?i)\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b`)
 	rec := recognizers.NewEmailRecognizer()
-	pieces := []string{"a", "Zq", "x9", "0", "_", ".", "-", "+", "%", "@", "@", ".de", ".COM", ".c", " ", ":", "<", ">", "(", "'", "/", "#", "="}
+	pieces := []string{"a", "Zq", "x9", "0", "_", ".", "-", "+", "%", "@", "@", ".de", ".COM", ".c", " ", ":", "<", ">", "(", "'", "/", "#", "=", "..."}
 	rng := rand.New(rand.NewSource(1))
-	matches, trimmed := 0, 0
-	for i := 0; i < 200000; i++ {
+	matches := 0
+	for i := 0; i < 300000; i++ {
 		var b strings.Builder
 		for n := 1 + rng.Intn(16); n > 0; n-- {
 			b.WriteString(pieces[rng.Intn(len(pieces))])
 		}
 		text := b.String()
 		var want [][2]int
-		prevEnd := -1
 		for _, m := range oldRE.FindAllStringIndex(text, -1) {
-			s := m[0]
-			if s == prevEnd {
-				for strings.IndexByte("._%+-", text[s]) >= 0 {
-					s++
-				}
-				if s != m[0] {
-					trimmed++
-				}
-			}
-			want = append(want, [2]int{s, m[1]})
-			prevEnd = m[1]
+			want = append(want, [2]int{m[0], m[1]})
 		}
 		matches += len(want)
 		var got [][2]int
@@ -189,7 +175,75 @@ func TestEmailRecognizer_ASCIIUnchanged(t *testing.T) {
 	if matches < 1000 {
 		t.Fatalf("only %d addresses generated; the comparison proves little", matches)
 	}
-	t.Logf("%d addresses compared, %d started on punctuation after another address", matches, trimmed)
+}
+
+// Around one "@", a match starts no later and ends no earlier than the old
+// pattern's: the internationalised alternative only ever adds characters.
+// Random strings put ASCII fragments, non-ASCII letters and marks, and ".."
+// runs on both sides of one "@". (With several "@" in one run, matches
+// cannot overlap, so a domain can take letters the next address would
+// start with; the old pattern has the same limit on "a@b.de@c.de", and
+// TestEmailRecognizer_ASCIIUnchanged covers several addresses.)
+func TestEmailRecognizer_NeverNarrowerThanASCII(t *testing.T) {
+	t.Parallel()
+	oldRE := regexp.MustCompile(`(?i)\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b`)
+	rec := recognizers.NewEmailRecognizer()
+	pieces := []string{"a", "Zq", "x9", "0", "_", ".", "-", "+", ".de", ".COM", " ", ":", "...", "é", "İ", "ß", "ж", "\u0301", "中", "²"}
+	rng := rand.New(rand.NewSource(2))
+	side := func() string {
+		var b strings.Builder
+		for n := rng.Intn(9); n > 0; n-- {
+			b.WriteString(pieces[rng.Intn(len(pieces))])
+		}
+		return b.String()
+	}
+	matches := 0
+	for i := 0; i < 300000; i++ {
+		text := side() + "@" + side()
+		res := casemapRun(t, rec, text, "en")
+		for _, m := range oldRE.FindAllStringIndex(text, -1) {
+			covered := false
+			for _, r := range res {
+				if r.Start <= m[0] && r.End >= m[1] {
+					covered = true
+					break
+				}
+			}
+			if !covered {
+				t.Fatalf("%q: old match %q [%d:%d] not covered by %v", text, text[m[0]:m[1]], m[0], m[1], res)
+			}
+			matches++
+		}
+	}
+	if matches < 1000 {
+		t.Fatalf("only %d addresses generated; the comparison proves little", matches)
+	}
+}
+
+// ai4privacy joins tokens with "...". A non-ASCII letter in a local part
+// must not let the match run back over the tokens in front: a local part
+// has no "..", and running back would overlap the date or phone number
+// before it ("…septiembre 1979...Femenino...Profesora...idália57@…").
+func TestEmailRecognizer_DotRunsBoundTheLocalPart(t *testing.T) {
+	t.Parallel()
+	rec := recognizers.NewEmailRecognizer()
+	cases := []struct {
+		text string
+		want []string
+	}{
+		{"9º septiembre 1979...Femenino...Profesora...idália57...idália57@outlook.com", []string{"idália57@outlook.com"}},
+		{"+99.341.621 2751...131.52.186.136...Idália...Femenino...Prof...1969banonaka...banonaka@tutanota.com",
+			[]string{"lia...Femenino...Prof...1969banonaka...banonaka@tutanota.com"}},
+		{"1974-10-30T00:00:00...stagoll68...ryaan.berbey...danaï.wolbart63...AS1961@aol.com",
+			[]string{"wolbart63...AS1961@aol.com"}},
+		{"22toros@aol.com...15...KTM07...KTM07@aol.com", []string{"...15...KTM07...KTM07@aol.com", "22toros@aol.com"}},
+	}
+	for _, tc := range cases {
+		got := casemapSurfaces(tc.text, casemapRun(t, rec, tc.text, "en"), "EMAIL_ADDRESS")
+		if strings.Join(got, "|") != strings.Join(tc.want, "|") {
+			t.Errorf("EmailRecognizer(%q) = %q, want %q", tc.text, got, tc.want)
+		}
+	}
 }
 
 // DEClinicalIDRecognizer: a number after LANR / KVNR / BSNR / RVNR /
