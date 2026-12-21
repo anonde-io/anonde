@@ -6,7 +6,7 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// Synthetic South African numbers; 011 114 xxxx is an ICASA test range.
+// Synthetic South African numbers: shapes only, not taken from any directory.
 
 func TestIntlbZAPhoneRecognizer_Gaps(t *testing.T) {
 	r := NewZAPhoneRecognizer()
@@ -51,7 +51,7 @@ func TestIntlbZAPhoneRecognizer_Gaps(t *testing.T) {
 	}
 }
 
-// TestZAPhoneRecognizer_NoSharedBoost pins that the ZA gate words are not
+// TestIntlbZAPhoneRecognizer_NoSharedBoost pins that the ZA gate words are not
 // added to the engine-wide PHONE_NUMBER context boost, so existing phone
 // recognizers' scores do not change.
 func TestIntlbZAPhoneRecognizer_NoSharedBoost(t *testing.T) {

@@ -38,7 +38,7 @@ func NewKRBRNRecognizer() analyzer.EntityRecognizer {
 			"business number", "korean brn",
 		},
 	}
-	r.tiers = []*validatedRecognizer{
+	r.tiers = []intlbTierSpec{
 		intlbTier(r, [][2]any{{`\b\d{3}[ \-]?\d{2}[ \-]?\d{5}\b`, 0.45}}, intlbDigits, func(s string) (bool, float64) {
 			if !intlbKRBRNBlocks(s) {
 				return false, 0
@@ -108,7 +108,7 @@ func NewKRFRNRecognizer() analyzer.EntityRecognizer {
 			"residence card number", "korean frn",
 		},
 	}
-	r.tiers = []*validatedRecognizer{
+	r.tiers = []intlbTierSpec{
 		intlbTier(r, [][2]any{
 			{`\b\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[ \-]?[5-8]\d{6}\b`, 0.55},
 		}, intlbDigits, func(s string) (bool, float64) {
@@ -172,7 +172,7 @@ func NewKRDriverLicenseRecognizer() analyzer.EntityRecognizer {
 			"korean driver license", "korean driver's license",
 		},
 	}
-	r.tiers = []*validatedRecognizer{
+	r.tiers = []intlbTierSpec{
 		intlbTier(r, [][2]any{
 			// Numeric region code: 11-26 or 28.
 			{`\b(?:1[1-9]|2[0-6]|28)[ \-]?\d{2}[ \-]?\d{6}[ \-]?\d{2}\b`, 0.4},
@@ -209,7 +209,7 @@ func NewKRPassportRecognizer() analyzer.EntityRecognizer {
 			"korean passport",
 		},
 	}
-	r.tiers = []*validatedRecognizer{
+	r.tiers = []intlbTierSpec{
 		intlbTier(r, [][2]any{
 			{`\b[MSRODmsrod]\d{3}[A-Za-z]\d{4}\b`, 0.5},
 			{`\b[MSRODmsrod]\d{8}\b`, 0.4},

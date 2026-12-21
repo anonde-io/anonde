@@ -62,7 +62,7 @@ func NewZAPhoneRecognizer() analyzer.EntityRecognizer {
 	// preceded by one space, dot or hyphen (covers 3-4, 3-2-2, 4-3 and
 	// unbroken groupings). Newlines and tabs never join digits.
 	const tail = `(?:[ .\-]?\d){7}\b`
-	r.tiers = []*validatedRecognizer{
+	r.tiers = []intlbTierSpec{
 		// International: +27 or 0027, optional "(0)" trunk marker.
 		intlbTier(r, [][2]any{
 			{`\+27[ .\-]?(?:\(0\)[ .\-]?)?[1-8]\d` + tail, 0.8},

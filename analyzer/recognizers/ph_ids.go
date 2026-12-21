@@ -33,7 +33,7 @@ func NewPHPassportRecognizer() analyzer.EntityRecognizer {
 		},
 	)
 	r.RequireContext = true
-	return intlbGuarded{r}
+	return intlbGuarded{intlbSingle(r)}
 }
 
 // NewPHTINRecognizer detects Philippine Taxpayer Identification Numbers
@@ -67,14 +67,14 @@ func NewPHTINRecognizer() analyzer.EntityRecognizer {
 		},
 	)
 	r.RequireContext = true
-	return intlbGuarded{r}
+	return intlbGuarded{intlbSingle(r)}
 }
 
 // NewPHUMIDRecognizer detects the Common Reference Number printed on the
 // Philippine Unified Multi-Purpose ID card (PH_UMID).
 //
-// Sources: SSS "My.SSS Member Registration Guide" (May 2022) sample
-// "CRN Number 0111-1234567-8": twelve digits printed NNNN-NNNNNNN-N; the
+// Sources: SSS "My.SSS Member Registration Guide" (May 2022), whose sample
+// "CRN Number" is twelve digits printed NNNN-NNNNNNN-N; the
 // UMID card is issued under Executive Order 420 (2005) by SSS and GSIS.
 // Microsoft Purview "Philippines unified multi-purpose ID number" states no
 // checksum. Context-gated; score 0.5 (0.85 boosted).
@@ -94,5 +94,5 @@ func NewPHUMIDRecognizer() analyzer.EntityRecognizer {
 		},
 	)
 	r.RequireContext = true
-	return intlbGuarded{r}
+	return intlbGuarded{intlbSingle(r)}
 }

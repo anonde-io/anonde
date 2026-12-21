@@ -60,7 +60,7 @@ func NewZAIDNumberRecognizer() analyzer.EntityRecognizer {
 		}
 		return false, 0
 	}
-	return intlbGuarded{r}
+	return intlbGuarded{intlbSingle(r)}
 }
 
 // intlbValidZAID validates a normalized 13-digit ZA identity number: date,
@@ -106,7 +106,7 @@ func NewZAPassportRecognizer() analyzer.EntityRecognizer {
 		},
 	)
 	r.RequireContext = true
-	return intlbGuarded{r}
+	return intlbGuarded{intlbSingle(r)}
 }
 
 // NewZAIncomeTaxNumberRecognizer detects SARS income tax reference numbers
@@ -141,7 +141,7 @@ func NewZAIncomeTaxNumberRecognizer() analyzer.EntityRecognizer {
 		return false, 0
 	}
 	r.RequireContext = true
-	return intlbGuarded{r}
+	return intlbGuarded{intlbSingle(r)}
 }
 
 // NewZAVATNumberRecognizer detects SARS VAT registration numbers
@@ -170,7 +170,7 @@ func NewZAVATNumberRecognizer() analyzer.EntityRecognizer {
 		},
 	)
 	r.RequireContext = true
-	return intlbGuarded{r}
+	return intlbGuarded{intlbSingle(r)}
 }
 
 // NewZADriverLicenseRecognizer detects South African driving licence numbers
@@ -204,7 +204,7 @@ func NewZADriverLicenseRecognizer() analyzer.EntityRecognizer {
 		return strings.ContainsAny(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"), 0
 	}
 	r.RequireContext = true
-	return intlbGuarded{r}
+	return intlbGuarded{intlbSingle(r)}
 }
 
 // NewZACompanyRegistrationRecognizer detects CIPC company registration
@@ -212,7 +212,7 @@ func NewZADriverLicenseRecognizer() analyzer.EntityRecognizer {
 //
 // Source: Companies Act 61 of 1973, Notice 1762 "New numbers": YYYY/NNNNNN/NN,
 // the year of incorporation in full, a six-digit sequence and a two-digit
-// enterprise-type suffix (e.g. 2000/000001/07 for a private company). Close
+// enterprise-type suffix (07 for a private company: YYYY/NNNNNN/07). Close
 // corporations carry a "CK" prefix (CK YYYY/NNNNNN/23); pre-2000 numbers may
 // carry a regional letter prefix. The suffix list is from secondary sources
 // only, so the suffix is not validated.
@@ -241,7 +241,7 @@ func NewZACompanyRegistrationRecognizer() analyzer.EntityRecognizer {
 		},
 	)
 	r.RequireContext = true
-	return intlbGuarded{r}
+	return intlbGuarded{intlbSingle(r)}
 }
 
 // NewZATrafficRegisterNumberRecognizer detects eNaTIS traffic register
@@ -276,7 +276,7 @@ func NewZATrafficRegisterNumberRecognizer() analyzer.EntityRecognizer {
 		return false, 0
 	}
 	r.RequireContext = true
-	return intlbGuarded{r}
+	return intlbGuarded{intlbSingle(r)}
 }
 
 // NewZALicensePlateRecognizer detects South African vehicle licence plates
@@ -316,7 +316,7 @@ func NewZALicensePlateRecognizer() analyzer.EntityRecognizer {
 		},
 	}
 	const suffix = `(?:GP|ZN|WP|EC|MP|NC|FS|NW|LP|L)`
-	r.tiers = []*validatedRecognizer{
+	r.tiers = []intlbTierSpec{
 		intlbTier(r, [][2]any{
 			{`\b[A-Z]{2,3} ?\d{2,3} ?(?:[A-Z]{2} ?)?` + suffix + `\b`, 0.5},
 			{`\b\d{2,3} ?[A-Z]{2,3} ?EC\b`, 0.5},
@@ -337,11 +337,12 @@ func NewZALicensePlateRecognizer() analyzer.EntityRecognizer {
 // intlbCurrencyCodes are the ISO 4217 alphabetic codes (current list, plus
 // the fund codes) that a C- or N-prefixed plate town code could collide
 // with. Source: ISO 4217 list one, as published by SIX (the maintenance
-// agency).
+// agency). CNH (offshore renminbi) is not an ISO code but is the market's
+// quote for it, so it is listed too.
 var intlbCurrencyCodes = map[string]bool{
 	"CAD": true, "CDF": true, "CHE": true, "CHF": true, "CHW": true,
 	"CLF": true, "CLP": true, "CNY": true, "COP": true, "COU": true,
 	"CRC": true, "CUC": true, "CUP": true, "CVE": true, "CZK": true,
 	"NAD": true, "NGN": true, "NIO": true, "NOK": true, "NPR": true,
-	"NZD": true,
+	"NZD": true, "CNH": true,
 }

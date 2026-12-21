@@ -114,6 +114,23 @@ func TestIntlbEmbedded(t *testing.T) {
 		{"(HTTPS://x.example/a?id=4501234567)", "4501234567", true},
 		{"www.example.ph/u/002848290315", "002848290315", true},
 		{"mail 123456789@example.com", "123456789", true},
+		{`{"website":"https://example.ph","tin":"123-456-789-000"}`, "123-456-789-000", true}, // urlRE runs to the end of the token
+		// A closing parenthesis after a digit: area code or "+CC (0)".
+		{"TIN desk (02) 123 456 789", "123 456 789", true},
+		{"NIN (0803) 12345678901", "12345678901", true},
+		{"SARS: +49 (0)3012345678", "3012345678", true},
+		{"TIN (BIR) 123-456-789", "123-456-789", false},
+		// Other fields of a token that holds a URL or e-mail address.
+		{`{"name":"Jane Doe","nin":"12345678901","email":"jane@example.com"}`, "12345678901", false},
+		{`{"tin":"123-456-789-000","website":"https://example.ph"}`, "123-456-789-000", false},
+		{"NIN 12345678901;jane@example.com", "12345678901", false},
+		// Postal code and town (DEPostalCodeRecognizer's "PLZ City").
+		{"Vehicle registration: NE 68501 Lincoln", "NE 68501", true},
+		{"사업자등록번호 123-45-67891 Seoul", "123-45-67891", true},
+		{"number plate CY 12345 Österreich", "CY 12345", true},
+		{"number plate CY 12345 parked", "CY 12345", false},
+		{"number plate CY 12345 USA", "CY 12345", false},
+		{"NIN 12345678901 Berlin", "12345678901", false},
 	}
 	for _, c := range cases {
 		i := strings.Index(c.text, c.match)
@@ -128,7 +145,7 @@ func TestIntlbEmbedded(t *testing.T) {
 // wrapper's name and entity.
 func TestIntlbTiered_MergesAndStamps(t *testing.T) {
 	r := &intlbTieredRecognizer{name: "XXTestRecognizer", entity: "XX_TEST", languages: []string{"*"}, context: []string{"code"}}
-	r.tiers = []*validatedRecognizer{
+	r.tiers = []intlbTierSpec{
 		intlbTier(r, [][2]any{{`\b\d{4}\b`, 0.3}}, nil, nil, false),
 		intlbTier(r, [][2]any{{`\b\d{4}\b`, 0.6}}, nil, nil, true),
 	}
@@ -297,7 +314,7 @@ func TestIntlbZADriverLicenseRecognizer(t *testing.T) {
 func TestIntlbZACompanyRegistrationRecognizer(t *testing.T) {
 	r := NewZACompanyRegistrationRecognizer()
 	intlbWant(t, r, "Reg No: 2015/123456/07", "ZA_COMPANY_REGISTRATION", "2015/123456/07")
-	intlbWant(t, r, "Example (Pty) Ltd 2000/000001/07", "ZA_COMPANY_REGISTRATION", "2000/000001/07")
+	intlbWant(t, r, "Example (Pty) Ltd 2000/482913/07", "ZA_COMPANY_REGISTRATION", "2000/482913/07")
 	intlbWant(t, r, "close corporation CK 1998/012345/23", "ZA_COMPANY_REGISTRATION", "CK 1998/012345/23")
 	intlbWant(t, r, "registration number K1998/012345", "ZA_COMPANY_REGISTRATION", "K1998/012345")
 	intlbNone(t, r, "see 2015/123456/07")                  // no context

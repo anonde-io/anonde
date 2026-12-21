@@ -2,8 +2,10 @@ package recognizers
 
 import (
 	"context"
+	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/anonde-io/anonde/analyzer"
 )
@@ -90,18 +92,71 @@ type intlbTieredRecognizer struct {
 	entity    string
 	languages []string
 	context   []string
-	tiers     []*validatedRecognizer
+	tiers     []intlbTierSpec
+}
+
+// intlbTierSpec is one tier: a plain validatedRecognizer (its own
+// RequireContext left off) and whether the tier keeps a match only next to a
+// context keyword. The gate is applied by intlbTieredRecognizer with
+// intlbContextNear, which counts its window in characters, not bytes.
+type intlbTierSpec struct {
+	v     *validatedRecognizer
+	gated bool
 }
 
 // intlbTier builds one tier. The tier inherits the parent's name, entity,
 // languages and context keywords, so RequireContext gates on the same words
 // the engine's context boost uses.
-func intlbTier(parent *intlbTieredRecognizer, patterns [][2]any, normalize func(string) string, validate func(string) (bool, float64), requireContext bool) *validatedRecognizer {
+func intlbTier(parent *intlbTieredRecognizer, patterns [][2]any, normalize func(string) string, validate func(string) (bool, float64), requireContext bool) intlbTierSpec {
 	t := NewValidatedRecognizer(parent.name, parent.entity, parent.languages, patterns, parent.context)
 	t.Normalize = normalize
 	t.Validate = validate
-	t.RequireContext = requireContext
-	return t
+	return intlbTierSpec{v: t, gated: requireContext}
+}
+
+// intlbSingle turns a configured validatedRecognizer into a one-tier
+// intlbTieredRecognizer, moving its RequireContext onto the tier so that the
+// gate uses intlbContextNear's character window.
+func intlbSingle(v *validatedRecognizer) *intlbTieredRecognizer {
+	gated := v.RequireContext
+	v.RequireContext = false
+	return &intlbTieredRecognizer{
+		name:      v.name,
+		entity:    v.entity,
+		languages: v.languages,
+		context:   v.context,
+		tiers:     []intlbTierSpec{{v: v, gated: gated}},
+	}
+}
+
+// intlbContextRunes is the context gate's reach on each side of a match, in
+// characters. regional.go's RequireContext window is 48 bytes, which is 48
+// characters of Latin text but only 16 of Hangul (three bytes each): too short
+// for "외국인등록번호는 다음과 같습니다: …". Counting characters keeps ASCII text
+// exactly as the shared gate treats it.
+const intlbContextRunes = 48
+
+// intlbContextNear reports whether one of keywords occurs, as a whole word or
+// phrase and case-insensitively (regional.go's containsWordCI), within
+// intlbContextRunes characters of text[s:e].
+func intlbContextNear(text string, s, e int, keywords []string) bool {
+	lo := s
+	for n := 0; n < intlbContextRunes && lo > 0; n++ {
+		_, size := utf8.DecodeLastRuneInString(text[:lo])
+		lo -= size
+	}
+	hi := e
+	for n := 0; n < intlbContextRunes && hi < len(text); n++ {
+		_, size := utf8.DecodeRuneInString(text[hi:])
+		hi += size
+	}
+	win := strings.ToLower(text[lo:hi])
+	for _, kw := range keywords {
+		if kw != "" && containsWordCI(win, strings.ToLower(kw)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *intlbTieredRecognizer) Name() string                 { return r.name }
@@ -121,11 +176,14 @@ func (r *intlbTieredRecognizer) Analyze(ctx context.Context, text string, entiti
 	type span struct{ s, e int }
 	best := map[span]analyzer.RecognizerResult{}
 	for _, t := range r.tiers {
-		res, err := t.Analyze(ctx, text, entities, language)
+		res, err := t.v.Analyze(ctx, text, entities, language)
 		if err != nil {
 			return nil, err
 		}
 		for _, f := range res {
+			if t.gated && !intlbContextNear(text, f.Start, f.End, r.context) {
+				continue
+			}
 			k := span{f.Start, f.End}
 			if cur, ok := best[k]; !ok || f.Score > cur.Score {
 				best[k] = f
@@ -187,15 +245,20 @@ func (g intlbGuarded) Analyze(ctx context.Context, text string, entities []strin
 
 // intlbEmbedded reports whether text[start:end] is only part of a longer
 // token:
-//   - another digit group or a "+" right before it, directly or across one
-//     separator (" ", "-", ".", "/"): the tail of a phone number such as
-//     "+27 4123456784" or "917 123 456 7890", or "234 803 123" read after
+//   - another digit group, a "+" or a closing parenthesis after a digit right
+//     before it, directly or across one separator (" ", "-", ".", "/"): the
+//     tail of a phone number such as "+27 4123456784", "917 123 456 7890",
+//     "(02) 123 456 789" or "+49 (0)3012345678", or "234 803 123" read after
 //     the "+" of "+234 803 123 4567";
 //   - another digit group right after it, directly or across one separator:
 //     the head of a longer number;
-//   - a whitespace-delimited token that is a URL or an e-mail address
-//     ("://", "www." or "@" in it), which URLRecognizer or EmailRecognizer
-//     reports whole.
+//   - a last group of exactly five digits followed by a town name: the
+//     German postal code and town ("NE 68501 Lincoln", "123-45-67891 Seoul")
+//     that DEPostalCodeRecognizer reports from those five digits onward;
+//   - an overlap with a URL or e-mail address in the same whitespace-delimited
+//     token, as URLRecognizer and EmailRecognizer match them (urlRE,
+//     emailRE). Other fields of the token, such as the NIN in minified
+//     {"nin":"12345678901","email":"jane@example.com"}, are kept.
 //
 // The \b anchors in the lane's patterns already reject letters and digits
 // that touch the match directly; this catches what \b lets through.
@@ -207,11 +270,17 @@ func intlbEmbedded(text string, start, end int) bool {
 	if i > 0 && (intlbIsDigit(text[i-1]) || text[i-1] == '+') {
 		return true
 	}
+	if i > 1 && text[i-1] == ')' && intlbIsDigit(text[i-2]) {
+		return true
+	}
 	j := end
 	if j < len(text) && intlbIsSep(text[j]) {
 		j++
 	}
 	if j < len(text) && intlbIsDigit(text[j]) {
+		return true
+	}
+	if intlbPLZTownTail(text, start, end) {
 		return true
 	}
 	ts, te := start, end
@@ -221,8 +290,45 @@ func intlbEmbedded(text string, start, end int) bool {
 	for te < len(text) && !intlbIsSpace(text[te]) {
 		te++
 	}
-	tok := strings.ToLower(text[ts:te])
-	return strings.Contains(tok, "://") || strings.Contains(tok, "www.") || strings.Contains(tok, "@")
+	tok := text[ts:te]
+	if !strings.Contains(tok, "://") && !strings.Contains(tok, "@") && !strings.Contains(strings.ToLower(tok), "www.") {
+		return false
+	}
+	s, e := start-ts, end-ts
+	for _, re := range []*regexp.Regexp{urlRE, emailRE} {
+		for _, m := range re.FindAllStringIndex(tok, -1) {
+			if m[0] < e && s < m[1] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// intlbPLZTownTail mirrors de_postal_code.go's dePLZWithCityRE from the
+// right end of text[start:end]: the match ends in exactly five digits, then
+// horizontal whitespace, a capital (A-Z, Ä, Ö, Ü) and a lower-case letter.
+func intlbPLZTownTail(text string, start, end int) bool {
+	n := 0
+	for end-n > start && intlbIsDigit(text[end-n-1]) {
+		n++
+	}
+	if n != 5 {
+		return false
+	}
+	j := end
+	for j < len(text) && (text[j] == ' ' || text[j] == '\t') {
+		j++
+	}
+	if j == end || j >= len(text) {
+		return false
+	}
+	r, size := utf8.DecodeRuneInString(text[j:])
+	if !(r >= 'A' && r <= 'Z' || r == 'Ä' || r == 'Ö' || r == 'Ü') {
+		return false
+	}
+	r, _ = utf8.DecodeRuneInString(text[j+size:])
+	return r >= 'a' && r <= 'z' || r == 'ä' || r == 'ö' || r == 'ü' || r == 'ß' || r == '-'
 }
 
 func intlbIsDigit(c byte) bool { return c >= '0' && c <= '9' }

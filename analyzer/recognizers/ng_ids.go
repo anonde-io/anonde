@@ -31,7 +31,7 @@ func NewNGNINRecognizer() analyzer.EntityRecognizer {
 		},
 	)
 	r.RequireContext = true
-	return intlbGuarded{r}
+	return intlbGuarded{intlbSingle(r)}
 }
 
 // NewNGVehicleRegistrationRecognizer detects Nigerian vehicle registration
@@ -63,5 +63,5 @@ func NewNGVehicleRegistrationRecognizer() analyzer.EntityRecognizer {
 		},
 	)
 	r.RequireContext = true
-	return intlbGuarded{r}
+	return intlbGuarded{intlbSingle(r)}
 }

@@ -69,6 +69,9 @@ func TestParityIntlB_EngineWinners(t *testing.T) {
 		{"en", "Cell: 082 555 12 34", "082 555 12 34", "PHONE_NUMBER", "gap form, ZAPhoneRecognizer"},
 		{"en", "call +27 (0)82 555 1234", "+27 (0)82 555 1234", "PHONE_NUMBER", "gap form, ZAPhoneRecognizer"},
 		{"en", "Kontakt: Müller, 0027 82 555 1234", "0027 82 555 1234", "PHONE_NUMBER", "multibyte text before the span"},
+		{"en", `{"name":"Jane Doe","nin":"12345678901","email":"jane@example.com"}`, "12345678901", "NG_NIN", "minified JSON: the e-mail field does not silence the NIN"},
+		{"en", `{"id_number":"830714 6231 080","email":"jane@example.co.za"}`, "830714 6231 080", "ZA_ID_NUMBER", "minified JSON"},
+		{"en", "외국인등록번호는 다음과 같습니다: 900101-5123467", "900101-5123467", "KR_FRN", "Korean label a sentence away"},
 
 		// Overlap pins.
 		{"en", "Tel: +27 82 555 12 34.", "+27 82 555 12 34", "PHONE_NUMBER",
@@ -159,13 +162,21 @@ var intlbEmbeddedTexts = []string{
 	"NIN +86 13812345678 registered",
 	"business number +91 98765 43210",
 	"UMID holder +63 002848290315",
-	"Phone +27 800101 5009 087",
+	"Phone +27 830714 6231 080",
 	"Verify your NIN at https://portal.example.ng/verify/12345678901",
 	"VAT receipt: https://shop.example.com/orders/4501234567",
 	"SSS https://member.example.ph/u/002848290315",
 	"사업자등록 https://biz.example.kr/company/1234567891",
-	"see https://records.example.org/people/jane-doe/800101-5009-087",
+	"see https://records.example.org/people/jane-doe/830714-6231-080",
 	"TIN 123456789@example.com",
+	`{"website":"https://example.ph","tin":"123-456-789-000"}`,
+	"TIN desk (02) 123 456 789",
+	"TIN (012) 345-678-901",
+	"NIN (0803) 12345678901",
+	"SARS: +49 (0)3012345678",
+	"Vehicle registration: NE 68501 Lincoln",
+	"사업자등록번호 123-45-67891 Seoul",
+	"number plate CY 12345 Bellville",
 }
 
 // intlbPhoneTexts are real phone numbers from the lane's countries and
@@ -177,7 +188,7 @@ var intlbPhoneTexts = []string{
 	"BRN desk +82 2 1234 5678",
 	"TIN hotline +63 917 123 4567",
 	"Tel +49 30 1234567, Fax 030 1234568",
-	"SARS contact centre 0800 007 277",
+	"SARS contact centre 0800 000 123",
 }
 
 var intlbLaneEntities = map[string]bool{
