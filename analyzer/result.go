@@ -473,8 +473,11 @@ func leftoverStretches(kept, losers []RecognizerResult, text string, haveText bo
 
 	var out []RecognizerResult
 	emit := func(rank, s, e int) {
-		if haveText && !hasLetterOrDigit(text, s, e) {
-			return
+		if haveText {
+			s, e = trimLineBreakEdges(text, s, e)
+			if s >= e || !hasLetterOrDigit(text, s, e) {
+				return
+			}
 		}
 		piece := ls[rank]
 		piece.Start, piece.End = s, e
@@ -515,6 +518,54 @@ func leftoverStretches(kept, losers []RecognizerResult, text string, haveText bo
 		emit(run, runStart, runEnd)
 	}
 	return out
+}
+
+// trimLineBreakEdges narrows [start, end) past a run of white space at
+// either edge when that run holds a line break. A leftover piece is what
+// remains of a losing finding beside the winner, and a line break between
+// two findings is layout, not PII: kept in a piece it would go into the
+// token and the anonymized text would lose the line. An edge run without a
+// line break stays, so the space inside a name split by another finding
+// stays covered. A span outside text is returned unchanged.
+func trimLineBreakEdges(text string, start, end int) (int, int) {
+	if start < 0 || end > len(text) || start >= end {
+		return start, end
+	}
+	i, brk := start, false
+	for i < end {
+		r, n := utf8.DecodeRuneInString(text[i:end])
+		if !unicode.IsSpace(r) {
+			break
+		}
+		brk = brk || isLineBreak(r)
+		i += n
+	}
+	if brk {
+		start = i
+	}
+	j, brk := end, false
+	for j > start {
+		r, n := utf8.DecodeLastRuneInString(text[start:j])
+		if !unicode.IsSpace(r) {
+			break
+		}
+		brk = brk || isLineBreak(r)
+		j -= n
+	}
+	if brk {
+		end = j
+	}
+	return start, end
+}
+
+// isLineBreak reports whether r ends a line: LF, CR, VT, FF, NEL, and the
+// Unicode line and paragraph separators.
+func isLineBreak(r rune) bool {
+	switch r {
+	case '\n', '\r', '\v', '\f', 0x85, 0x2028, 0x2029:
+		return true
+	}
+	return false
 }
 
 // hasLetterOrDigit reports whether text[start:end] holds a letter or a digit.

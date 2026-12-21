@@ -499,9 +499,9 @@ func appendUncovered(src string, out []RecognizerResult, r RecognizerResult, cov
 		if k < len(covered) && covered[k][0] < gapEnd {
 			gapEnd = covered[k][0]
 		}
-		if hasVisibleRune(src[pos:gapEnd]) {
+		if ps, pe := trimLineBreakEdges(src, pos, gapEnd); ps < pe && hasVisibleRune(src[ps:pe]) {
 			piece := r
-			piece.Start, piece.End = pos, gapEnd
+			piece.Start, piece.End = ps, pe
 			out = append(out, piece)
 		}
 		pos = gapEnd

@@ -4,6 +4,7 @@ import (
 	"math/rand"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/anonde-io/anonde/analyzer"
 )
@@ -106,6 +107,18 @@ func TestMergeFindings_MatchesTheEngineResolver(t *testing.T) {
 				continue
 			}
 			if strings.TrimSpace(text[r.Start:r.End]) != "" {
+				// A leftover piece loses an edge run of white space that
+				// holds a line break, as in the engine.
+				body := text[r.Start:r.End]
+				lead := body[:len(body)-len(strings.TrimLeftFunc(body, unicode.IsSpace))]
+				trail := body[len(strings.TrimRightFunc(body, unicode.IsSpace)):]
+				const breaks = "\n\r\v\f\u0085\u2028\u2029"
+				if strings.ContainsAny(lead, breaks) {
+					r.Start += len(lead)
+				}
+				if strings.ContainsAny(trail, breaks) {
+					r.End -= len(trail)
+				}
 				want = append(want, r)
 			}
 		}
@@ -124,5 +137,23 @@ func TestMergeFindings_MatchesTheEngineResolver(t *testing.T) {
 				t.Fatalf("output %+v has display %q", out[i].res, out[i].display)
 			}
 		}
+	}
+}
+
+// A leftover piece loses its edge line break, so /presidio/anonymize does
+// not replace the line break with the piece and join the two lines.
+func TestMergeFindings_LeftoverWithoutEdgeLineBreak(t *testing.T) {
+	text := "node 128.248\n2026-02-23T12:32:55Z WARN"
+	nl := len("node 128.248")
+	in := []finding{
+		{res: analyzer.RecognizerResult{Start: 5, End: nl + 5, Score: 0.4, EntityType: "PHONE_NUMBER", RecognizerName: "PhoneRecognizer"}, display: "phone"},
+		{res: analyzer.RecognizerResult{Start: nl + 1, End: nl + 21, Score: 0.85, EntityType: "DATE_TIME", RecognizerName: "DateTimeRecognizer"}, display: "date"},
+	}
+	out, err := mergeFindings(text, in, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) != 2 || text[out[0].res.Start:out[0].res.End] != "128.248" || out[0].res.EntityType != "PHONE_NUMBER" {
+		t.Fatalf("got %+v, want PHONE_NUMBER \"128.248\" then the DATE_TIME", out)
 	}
 }
