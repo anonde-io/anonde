@@ -15,6 +15,31 @@ recognizers, text normalization, a salted hash operator, the
 `anonde-scan` CLI and a Helm chart. Presidio here is the
 community-maintained project at `data-privacy-stack/presidio`.
 
+Measured on the bench corpora (`bench/corpora`, scored with the bench
+runner `bench/runners/anonde.go`) against `main` before this work
+(commit `8acd7a6`). A span counts as leaked when no byte of it is
+covered by a finding:
+
+- **Patterns-only engine** (no NER), score threshold 0.3, each corpus
+  in its own language, on 32 corpora (30,855 documents; 30 corpora with
+  gold annotations, 223,422 gold spans): leaked spans fall from 126,674
+  to 123,605 and partly covered spans from 138,808 to 134,814. No gold
+  byte that was covered before is uncovered now, on any corpus.
+  Findings rise from 130,036 to 135,511, partly because a span can now
+  be reported as several findings; on the two corpora without gold
+  (`pmc_de`, `wiki_de`) they rise from 16,044 to 16,297.
+- **NER image backend** (GLiNER `knowledgator/gliner-pii-base-v1.0`,
+  FP32 ONNX, threshold 0.40, the bench's per-corpus label sets) on 16
+  of those corpora (13,309 documents, 96,419 gold spans: `openmed`,
+  `synth_clinical`, `synth_clinical_en`, `legal_de`, `finance_de`,
+  `synth_finance_de`, `synth_logs`, `germeval_14`, `adversarial_de`,
+  `wikiann_de`, `mapa_de`, `mapa_en`, `conll2003_en`, `wnut_17`,
+  `ai4privacy_de`, `ai4privacy_en`): leaked spans fall from 10,215 to
+  9,923 and partly covered spans from 18,269 to 16,670, with no newly
+  leaked or newly partial span. The only bytes no longer covered are
+  outside gold spans: line breaks, and three `PERSON` findings on
+  common German words such as "Teammitglied".
+
 ### Upgrading from 0.2.0
 
 - **New findings by default.** The 51 new recognizers and text
