@@ -147,7 +147,14 @@ there's a deliberate reason.
 
 ## Releases
 
-Releases are tagged from `main` by maintainers. If your PR is
+Releases are tagged from `main` by maintainers. Before tagging, a
+maintainer sets `appVersion` in `deploy/helm/anonde/Chart.yaml` to the
+new version, so a default chart install runs the release it documents,
+and checks the `semverCompare` bound of the `recognizersConfig` guard in
+`deploy/helm/anonde/templates/_helpers.tpl`: it must name the last
+release without `ANONDE_RECOGNIZERS_CONFIG` support.
+
+If your PR is
 user-visible, add an entry under `## [Unreleased]` in
 [`CHANGELOG.md`](CHANGELOG.md) under the appropriate Keep-a-Changelog
 heading (Added / Changed / Deprecated / Removed / Fixed / Security).

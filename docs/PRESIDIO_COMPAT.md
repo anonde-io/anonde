@@ -12,7 +12,7 @@ vault and mints no tokens. Reversibility works the Presidio way, with
 the caller holds. For anonde's own reversible flow (vault, tokens,
 `reveal`), use the `/v1/anonymizations` API instead.
 
-It is on by default. It shares the `/v1/` body cap (`MAX_CONTENT_BYTES`)
+It is always on: there is no switch to turn it off. It shares the `/v1/` body cap (`MAX_CONTENT_BYTES`)
 and the server's concurrency limit. Like the rest of the API it has no
 authentication of its own, so keep it on a private network.
 

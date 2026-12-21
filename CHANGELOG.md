@@ -51,6 +51,20 @@ community-maintained project at `data-privacy-stack/presidio`.
   `ZACompanyRegistrationRecognizer`, `ZATrafficRegisterNumberRecognizer`,
   `ZALicensePlateRecognizer`, `ZAPhoneRecognizer`, `UUIDRecognizer`,
   `GeoCoordinatesRecognizer`.
+- **New routes on the API port.** `POST /v1/analyses`, `GET /v1/entities`
+  and the Presidio-compatible routes under `/presidio/` (`analyze`,
+  `anonymize`, `deanonymize`, `recognizers`, `supportedentities`,
+  `anonymizers`, `deanonymizers`, `health`) are served on the same port
+  as the rest of the API, always on and, like it, with no authentication
+  of their own. A gateway that blocks a list of known paths, rather than
+  allowing one, exposes them after the upgrade.
+- **`POST /v1/anonymizations`: findings and tokens no longer pair one to
+  one.** UUIDs are reported in `findings` and counted in
+  `detected_entity_size` but get no token, and a finding that loses an
+  overlap can leave a part of its own next to the winner (see Changed).
+  A client that matches `findings` to `tokens` by position, or expects
+  `detected_entity_size` to equal the number of tokens, has to match
+  them by span instead.
 - **Go library: `operators.Hash` values can no longer be compared with
   `==`.** The new `Salt []byte` field makes the struct incomparable, so
   code that compares two `Hash` values (or uses one as a map key) no
@@ -79,7 +93,8 @@ community-maintained project at `data-privacy-stack/presidio`.
   Offsets are code points, as in Python; ad-hoc recognizers take
   Python regex syntax, run on RE2; `encrypt` / `decrypt` and `hash` with
   a salt produce the same bytes as Presidio's. The surface is stateless
-  (no vault, no tokens), on by default, and shares the port, body cap
+  (no vault, no tokens), always on (there is no switch to turn it
+  off), and shares the port, body cap
   (`MAX_CONTENT_BYTES`) and concurrency limit of `/v1/`. Like the rest
   of the API it has no authentication of its own. Presidio's
   `UK_POSTCODE`, `CA_POSTAL_CODE` and `DE_PLZ` are accepted for
@@ -210,9 +225,9 @@ community-maintained project at `data-privacy-stack/presidio`.
   leaves the rest of that span in clear. Results can therefore hold
   several findings where one wider finding used to be. A leftover part
   with no letter or digit (a lone space, line break or `.`) is not
-  reported, so it is not replaced by a token of its own, and a line
-  break left between two findings of different types stays in the
-  text. (Two findings of the same type that only white space separates,
+  reported, so it is not replaced by a token of its own, a leftover
+  part does not take a line break at its edge, and a line break left
+  between two findings of different types stays in the text. (Two findings of the same type that only white space separates,
   line breaks included, are still joined into one token, as before.)
   Ties between overlapping findings are now broken by
   a fixed order (start, score, length, validated recognizer, entity

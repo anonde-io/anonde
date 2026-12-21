@@ -176,7 +176,7 @@ The same server speaks three transports on one port:
 
 Per request, `options.allow_list` drops findings you know are not PII (your company name, a fixture e-mail) and `options.deny_list` redacts terms no recognizer knows (a project code name). Examples and limits: [QUICKSTART.md](docs/QUICKSTART.md#8-allow-and-deny-lists).
 
-Alongside: a **Presidio-compatible API** under `/presidio/` (on by default, see [below](#drop-in-for-presidio-clients)), and two optional surfaces, **PDF redaction** (`POST /v1/anonymizations/pdf`, see [PDFs & scans](#pdfs--scans)) and an **OpenAI-compatible proxy** (`POST /v1/chat/completions`, see [OpenAI proxy](#use-anonde-as-an-openai-proxy)).
+Alongside: a **Presidio-compatible API** under `/presidio/` (always on, see [below](#drop-in-for-presidio-clients)), and two optional surfaces, **PDF redaction** (`POST /v1/anonymizations/pdf`, see [PDFs & scans](#pdfs--scans)) and an **OpenAI-compatible proxy** (`POST /v1/chat/completions`, see [OpenAI proxy](#use-anonde-as-an-openai-proxy)).
 
 Source of truth: [`proto/anonde/v1/anonde.proto`](proto/anonde/v1/anonde.proto). Regenerate handlers with `buf generate`. Full round-trip examples (text, JSON, PDF) live in [docs/QUICKSTART.md](docs/QUICKSTART.md).
 
