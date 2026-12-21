@@ -269,10 +269,10 @@ func TestGeo_KeyedPairsLinear(t *testing.T) {
 
 // TestGeo_LosesToNERSpans replays how GLiNER labels coordinates: often each
 // number of the pair as its own LOCATION, or the pair with a bracket in
-// front. RemoveConflicts drops a loser whole, so a geo finding that beat the
-// first of two sub-spans and then lost to the second would leave the first
-// number in clear text. At the threshold the pair never wins, and the GLiNER
-// spans are kept as they were.
+// front. A geo finding that beat the first of two sub-spans and then lost to
+// the second would leave the first number in clear text. The pair never
+// wins, and the GLiNER spans are kept as they were; the pair keeps only the
+// stretches no GLiNER span covers (RemoveConflicts' coverage rule).
 func TestGeo_LosesToNERSpans(t *testing.T) {
 	const text = "Standort: [48.7731, 9.1829] laut Protokoll"
 	ps := strings.Index(text, "48.7731")
@@ -282,10 +282,15 @@ func TestGeo_LosesToNERSpans(t *testing.T) {
 	bracket := analyzer.RecognizerResult{Start: ps - 1, End: pair.End, Score: 0.41, EntityType: "LOCATION", RecognizerName: "GLiNERRecognizer"}
 	// An ORGANIZATION span through GLiNER's 0.30 per-class floor.
 	org := analyzer.RecognizerResult{Start: 0, End: ps + 7, Score: 0.31, EntityType: "ORGANIZATION", RecognizerName: "GLiNERRecognizer"}
-	for _, ner := range [][]analyzer.RecognizerResult{{lat, lon}, {bracket}, {org}} {
-		got := analyzer.RemoveConflicts(append([]analyzer.RecognizerResult{pair}, ner...))
-		if !reflect.DeepEqual(got, ner) {
-			t.Errorf("NER %+v: kept %+v", ner, got)
+	rest := func(s, e int) analyzer.RecognizerResult { p := pair; p.Start, p.End = s, e; return p }
+	for _, c := range []struct{ ner, want []analyzer.RecognizerResult }{
+		{[]analyzer.RecognizerResult{lat, lon}, []analyzer.RecognizerResult{lat, rest(lat.End, lon.Start), lon}},
+		{[]analyzer.RecognizerResult{bracket}, []analyzer.RecognizerResult{bracket}},
+		{[]analyzer.RecognizerResult{org}, []analyzer.RecognizerResult{org, rest(org.End, pair.End)}},
+	} {
+		got := analyzer.RemoveConflicts(append([]analyzer.RecognizerResult{pair}, c.ner...))
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("NER %+v: kept %+v, want %+v", c.ner, got, c.want)
 		}
 	}
 }

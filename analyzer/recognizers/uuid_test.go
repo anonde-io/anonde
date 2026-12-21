@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -183,8 +184,8 @@ func TestUUID_NoContextBoost(t *testing.T) {
 // and ORGANIZATION spans through at 0.30 and PERSON lower. A UUID that
 // outscored one of them would drop it whole: the "jsmith-" of a wider PERSON
 // span, or an ID span on exactly the UUID that a detect-only operator would
-// then leave visible. At the threshold the UUID loses or ties, and a tie keeps
-// the span that sorts first.
+// then leave visible. The UUID never wins (RemoveConflicts' rule for UUID),
+// and keeps only the stretch the other span does not cover.
 func TestUUID_NeverOutscoresAThresholdSpan(t *testing.T) {
 	const text = "user jsmith-3f2b8c1e-9d4a-4f6b-8e2a-1c5d7f9a0b3e logged in"
 	us := strings.Index(text, "3f2b")
@@ -195,10 +196,16 @@ func TestUUID_NeverOutscoresAThresholdSpan(t *testing.T) {
 		{Start: us, End: us + 36, Score: 0.31, EntityType: "ID", RecognizerName: "GLiNERRecognizer"},
 		{Start: 5, End: us + 10, Score: 0.31, EntityType: "ORGANIZATION", RecognizerName: "GLiNERRecognizer"},
 	} {
+		want := []analyzer.RecognizerResult{other}
+		if other.End < uuid.End {
+			rest := uuid
+			rest.Start = other.End
+			want = append(want, rest)
+		}
 		for _, order := range [][]analyzer.RecognizerResult{{other, uuid}, {uuid, other}} {
 			got := analyzer.RemoveConflicts(append([]analyzer.RecognizerResult(nil), order...))
-			if len(got) != 1 || got[0] != other {
-				t.Errorf("%s %.2f [%d,%d): kept %+v", other.EntityType, other.Score, other.Start, other.End, got)
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("%s %.2f [%d,%d): kept %+v, want %+v", other.EntityType, other.Score, other.Start, other.End, got, want)
 			}
 		}
 	}
