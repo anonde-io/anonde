@@ -25,7 +25,8 @@ import "regexp"
 //   - a keyword nearby: "postal code", "code postal", a province name, ...
 //
 // The span is the code alone. The code is also accepted without its space
-// ("M5V3L9"), and in lower case under a keyword.
+// ("M5V3L9"), and in lower case under a keyword when written with its space
+// ("k1a 0b1"); a lower-case run without the space is too often a hex hash.
 func NewCAPostalCodeRecognizer() *intlaRecognizer {
 	const code = `\b[ABCEGHJ-NPRSTVXY]\d[A-Z] ?\d[A-Z]\d\b`
 	return &intlaRecognizer{
@@ -40,14 +41,20 @@ func NewCAPostalCodeRecognizer() *intlaRecognizer {
 				contextScore: intlaCAPostalAnchoredScore,
 				require:      intlaCAProvinceBefore,
 			},
-			// Code alone, any case: needs a keyword.
+			// Code alone: needs a keyword. Upper case with or without the
+			// space, any case only with it.
 			{
-				re:           regexp.MustCompile(`(?i)` + code),
+				re:           regexp.MustCompile(code),
+				contextScore: intlaCAPostalKeywordScore,
+			},
+			{
+				re:           regexp.MustCompile(`(?i)\b[ABCEGHJ-NPRSTVXY]\d[A-Z] \d[A-Z]\d\b`),
 				contextScore: intlaCAPostalKeywordScore,
 			},
 		},
 		keywords: []string{
-			"postal code", "postcode", "post code", "code postal", "zip",
+			"postal code", "postcode", "post code", "code postal",
+			"zip code", "zipcode", "zip/postal", "zip / postal",
 			"canada", "canadian", "canadien", "canadienne",
 			"ontario", "quebec", "québec", "british columbia", "colombie-britannique",
 			"alberta", "manitoba", "saskatchewan", "nova scotia", "nouvelle-écosse",
@@ -82,7 +89,7 @@ var intlaCAProvinces = map[string]bool{
 // intlaCAProvinceBefore reports whether the code at [s,e) directly follows
 // an upper-case province symbol, an optional comma and one or two spaces
 // ("Toronto ON M5V 3L9", "Montréal, QC, H2X 1Y4").
-func intlaCAProvinceBefore(text string, s, _ int) bool {
+func intlaCAProvinceBefore(text string, s, _ int, _ string) bool {
 	i, spaces := s, 0
 	for i > 0 && text[i-1] == ' ' && spaces < 2 {
 		i--
@@ -100,9 +107,12 @@ func intlaCAProvinceBefore(text string, s, _ int) bool {
 	return intlaCAProvinces[text[i-2:i]]
 }
 
-// CA postal code scores. Final (no engine boost, see intlaRecognizer). Both
-// stay below the 0.75 PhoneRecognizer and 0.85 DE postal scores so a CA
-// code that sits inside a wider pattern finding never displaces it.
+// CA postal code scores, before the engine's context boost: POSTAL_CODE is
+// a shared type, so other recognizers' POSTAL_CODE keywords ("zip",
+// "address", "street", ... from USZipRecognizer under "en") can add 0.35.
+// A wider finding a code could sit inside is guarded structurally instead:
+// e-mail and URL tokens are rejected (intlaIsolated), and address findings
+// win through the address-family rule in conflict resolution.
 const (
 	intlaCAPostalAnchoredScore = 0.7
 	intlaCAPostalKeywordScore  = 0.6

@@ -72,8 +72,8 @@ type intlaPattern struct {
 	// require, when set, keeps a match of this pattern only if it returns
 	// true: a check on the match's surroundings (a structural anchor, or the
 	// absence of a longer token it belongs to) that is cheaper or clearer in
-	// code than in the regex. Optional.
-	require func(text string, start, end int) bool
+	// code than in the regex. language is the request language. Optional.
+	require func(text string, start, end int, language string) bool
 }
 
 // intlaRecognizer is the lane-L7 recognizer shape. It differs from
@@ -85,11 +85,13 @@ type intlaPattern struct {
 //     inflected forms like "personnumret" or "pasaportes" count) and a
 //     case-sensitive acronym list (whole words), so "SIN" and "NAS" open the
 //     gate but the Spanish "sin" and Portuguese "nas" do not;
-//   - it deliberately does NOT implement analyzer.ContextProvider. Scores are
-//     final and set here, so the engine-level boost cannot move them. That
-//     keeps the documented overlap winners deterministic, and keeps this
-//     lane's keywords from boosting other recognizers' findings of a shared
-//     type (CA postal codes emit the shared POSTAL_CODE type).
+//   - it deliberately does NOT implement analyzer.ContextProvider, so this
+//     lane's keywords never boost other recognizers' findings of a shared
+//     type, and no L7-only entity type has keywords the engine-level boost
+//     could apply: those scores are final. The one exception is the shared
+//     POSTAL_CODE type (CA postal codes): other recognizers' POSTAL_CODE
+//     keywords (USZipRecognizer's "zip", "address", ...) do boost it, up to
+//     +0.35.
 type intlaRecognizer struct {
 	name     string
 	entity   string
@@ -109,7 +111,7 @@ func (r *intlaRecognizer) SupportedEntities() []string  { return []string{r.enti
 func (r *intlaRecognizer) SupportedLanguages() []string { return []string{"*"} }
 
 // Analyze implements analyzer.EntityRecognizer.
-func (r *intlaRecognizer) Analyze(_ context.Context, text string, _ []string, _ string) ([]analyzer.RecognizerResult, error) {
+func (r *intlaRecognizer) Analyze(_ context.Context, text string, _ []string, language string) ([]analyzer.RecognizerResult, error) {
 	if text == "" {
 		return nil, nil
 	}
@@ -135,7 +137,7 @@ func (r *intlaRecognizer) Analyze(_ context.Context, text string, _ []string, _ 
 			if !intlaIsolated(text, s, e) {
 				continue
 			}
-			if p.require != nil && !p.require(text, s, e) {
+			if p.require != nil && !p.require(text, s, e, language) {
 				continue
 			}
 			candidate := text[s:e]
@@ -305,18 +307,25 @@ func intlaHasWord(hay, needle string) bool {
 }
 
 // intlaIsolated rejects a span that is really a fragment of a longer token:
-// an ASCII letter, digit or underscore touching either edge, an "@" right
-// after it (an e-mail local part), a separator that joins it to more digits
-// ("123-456-789-0", "1234567890.5"), or an international dialling prefix in
-// front ("+46 811228-9874"): that is a phone number, and PhoneRecognizer's
-// wider span must not be displaced by the ID-shaped tail.
+//
+//   - an ASCII letter, digit or underscore touching either edge, or an "@"
+//     on either side (part of an e-mail address);
+//   - a separator that joins it to more digits ("123-456-789-0",
+//     "1234567890.5");
+//   - a space-grouped, letter-free match with another digit group right
+//     next to it ("030 612 345 678": not a 3-3-3 SIN);
+//   - an international dialling prefix in front ("+46 811228-9874"): a
+//     phone number;
+//   - a URL around it ("https://x.example/p/ABC123456/details",
+//     "www.example.com/?id=..."): URLRecognizer covers the whole URL.
+//
 // Without this a fixed-length ID regex happily matches inside longer
-// numbers, and a fragment that outscores the wider finding would shrink the
-// redaction.
+// tokens, and a fragment that outscores the wider finding (phone 0.75, URL
+// 0.6) would replace it in conflict resolution and shrink the redaction.
 func intlaIsolated(text string, s, e int) bool {
 	if s > 0 {
 		b := text[s-1]
-		if intlaIsWordByte(b) || b == '_' {
+		if intlaIsWordByte(b) || b == '_' || b == '@' {
 			return false
 		}
 		if intlaIsJoiner(b) && s > 1 && intlaIsDigit(text[s-2]) {
@@ -335,7 +344,48 @@ func intlaIsolated(text string, s, e int) bool {
 			return false
 		}
 	}
+	if intlaDigitGroups(text[s:e]) {
+		if s > 1 && text[s-1] == ' ' && intlaIsDigit(text[s-2]) {
+			return false
+		}
+		if e+1 < len(text) && text[e] == ' ' && intlaIsDigit(text[e+1]) {
+			return false
+		}
+	}
+	return !intlaInURL(text, s)
+}
+
+// intlaDigitGroups reports whether m is digit groups separated by spaces
+// (and possibly hyphens), with no letters.
+func intlaDigitGroups(m string) bool {
+	if !strings.Contains(m, " ") {
+		return false
+	}
+	for i := 0; i < len(m); i++ {
+		if c := m[i]; !intlaIsDigit(c) && c != ' ' && c != '-' {
+			return false
+		}
+	}
 	return true
+}
+
+// intlaInURL reports whether the whitespace-delimited token that contains
+// position s is a URL the way URLRecognizer sees one: it contains "://" or
+// starts with "www.".
+func intlaInURL(text string, s int) bool {
+	i := s
+	for i > 0 && !intlaIsSpace(text[i-1]) {
+		i--
+	}
+	tok := text[i:s]
+	if strings.Contains(tok, "://") {
+		return true
+	}
+	return len(tok) >= 4 && strings.EqualFold(tok[:4], "www.")
+}
+
+func intlaIsSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f' || b == '\v'
 }
 
 // intlaAfterDialPrefix reports whether text[:s] ends in "+", one to three

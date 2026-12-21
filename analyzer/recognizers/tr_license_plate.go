@@ -10,16 +10,15 @@ import "regexp"
 // province code come letter and digit groups of one letter and four or five
 // digits, two letters and three or four digits, or three letters and two or
 // three digits. Province codes are 01-81 (the 81 provinces, Presidio
-// tr_license_plate_recognizer.py). The regulation does not list excluded
-// letters in the text we could reach, so any A-Z is accepted (Presidio drops
-// Q W X; under the context gate the wider set cannot miss a real plate).
-// Written with spaces ("34 ABC 123"), hyphens, or no separator.
+// tr_license_plate_recognizer.py). Letters are the Latin capitals of the
+// Turkish alphabet (Türk Dil Kurumu: 29 letters, no Q, W or X); plates use
+// no Ç Ğ İ Ö Ş Ü. Presidio's class [A-PR-VY-Z] is the same set. Written
+// with spaces ("34 ABC 123"), hyphens, or no separator.
 //
-// Gated: a format-only surface (PLAN §2.3). A plate that is the tail of a
-// letter-prefixed plate ("MH 12 AB 1234", an Indian registration) is
-// rejected, because its span would sit inside the wider
-// IN_VEHICLE_REGISTRATION finding and could displace it. The "TR" country
-// band in front of a Turkish plate is allowed.
+// Gated: a format-only surface (PLAN §2.3). A match that is the tail of an
+// Indian registration ("MH 12 AB 1234") is rejected when
+// INVehicleRegistrationRecognizer would report the whole registration, so
+// the narrower TR span never displaces it.
 func NewTRLicensePlateRecognizer() *intlaRecognizer {
 	return &intlaRecognizer{
 		name:   "TRLicensePlateRecognizer",
@@ -27,7 +26,9 @@ func NewTRLicensePlateRecognizer() *intlaRecognizer {
 		patterns: []intlaPattern{
 			{
 				re: regexp.MustCompile(`(?i)\b(?:0[1-9]|[1-7]\d|8[01])[ -]?` +
-					`(?:[A-Z][ -]?\d{4,5}|[A-Z]{2}[ -]?\d{3,4}|[A-Z]{3}[ -]?\d{2,3})\b`),
+					`(?:` + intlaTRPlateLetter + `[ -]?\d{4,5}|` +
+					intlaTRPlateLetter + `{2}[ -]?\d{3,4}|` +
+					intlaTRPlateLetter + `{3}[ -]?\d{2,3})\b`),
 				contextScore: intlaTRPlateScore,
 				require:      intlaTRPlateNotTail,
 			},
@@ -36,7 +37,7 @@ func NewTRLicensePlateRecognizer() *intlaRecognizer {
 			"plaka", "plakası", "plakasi", "plakalı", "plakali",
 			"araç", "arac", "taşıt", "tasit", "ruhsat", "trafik",
 			"license plate", "licence plate", "number plate", "registration plate",
-			"vehicle registration", "plate", "kennzeichen",
+			"plate number", "plate no", "vehicle registration", "kennzeichen",
 		},
 	}
 }
@@ -45,23 +46,26 @@ func NewTRLicensePlateRecognizer() *intlaRecognizer {
 // intlaRecognizer).
 const intlaTRPlateScore = 0.7
 
-// intlaTRPlateNotTail rejects a plate at [s,e) that follows a
-// two-capital-letter group and a single separator ("MH 12 AB 1234"): the
-// state code of an Indian registration whose tail looks like a Turkish
-// plate. "TR" is the Turkish country band and is allowed; mixed or lower case
-// ("No", "is") is ordinary text and is allowed too.
-func intlaTRPlateNotTail(text string, s, _ int) bool {
-	if s < 3 || (text[s-1] != ' ' && text[s-1] != '-') {
-		return true
-	}
-	a, b := text[s-3], text[s-2]
-	if !intlaIsUpper(a) || !intlaIsUpper(b) {
+// intlaTRPlateLetter is one plate letter: A-Z without Q, W and X.
+const intlaTRPlateLetter = `[A-PR-VYZ]`
+
+// intlaINRegistrationAt matches an Indian registration from its first
+// byte, the way INVehicleRegistrationRecognizer's regex does.
+var intlaINRegistrationAt = regexp.MustCompile(`^[A-Za-z]{2}[\s-]?\d{1,2}[\s-]?[A-Za-z]{1,3}[\s-]?\d{4}\b`)
+
+// intlaTRPlateNotTail rejects a plate at [s,e) that is the tail of an
+// Indian registration INVehicleRegistrationRecognizer reports: two letters
+// and one separator right before it ("MH 12 AB 1234"), the whole thing in
+// that recognizer's shape, under a language it runs for ("en"). Anywhere
+// else the TR match stands: "PLAKA NO 34 ABC 123" is not an Indian shape,
+// and in other languages no wider finding exists to displace.
+func intlaTRPlateNotTail(text string, s, e int, language string) bool {
+	if language != "en" || s < 3 || (text[s-1] != ' ' && text[s-1] != '-') {
 		return true
 	}
 	if s > 3 && intlaIsWordByte(text[s-4]) {
 		return true
 	}
-	return a == 'T' && b == 'R'
+	loc := intlaINRegistrationAt.FindStringIndex(text[s-3:])
+	return loc == nil || s-3+loc[1] < e
 }
-
-func intlaIsUpper(b byte) bool { return b >= 'A' && b <= 'Z' }

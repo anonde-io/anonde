@@ -20,5 +20,7 @@ func TestESPassportRecognizer(t *testing.T) {
 		{"seven digits", "pasaporte XDA1234567", ""},
 		{"e-mail local part", "passport on file, mail XDA123456@example.com", ""},
 		{"inside a longer token", "pasaporte ID_XDA123456", ""},
+		{"inside a URL", "Upload your passport scan: https://portal.example.com/passport/XDA123456/details?lang=en", ""},
+		{"inside a www URL", "pasaporte www.example.es/p?n=XDA123456", ""},
 	})
 }

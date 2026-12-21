@@ -24,6 +24,7 @@ func TestINGSTINRecognizer(t *testing.T) {
 		{"entity code 0", "GSTIN " + entity0, ""},
 		{"fourteenth character not Z", "GSTIN " + notZ, ""},
 		{"gated: no keyword", "Ref " + g, ""},
+		{"inside a URL", "Verify GSTIN at https://services.example.in/search/" + g + "/status", ""},
 		{"PAN alone is not a GSTIN", "GSTIN holder PAN ABCPK1234F", ""},
 	})
 }

@@ -31,6 +31,7 @@ func TestSEPersonnummerRecognizer(t *testing.T) {
 		{"PNR in capitals is a booking number", "PNR " + d, ""},
 		{"inside a longer number", "Kund 1" + sep, ""},
 		{"behind a dialling prefix it is a phone number", "personnummer +46 " + sep, ""},
+		{"inside a URL query", "personnummer https://kund.example.se/p?pnr=" + d + "&x=1", ""},
 		{"date-time", "2024-05-01 12:00", ""},
 		{"phone with extension", "Tel 08-123 456 78", ""},
 		{"IBAN", "SE45 5000 0000 0583 9825 7466", ""},

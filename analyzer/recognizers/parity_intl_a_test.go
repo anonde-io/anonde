@@ -248,7 +248,10 @@ func TestParityIntlA_EngineOverlaps(t *testing.T) {
 		{"TNIN beats DE clinical / RO CNP ID (0.85)", "Thai ID " + intlaTestTNIN("310100123456"), intlaTestTNIN("310100123456"), "TH_TNIN"},
 		{"SE personnummer beats DE clinical ID (0.85)", "Personnummer: " + pnr, pnr, "SE_PERSONNUMMER"},
 		{"ES passport beats US driver licence (0.60) on AA999999", "Pasaporte: XD123456", "XD123456", "ES_PASSPORT"},
-		{"TR plate tail never displaces an IN registration", "plate MH 12 AB 1234", "MH 12 AB 1234", "IN_VEHICLE_REGISTRATION"},
+		{"TR plate tail never displaces an IN registration", "license plate MH 12 AB 1234", "MH 12 AB 1234", "IN_VEHICLE_REGISTRATION"},
+		{"ES passport inside a URL never displaces the URL", "Upload your passport scan: https://portal.example.com/passport/ABC123456/details?lang=en", "https://portal.example.com/passport/ABC123456/details?lang=en", "URL"},
+		{"CA SIN inside a URL never displaces the URL", "SIN lookup https://hr.example.ca/employees/712345677/profile", "https://hr.example.ca/employees/712345677/profile", "URL"},
+		{"CA postal code inside a URL never displaces the URL", "postal code https://geo.example.com/ca/M5V3L9/map", "https://geo.example.com/ca/M5V3L9/map", "URL"},
 		{"ID-shaped phone tail never displaces the phone", "personnummer +46 " + pnr[:6] + "-" + pnr[6:], "+46 " + pnr[:6] + "-" + pnr[6:], "PHONE_NUMBER"},
 	}
 	for _, tc := range cases {
