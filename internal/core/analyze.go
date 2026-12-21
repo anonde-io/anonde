@@ -96,8 +96,10 @@ func (s *Service) analysisConfigFor(o analyzerOverrides, analyzable string) (ana
 // Analyze runs detection only. The analyzer sees exactly what Ingest
 // would hand it for the same content and options (same segmenting, same
 // ANSI strip and UTF-8 repair, same deny-list merge, same adjacent
-// same-type merge), so the spans are the ones Ingest tokenizes. It never
-// reads or writes the vault or the store and never mints a token.
+// same-type merge), so the spans are the ones Ingest reports; Ingest
+// tokenizes all of them except detect-only types (UUID, see
+// detectOnlyEntityTypes). It never reads or writes the vault or the store
+// and never mints a token.
 //
 // Unlike Ingest, whose offsets are approximate past a JSON escape or an
 // ANSI sequence (see the Finding message), Analyze maps every span back
