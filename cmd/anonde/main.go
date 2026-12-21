@@ -877,9 +877,10 @@ func listenAddr() string {
 //     `gliner-flat`). Unset / 0 / 1 → single recognizer
 //     (current behaviour, no change).
 //
-// Memory cost is the binding constraint: ~500 MB per BASE quint8
-// instance, ~1.4 GB per LARGE FP32 instance. Size pools against your
-// VM's RAM, not your CPU count.
+// Memory cost is the binding constraint: about 900 MiB per instance of
+// the FP32 BASE model the NER image ships (measured on 0.2.0; see
+// docs/DEPLOYMENT.md and the Helm chart's values.yaml). Size pools
+// against your VM's RAM, not your CPU count.
 //
 // ONNX Runtime session tuning (all GLiNER backends):
 //
