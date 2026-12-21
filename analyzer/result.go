@@ -1,8 +1,11 @@
 package analyzer
 
 import (
+	"container/heap"
+	"slices"
 	"sort"
 	"unicode"
+	"unicode/utf8"
 )
 
 // RecognizerResult represents a detected PII entity span.
@@ -255,17 +258,19 @@ func resultLess(a, b RecognizerResult) bool {
 // last group of a UUID evicted the UUID. The output therefore covers exactly
 // the union of the input spans, and no two output findings overlap.
 //
-// How: the scan below compares each finding (in SortResults order) with the
-// last kept one only, exactly as before the coverage rule existed, so it
-// takes the same decisions. The losers' uncovered stretches are then
-// resolved among themselves by the same scan, and so on until no loser has
-// an uncovered stretch left. Each round covers at least one more byte, so it
-// terminates; in practice one or two rounds run.
+// How: the scan compares each finding (in SortResults order) with the last
+// kept one only, exactly as before the coverage rule existed, so it takes the
+// same decisions. A single sweep then gives every stretch that some loser
+// covers and no kept finding covers to the strongest loser over it (see
+// leftoverLess); consecutive stretches of one loser join into one finding.
+// The sweep is O(n log n) in the number of findings, however many losers
+// overlap one stretch.
 //
 // RemoveConflicts has no text, so it cannot tell a stretch of white space or
 // punctuation from one that holds PII, and returns every stretch. Callers
-// that have the text should use RemoveConflictsInText, which drops a
-// stretch with no letter or digit in it.
+// that have the text should use RemoveConflictsInText, which trims white
+// space from the ends of a returned stretch and drops one with no letter or
+// digit in it.
 func RemoveConflicts(results []RecognizerResult) []RecognizerResult {
 	return removeConflicts(results, nil, "", false)
 }
@@ -286,10 +291,11 @@ func RemoveConflictsWithCallback(results []RecognizerResult, cb func(winner, los
 }
 
 // RemoveConflictsInText is RemoveConflicts for findings on text. It takes
-// the same decisions, but a loser's leftover stretch that holds no letter or
-// digit (white space, punctuation, a lone "+" or "(") is dropped instead of
-// returned as a finding of its own. Every letter and digit an input finding
-// covered stays covered.
+// the same decisions, but a loser's leftover stretch is trimmed of white
+// space at both ends, and one that holds no letter or digit (white space,
+// punctuation, a lone "+" or "(") is dropped instead of returned as a
+// finding of its own. Every letter and digit an input finding covered stays
+// covered.
 func RemoveConflictsInText(text string, results []RecognizerResult) []RecognizerResult {
 	return removeConflicts(results, nil, text, true)
 }
@@ -301,7 +307,8 @@ func RemoveConflictsInTextWithCallback(text string, results []RecognizerResult, 
 }
 
 // removeConflicts implements the RemoveConflicts family. With haveText, a
-// leftover stretch without a letter or digit in text is dropped.
+// leftover stretch is trimmed of white space and dropped when it holds no
+// letter or digit.
 func removeConflicts(results []RecognizerResult, cb func(winner, loser RecognizerResult), text string, haveText bool) []RecognizerResult {
 	if len(results) == 0 {
 		return results
@@ -311,16 +318,11 @@ func removeConflicts(results []RecognizerResult, cb func(winner, loser Recognize
 	if len(losers) == 0 {
 		return kept
 	}
-	for len(losers) > 0 {
-		pieces := leftoverStretches(kept, losers, text, haveText)
-		if len(pieces) == 0 {
-			break
-		}
-		SortResults(pieces)
-		var more []RecognizerResult
-		more, losers = resolveScan(pieces, nil)
-		kept = append(kept, more...)
+	pieces := leftoverStretches(kept, losers, text, haveText)
+	if len(pieces) == 0 {
+		return kept
 	}
+	kept = append(kept, pieces...)
 	SortResults(kept)
 	return kept
 }
@@ -354,11 +356,76 @@ func resolveScan(sorted []RecognizerResult, cb func(winner, loser RecognizerResu
 	return kept, losers
 }
 
-// leftoverStretches returns, for each loser, the maximal stretches of its
-// span that no kept finding covers, as findings with the loser's type, score
-// and recognizer. With haveText, a stretch
-// with no letter or digit in text is left out (one outside text is kept).
+// leftoverLess orders losers for the leftover sweep, strongest first: a
+// UUID or GEO_COORDINATES loser last (it never takes a stretch another loser
+// covers, as in shouldReplace), then higher score, longer span,
+// validated-structured, EntityType, RecognizerName, earlier start, earlier
+// end. The order is total, so the result does not depend on input order.
+func leftoverLess(a, b RecognizerResult) bool {
+	if na, nb := neverEvicts(a), neverEvicts(b); na != nb {
+		return nb
+	}
+	if a.Score != b.Score {
+		return a.Score > b.Score
+	}
+	if la, lb := spanLen(a), spanLen(b); la != lb {
+		return la > lb
+	}
+	if va, vb := isValidatedStructured(a), isValidatedStructured(b); va != vb {
+		return va
+	}
+	if a.EntityType != b.EntityType {
+		return a.EntityType < b.EntityType
+	}
+	if a.RecognizerName != b.RecognizerName {
+		return a.RecognizerName < b.RecognizerName
+	}
+	if a.Start != b.Start {
+		return a.Start < b.Start
+	}
+	return a.End < b.End
+}
+
+// rankHeap is a min-heap of loser ranks (indexes into the losers sorted by
+// leftoverLess), so its top is the strongest loser.
+type rankHeap []int
+
+func (h rankHeap) Len() int           { return len(h) }
+func (h rankHeap) Less(i, j int) bool { return h[i] < h[j] }
+func (h rankHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *rankHeap) Push(x any)        { *h = append(*h, x.(int)) }
+func (h *rankHeap) Pop() any {
+	old := *h
+	x := old[len(old)-1]
+	*h = old[:len(old)-1]
+	return x
+}
+
+// leftoverStretches returns the stretches that some loser covers and no kept
+// finding covers, each as a finding with the type, score and recognizer of
+// the strongest loser over it (leftoverLess). It sweeps the span boundaries
+// once, with a heap of the losers open at each point: O(n log n) time and
+// O(n) memory for n findings. The returned findings do not overlap each
+// other or kept. With haveText, each is trimmed of white space at both ends
+// and dropped when it holds no letter or digit (one outside text is kept
+// as is).
 func leftoverStretches(kept, losers []RecognizerResult, text string, haveText bool) []RecognizerResult {
+	ls := make([]RecognizerResult, 0, len(losers))
+	for _, l := range losers {
+		if l.Start < l.End {
+			ls = append(ls, l)
+		}
+	}
+	if len(ls) == 0 {
+		return nil
+	}
+	sort.Slice(ls, func(i, j int) bool { return leftoverLess(ls[i], ls[j]) })
+	byStart := make([]int, len(ls)) // ranks, by start
+	for i := range byStart {
+		byStart[i] = i
+	}
+	sort.Slice(byStart, func(i, j int) bool { return ls[byStart[i]].Start < ls[byStart[j]].Start })
+
 	covered := make([][2]int, 0, len(kept))
 	for _, k := range kept {
 		if k.Start < k.End {
@@ -366,7 +433,6 @@ func leftoverStretches(kept, losers []RecognizerResult, text string, haveText bo
 		}
 	}
 	sort.Slice(covered, func(i, j int) bool { return covered[i][0] < covered[j][0] })
-	// Merge touching intervals, so the walk below can step over each one.
 	merged := covered[:0]
 	for _, c := range covered {
 		if n := len(merged); n > 0 && c[0] <= merged[n-1][1] {
@@ -379,28 +445,74 @@ func leftoverStretches(kept, losers []RecognizerResult, text string, haveText bo
 	}
 	covered = merged
 
+	points := make([]int, 0, 2*len(ls)+2*len(covered))
+	for _, l := range ls {
+		points = append(points, l.Start, l.End)
+	}
+	for _, c := range covered {
+		points = append(points, c[0], c[1])
+	}
+	sort.Ints(points)
+	points = slices.Compact(points)
+
 	var out []RecognizerResult
-	for _, l := range losers {
-		pos := l.Start
-		// First covered interval that ends after pos.
-		k := sort.Search(len(covered), func(i int) bool { return covered[i][1] > pos })
-		for pos < l.End {
-			if k < len(covered) && covered[k][0] <= pos {
-				pos = covered[k][1]
-				k++
-				continue
+	emit := func(rank, s, e int) {
+		if haveText && s >= 0 && e <= len(text) {
+			for s < e {
+				r, n := utf8.DecodeRuneInString(text[s:e])
+				if !unicode.IsSpace(r) {
+					break
+				}
+				s += n
 			}
-			end := l.End
-			if k < len(covered) && covered[k][0] < end {
-				end = covered[k][0]
+			for e > s {
+				r, n := utf8.DecodeLastRuneInString(text[s:e])
+				if !unicode.IsSpace(r) {
+					break
+				}
+				e -= n
 			}
-			if !haveText || hasLetterOrDigit(text, pos, end) {
-				piece := l
-				piece.Start, piece.End = pos, end
-				out = append(out, piece)
+			if !hasLetterOrDigit(text, s, e) {
+				return
 			}
-			pos = end
 		}
+		piece := ls[rank]
+		piece.Start, piece.End = s, e
+		out = append(out, piece)
+	}
+
+	// Between two consecutive points every loser and every covered interval
+	// either spans the whole stretch or none of it.
+	open := &rankHeap{}
+	next, ci := 0, 0
+	run, runStart, runEnd := -1, 0, 0
+	for k := 0; k+1 < len(points); k++ {
+		lo, hi := points[k], points[k+1]
+		for next < len(byStart) && ls[byStart[next]].Start <= lo {
+			heap.Push(open, byStart[next])
+			next++
+		}
+		for open.Len() > 0 && ls[(*open)[0]].End <= lo {
+			heap.Pop(open)
+		}
+		for ci < len(covered) && covered[ci][1] <= lo {
+			ci++
+		}
+		owner := -1
+		if open.Len() > 0 && !(ci < len(covered) && covered[ci][0] <= lo) {
+			owner = (*open)[0]
+		}
+		if owner >= 0 && owner == run && runEnd == lo {
+			runEnd = hi
+			continue
+		}
+		if run >= 0 {
+			emit(run, runStart, runEnd)
+		}
+		run, runStart, runEnd = owner, lo, hi
+	}
+	if run >= 0 {
+		emit(run, runStart, runEnd)
 	}
 	return out
 }

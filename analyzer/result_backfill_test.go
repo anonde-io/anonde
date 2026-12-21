@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/rand"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -260,7 +261,8 @@ func TestRemoveConflictsInText_DropsStretchWithoutLetterOrDigit(t *testing.T) {
 // The reproductions from the integration plan at the resolver level, with
 // the recognizers' real names and scores. Each input lost PII in clear text
 // before the coverage rule; the expected output keeps the winner and gives
-// the rest of the loser back under the loser's type.
+// the rest of the loser back under the loser's type, trimmed of white space
+// at its ends (RemoveConflictsInText).
 func TestRemoveConflicts_Reproductions(t *testing.T) {
 	at := func(text, sub string, from int) (int, int) {
 		i := strings.Index(text[from:], sub)
@@ -292,7 +294,7 @@ func TestRemoveConflicts_Reproductions(t *testing.T) {
 				return []RecognizerResult{f(x, "Anna", "DENY_LIST", "DenyListScanner", 1.0), f(x, "Anna Schulz", "PERSON", "DEAnomalyRecognizer", 0.85)}
 			}(),
 			want: func(x string, in []RecognizerResult) []RecognizerResult {
-				return []RecognizerResult{in[0], piece(in[1], x, " Schulz")}
+				return []RecognizerResult{in[0], piece(in[1], x, "Schulz")}
 			},
 		},
 		{
@@ -307,7 +309,7 @@ func TestRemoveConflicts_Reproductions(t *testing.T) {
 				}
 			}(),
 			want: func(x string, in []RecognizerResult) []RecognizerResult {
-				return []RecognizerResult{piece(in[0], x, "Herr "), piece(in[1], x, "Thomas "), in[2]}
+				return []RecognizerResult{piece(in[0], x, "Herr"), piece(in[1], x, "Thomas"), in[2]}
 			},
 		},
 		{
@@ -318,7 +320,7 @@ func TestRemoveConflicts_Reproductions(t *testing.T) {
 				return []RecognizerResult{f(x, "712 345 677", "CA_SIN", "CASINRecognizer", 0.9), f(x, "677 Main Street", "STREET_ADDRESS", "ENStreetRecognizer", 0.85)}
 			}(),
 			want: func(x string, in []RecognizerResult) []RecognizerResult {
-				return []RecognizerResult{in[0], piece(in[1], x, " Main Street")}
+				return []RecognizerResult{in[0], piece(in[1], x, "Main Street")}
 			},
 		},
 		{
@@ -351,7 +353,7 @@ func TestRemoveConflicts_Reproductions(t *testing.T) {
 				return []RecognizerResult{f(x, "#Jane", "ORGANIZATION", "SocialHandleRecognizer", 0.78), f(x, "Jane Doe", "PERSON", "DEAnomalyRecognizer", 0.65)}
 			}(),
 			want: func(x string, in []RecognizerResult) []RecognizerResult {
-				return []RecognizerResult{in[0], piece(in[1], x, " Doe")}
+				return []RecognizerResult{in[0], piece(in[1], x, "Doe")}
 			},
 		},
 		{
@@ -518,7 +520,7 @@ func TestRemoveConflictsWithCallback_CountsInputConflictsOnly(t *testing.T) {
 }
 
 // A long loser cut by many winners comes back as one stretch per gap, and
-// a loser nested in several others resolves in a bounded number of rounds.
+// many nested losers over the same gaps resolve in one sweep.
 func TestRemoveConflicts_ManyGaps(t *testing.T) {
 	const n = 2000
 	in := []RecognizerResult{{Start: 0, End: 3 * n, Score: 0.3, EntityType: "URL", RecognizerName: "URLRecognizer"}}
@@ -535,5 +537,57 @@ func TestRemoveConflicts_ManyGaps(t *testing.T) {
 	got = RemoveConflicts(in)
 	if !reflect.DeepEqual(coverSet(got), coverSet(in)) {
 		t.Fatal("coverage changed")
+	}
+}
+
+// Many wide losers over the same many gaps: the leftover sweep must not
+// build one piece per loser and gap. 1,000 wide findings over 10,000
+// narrow winners would be 10 million pieces (about 560 MB) that way; the
+// sweep allocates a few MB. A staircase of nested losers must not cost one
+// pass per step either.
+func TestRemoveConflicts_LeftoverCostIsBounded(t *testing.T) {
+	const wide, narrow = 1000, 10000
+	var in []RecognizerResult
+	for i := 0; i < wide; i++ {
+		in = append(in, RecognizerResult{Start: 0, End: 2 * narrow, Score: 0.5, EntityType: "CUSTOM", RecognizerName: fmt.Sprintf("Wide%d", i)})
+	}
+	for i := 0; i < narrow; i++ {
+		in = append(in, RecognizerResult{Start: 2*i + 1, End: 2*i + 2, Score: 0.9, EntityType: "ID", RecognizerName: "Digit"})
+	}
+	for i := 0; i < 4000; i++ {
+		in = append(in, RecognizerResult{Start: 2*narrow + i, End: 2*narrow + 8000 - i, Score: 0.3 + float64(i)*1e-5, EntityType: "PERSON", RecognizerName: "Stair"})
+	}
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	got := RemoveConflicts(append([]RecognizerResult(nil), in...))
+	runtime.ReadMemStats(&after)
+	if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 64<<20 {
+		t.Errorf("RemoveConflicts allocated %d MB for %d findings; the leftover pass is not linear", alloc>>20, len(in))
+	}
+	if !reflect.DeepEqual(coverSet(got), coverSet(in)) {
+		t.Fatal("coverage changed")
+	}
+	checkNoOverlap(t, "bounded", got)
+}
+
+// A stretch that a UUID loser and another loser both cover goes to the
+// other one, even when the UUID scores higher: UUID is detect-only (Keep),
+// so a stretch it took would stay in clear text. Threshold-0 shape: a
+// PERSON (0.25) over part of a UUID (0.30), an Aadhaar (1.0) on its tail.
+func TestRemoveConflicts_UUIDNeverTakesALeftoverStretch(t *testing.T) {
+	for _, entity := range []string{"UUID", "GEO_COORDINATES"} {
+		detect := RecognizerResult{Start: 0, End: 40, Score: 0.3, EntityType: entity, RecognizerName: "R"}
+		person := RecognizerResult{Start: 5, End: 35, Score: 0.25, EntityType: "PERSON", RecognizerName: "ENAnomalyRecognizer"}
+		aadhaar := RecognizerResult{Start: 30, End: 40, Score: 1, EntityType: "IN_AADHAAR", RecognizerName: "INAadhaarRecognizer"}
+		got := RemoveConflicts([]RecognizerResult{detect, person, aadhaar})
+		want := []RecognizerResult{
+			{Start: 0, End: 5, Score: 0.3, EntityType: entity, RecognizerName: "R"},
+			{Start: 5, End: 30, Score: 0.25, EntityType: "PERSON", RecognizerName: "ENAnomalyRecognizer"},
+			aadhaar,
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got %+v, want %+v", entity, got, want)
+		}
 	}
 }

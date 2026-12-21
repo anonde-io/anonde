@@ -94,7 +94,7 @@ func validatedParityCases() []validatedParityCase {
 		mk(NewDELANRRecognizer(), "de", "LANR ", "381624?01", " liegt vor.", digits),
 		mk(NewUSABARoutingRecognizer(), "en", "Routing number: ", "01917400?", " for the wire.", digits),
 		mk(NewCASINRecognizer(), "en", "SIN ", "712 345 67?", " on file.", digits),
-		mk(NewSEPersonnummerRecognizer(), "sv", "Personnummer ", "811228-987?", " finns.", digits),
+		mk(NewSEPersonnummerRecognizer(), "sv", "Personnummer ", "640823-323?", " finns.", digits),
 		mk(NewSEOrganisationsnummerRecognizer(), "sv", "Organisationsnummer ", "556123-456?", " finns.", digits),
 		mk(NewTRNationalIDRecognizer(), "tr", "T.C. Kimlik No: ", "234567891??", " kayıtlı.", digits),
 		mk(NewTHTNINRecognizer(), "en", "Thai ID ", "310100123456?", " on file.", digits),
