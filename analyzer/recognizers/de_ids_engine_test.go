@@ -3,6 +3,7 @@ package recognizers_test
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/anonde-io/anonde"
@@ -104,6 +105,60 @@ func TestDEIDs_EngineOverlaps(t *testing.T) {
 			}
 			if !covered {
 				t.Errorf("%q not covered by %s; findings: %s", c.surface, c.want, key)
+			}
+		})
+	}
+}
+
+// TestDEIDs_EngineKeepsEnclosingFindings pins leak safety where an L5 span
+// would sit inside or across a wider finding of another recognizer: every
+// listed surface must stay fully covered by the union of the engine's
+// findings, as it is without the L5 recognizers. Names are made up or the
+// official specimen name.
+func TestDEIDs_EngineKeepsEnclosingFindings(t *testing.T) {
+	e := anonde.DefaultAnalyzerEngine()
+	cases := []struct {
+		name, lang, text string
+		covered          []string
+	}{
+		{"kvnr in a URL query", "de", "Profil: https://kasse.example.de/u/erika.mustermann?kvnr=Q482073154&geb=12081964",
+			[]string{"https://kasse.example.de/u/erika.mustermann?kvnr=Q482073154&geb=12081964"}},
+		{"vat in a URL query", "en", "See https://shop.example.com/orders?vat=DE271839468&customer=jane.doe",
+			[]string{"https://shop.example.com/orders?vat=DE271839468&customer=jane.doe"}},
+		{"rvnr in a URL query", "de", "Link https://example.de/svnr?nr=65170892W538&name=Erika",
+			[]string{"https://example.de/svnr?nr=65170892W538&name=Erika"}},
+		{"id card in a URL fragment", "de", "Ausweis-Scan: https://cdn.example.de/scan#CF7GH3K2M0",
+			[]string{"https://cdn.example.de/scan#CF7GH3K2M0"}},
+		{"plates after names", "de", "Kfz-Liste:\nErika Mustermann B-XY 98E\nJonas Weber M-AB 1234",
+			[]string{"Erika Mustermann", "B-XY 98E", "Jonas Weber", "M-AB 1234"}},
+		{"plate after a holder", "de", "Parkausweis: Kennzeichen K-AB 123, Halter Jonas Weber K-AB 124",
+			[]string{"K-AB 123", "Jonas Weber", "K-AB 124"}},
+		{"plate after a first name", "de", "Kennzeichen von Erika M-AB 1234",
+			[]string{"Erika", "M-AB 1234"}},
+		{"spaced phone near a tax-number label", "de", "Steuernummer: siehe Bescheid. Tel. +49 53 815 08158",
+			[]string{"+49 53 815 08158"}},
+	}
+	for _, c := range cases {
+		c := c
+		t.Run(c.name, func(t *testing.T) {
+			res := deIDsEngineRun(t, e, c.lang, c.text)
+			cov := make([]bool, len(c.text))
+			for _, r := range res {
+				for i := r.Start; i < r.End; i++ {
+					cov[i] = true
+				}
+			}
+			for _, sfc := range c.covered {
+				i := strings.Index(c.text, sfc)
+				if i < 0 {
+					t.Fatalf("surface %q not in text", sfc)
+				}
+				for j := i; j < i+len(sfc); j++ {
+					if !cov[j] {
+						t.Errorf("%q: byte %d (%q) not covered; findings: %s", sfc, j, c.text[j:j+1], deIDsEngineKey(c.text, res))
+						break
+					}
+				}
 			}
 		})
 	}

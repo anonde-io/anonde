@@ -24,9 +24,15 @@ type deIDsHit struct {
 // findings sorted by start offset, then entity.
 func deIDsAnalyzeAll(t *testing.T, text string) []deIDsHit {
 	t.Helper()
+	return deIDsAnalyzeLang(t, text, "de")
+}
+
+// deIDsAnalyzeLang is deIDsAnalyzeAll for a given request language.
+func deIDsAnalyzeLang(t *testing.T, text, language string) []deIDsHit {
+	t.Helper()
 	var all []analyzer.RecognizerResult
 	for _, r := range ParityDE() {
-		res, err := r.Analyze(context.Background(), text, nil, "de")
+		res, err := r.Analyze(context.Background(), text, nil, language)
 		if err != nil {
 			t.Fatalf("%s: %v", r.Name(), err)
 		}
@@ -53,9 +59,9 @@ func deIDsAnalyzeAll(t *testing.T, text string) []deIDsHit {
 	return out
 }
 
-func deIDsExpect(t *testing.T, text string, want ...deIDsHit) {
+func deIDsExpect(t *testing.T, language, text string, want ...deIDsHit) {
 	t.Helper()
-	got := deIDsAnalyzeAll(t, text)
+	got := deIDsAnalyzeLang(t, text, language)
 	if len(want) == 0 {
 		want = []deIDsHit{}
 	}
@@ -91,10 +97,20 @@ func TestDEIDs_Recognizers(t *testing.T) {
 			[]deIDsHit{{"DE_PASSPORT", "LM2X4R7T9", cx}}},
 		{"label before value wins", "Ausweisnummer: CF7GH3K2M, Passnummer: LM2X4R7T9",
 			[]deIDsHit{{"DE_ID_CARD", "CF7GH3K2M", cx}, {"DE_PASSPORT", "LM2X4R7T9", cx}}},
-		{"english passport word alone does not gate", "passport number CF7GH3K2M", nil},
-		{"english passport word types a checked number", "passport number CF7GH3K2M0",
+		{"en: english passport word alone does not gate", "passport number CF7GH3K2M", nil},
+		{"english passport word gates in a German request", "Passport: CF7GH3K2M",
+			[]deIDsHit{{"DE_PASSPORT", "CF7GH3K2M", cx}}},
+		{"en: english passport word types a checked number", "passport number CF7GH3K2M0",
 			[]deIDsHit{{"DE_PASSPORT", "CF7GH3K2M0", v}}},
-		{"german passport phrase gates", "German passport no. CF7GH3K2M",
+		{"en: english pass word does not gate", "Boarding pass issued. Passport number X12345678", nil},
+		{"german short pass label gates", "- Pass: V92K0242F",
+			[]deIDsHit{{"DE_PASSPORT", "V92K0242F", cx}}},
+		{"german noun Pass gates", "Teilnehmer mit dem Pass M53G5915V und",
+			[]deIDsHit{{"DE_PASSPORT", "M53G5915V", cx}}},
+		{"german Pass-ID gates", "Mieterin, Pass-ID [L23V9270Z], wohnhaft",
+			[]deIDsHit{{"DE_PASSPORT", "L23V9270Z", cx}}},
+		{"capital Pass inside a word does not gate", "Passwort FGH123JKL", nil},
+		{"en: german passport phrase gates", "German passport no. CF7GH3K2M",
 			[]deIDsHit{{"DE_PASSPORT", "CF7GH3K2M", cx}}},
 		{"provisional id card", "vorläufiger Personalausweis F1234567",
 			[]deIDsHit{{"DE_ID_CARD", "F1234567", cx}}},
@@ -160,6 +176,22 @@ func TestDEIDs_Recognizers(t *testing.T) {
 		{"tax number bad prefix", "Steuernummer 6181081542177", nil},
 		{"tax number 13 without inserted zero", "Steuernummer 2893181542177", nil},
 		{"tax number without context", "Ref 93/815/42177", nil},
+		{"tax number BW 5/5", "Steuernummer 66815/08156",
+			[]deIDsHit{{"DE_TAX_NUMBER", "66815/08156", cx}}},
+		{"tax number BY without FFF 3/5", "Steuernummer 815/08152",
+			[]deIDsHit{{"DE_TAX_NUMBER", "815/08152", cx}}},
+		{"tax number RP before EOSS 2/3/4/1", "Steuernummer 99/815/0815/2",
+			[]deIDsHit{{"DE_TAX_NUMBER", "99/815/0815/2", cx}}},
+		{"tax number HB spaced", "Steuernummer: 97 123 01233",
+			[]deIDsHit{{"DE_TAX_NUMBER", "97 123 01233", cx}}},
+		{"tax number HE spaced", "Steuernummer 053 815 08158",
+			[]deIDsHit{{"DE_TAX_NUMBER", "053 815 08158", cx}}},
+		{"tax number HE spaced without leading 0", "Steuernummer 53 815 08158",
+			[]deIDsHit{{"DE_TAX_NUMBER", "53 815 08158", cx}}},
+		{"tax number slash bad shape", "Steuernummer 12/2024", nil},
+		{"spaced phone after country code", "Steuernummer siehe Tel. +49 53 815 08158", nil},
+		{"spaced phone after area code in parens", "Steuernummer siehe Tel. (0) 53 815 08158", nil},
+		{"spaced phone with extension group", "Steuernummer siehe Tel. 053 815 08158 12", nil},
 
 		// --- KFZ -------------------------------------------------------
 		{"kfz", "Kennzeichen: M AB 1234",
@@ -170,6 +202,12 @@ func TestDEIDs_Recognizers(t *testing.T) {
 			[]deIDsHit{{"DE_KFZ", "TÜ AB 123H", cx}}},
 		{"kfz without context", "Der BMW X 5 steht hier.", nil},
 		{"kfz leading zero", "Kennzeichen M AB 0123", nil},
+		{"kfz one-letter district after a name starts after the hyphen", "Kfz-Liste:\nErika Mustermann B-XY 98E",
+			[]deIDsHit{{"DE_KFZ", "XY 98E", cx}}},
+		{"kfz one-letter district after context words keeps the district", "Kfz-Kennzeichen B-XY 98E",
+			[]deIDsHit{{"DE_KFZ", "B-XY 98E", cx}}},
+		{"kfz two-letter district after a name keeps the district", "Kennzeichen von Jonas Weber HH-AB 123",
+			[]deIDsHit{{"DE_KFZ", "HH-AB 123", cx}}},
 
 		// --- Handelsregister -------------------------------------------
 		{"hrb", "Amtsgericht München HRB 123456",
@@ -179,6 +217,12 @@ func TestDEIDs_Recognizers(t *testing.T) {
 		{"hrb nr", "Muster GmbH, HRB Nr. 5555",
 			[]deIDsHit{{"DE_HANDELSREGISTER", "HRB Nr. 5555", cx}}},
 		{"hrb without context", "HRB 123456", nil},
+		{"hrb before a town starting with B", "Amtsgericht Bonn HRB 9876 Bonn",
+			[]deIDsHit{{"DE_HANDELSREGISTER", "HRB 9876", cx}}},
+		{"hrb before a town starting with an umlaut-B word", "Amtsgericht HRB 9876 Bärstadt",
+			[]deIDsHit{{"DE_HANDELSREGISTER", "HRB 9876", cx}}},
+		{"hrb suffix before punctuation", "Amtsgericht Charlottenburg, HRB 12345 B.",
+			[]deIDsHit{{"DE_HANDELSREGISTER", "HRB 12345 B", cx}}},
 
 		// --- Führerschein ----------------------------------------------
 		{"fuehrerschein valid", "Führerscheinnummer: Q217TKZ83X1",
@@ -192,7 +236,11 @@ func TestDEIDs_Recognizers(t *testing.T) {
 		c := c
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			deIDsExpect(t, c.text, c.want...)
+			lang := "de"
+			if strings.HasPrefix(c.name, "en: ") {
+				lang = "en"
+			}
+			deIDsExpect(t, lang, c.text, c.want...)
 		})
 	}
 }
@@ -223,6 +271,11 @@ func TestDEIDs_Negatives(t *testing.T) {
 		"Please send the invoice to accounts@example.com by Friday.",
 		// hyphenated and URL-embedded values are left to the recognizer of the whole
 		"Akte KV-Q482073154-01", "https://example.org/kunden/Q482073154", "Q482073154@example.org",
+		// identifiers in URL query strings and fragments stay with the URL
+		"https://kasse.example.de/u/profil?kvnr=Q482073154&geb=12081964",
+		"https://shop.example.com/orders?vat=DE271839468&customer=jane.doe",
+		"https://example.de/svnr?nr=65170892W538&name=Erika",
+		"https://cdn.example.de/scan#CF7GH3K2M0", "(www.example.de/?id=Q482073154)",
 		"Az. 10 Ls 296/22",
 	}
 	for _, n := range negatives {

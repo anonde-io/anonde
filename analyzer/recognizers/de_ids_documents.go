@@ -10,9 +10,9 @@ import (
 // Krankenversichertennummer (KVNR), lebenslange Arztnummer (LANR) and
 // Betriebsstättennummer (BSNR).
 //
-// One token can satisfy several of these formats: "T220001293" is a valid
-// KVNR shape and a valid ICAO document number, and a nine-digit number can be
-// a LANR, a BSNR or a passport number. deIDsScanDocuments therefore
+// One token can satisfy several of these formats: "M700048120" (synthetic)
+// is a valid KVNR and a valid ICAO document number, and a nine-digit number
+// can be a LANR, a BSNR or a passport number. deIDsScanDocuments therefore
 // classifies every token once, giving it to exactly one kind: the kind whose
 // context word is nearest, else the only kind valid without context, else a
 // fixed priority. The five recognizers below each keep their own kind, so no
@@ -63,8 +63,10 @@ import (
 //     of the nine before it, with at least one letter: no context needed. All
 //     other forms (nine-character serial, failed check digit, provisional
 //     eight-character numbers) need a German document word nearby
-//     (deIDsDocGateContext). All-digit tokens are never documents here
-//     (except in an ID card MRZ line), see deIDsClassifyDocument.
+//     (deIDsDocGated). In a German-language request ("de", "de-DE", ...) an
+//     English document word ("passport", "id card") counts too. All-digit
+//     tokens are never documents here (except in an ID card MRZ line), see
+//     deIDsClassifyDocument.
 //   - LANR: checksum and a context word (bare nine digits; a tenth of all
 //     nine-digit numbers pass the checksum).
 //   - BSNR: region code and a context word.
@@ -72,10 +74,11 @@ import (
 var (
 	// deIDsIDCardContext and deIDsPassportContext decide between the two
 	// documents and feed the engine's context boost. They hold English words
-	// too ("passport"), so they must not gate: an English "passport number"
-	// is more often American or Indian, and the 8- and 9-character German
-	// shapes overlap those (US_PASSPORT "[A-Z]\d{8}", IN_PASSPORT
-	// "[A-Z]\d{7}"). deIDsDocGateContext gates instead.
+	// too ("passport"), so they gate only in German-language requests: in
+	// English text a "passport number" is more often American or Indian,
+	// and the 8- and 9-character German shapes overlap those (US_PASSPORT
+	// "[A-Z]\d{8}", IN_PASSPORT "[A-Z]\d{7}", both English-only).
+	// deIDsDocGateContext gates in every language.
 	deIDsIDCardContext = deIDsContext{
 		words: []string{"perso", "id card", "identity card", "national id", "id-karte", "personalausweis", "personalausweisnummer", "ausweis", "ausweisnummer"},
 		stems: []string{"ausweis", "identitätskarte"},
@@ -88,9 +91,12 @@ var (
 	// digit needs nearby: German document words, or an English phrase that
 	// names the German document.
 	deIDsDocGateContext = deIDsContext{
-		words: []string{"pass", "pass-nr", "passnr", "perso"},
+		// The lower-case word "pass" does not gate: it is also English
+		// ("boarding pass"). The capitalised German noun "Pass" does (see
+		// deIDsDocGated), and so do "pass:" and "Pass-Nr." in any case.
+		words: []string{"pass-nr", "passnr", "pass nr", "perso"},
 		stems: []string{
-			"ausweis", "reisepass", "passnummer", "identitätskarte",
+			"pass:", "ausweis", "reisepass", "passnummer", "identitätskarte",
 			"dokumentennummer", "german passport", "german id",
 			"german identity", "german national id",
 		},
@@ -247,7 +253,7 @@ type deIDsDocCandidate struct {
 }
 
 // deIDsDocPriority breaks a tie when no context word decides: the shape
-// that defines the kind beats one that merely allows it ("T220001293" is a
+// that defines the kind beats one that merely allows it ("M700048120" is a
 // KVNR by definition; an ID card serial only sometimes looks like that).
 var deIDsDocPriority = map[deIDsDocKind]int{
 	deIDsKindKVNR:     0,
@@ -264,8 +270,8 @@ var deIDsMRZPassportRE = regexp.MustCompile(`([0-9A-Z]{9}[0-9])D<<`)
 
 // deIDsScanDocuments classifies every identity-document and health-system
 // token in text.
-func deIDsScanDocuments(text string) []deIDsDocHit {
-	lower := deIDsLower(text)
+func deIDsScanDocuments(text, language string) []deIDsDocHit {
+	var lower string // lower-cased on the first candidate token
 	var hits []deIDsDocHit
 
 	// MRZ passport line: the "D<<" after the check digit marks a passport.
@@ -292,7 +298,10 @@ func deIDsScanDocuments(text string) []deIDsDocHit {
 		if !deIDsIsolated(text, s, e) {
 			continue
 		}
-		if h, ok := deIDsClassifyDocument(text, lower, s, e); ok {
+		if lower == "" {
+			lower = deIDsLower(text)
+		}
+		if h, ok := deIDsClassifyDocument(text, lower, language, s, e); ok {
 			hits = append(hits, h)
 		}
 	}
@@ -300,7 +309,7 @@ func deIDsScanDocuments(text string) []deIDsDocHit {
 }
 
 // deIDsClassifyDocument gives the token text[s:e] one kind, or none.
-func deIDsClassifyDocument(text, lower string, s, e int) (deIDsDocHit, bool) {
+func deIDsClassifyDocument(text, lower, language string, s, e int) (deIDsDocHit, bool) {
 	tok := text[s:e]
 	allDigits := digitsOnly(tok)
 	if allDigits && deIDsAfterDigitGroup(text, s) {
@@ -364,7 +373,7 @@ func deIDsClassifyDocument(text, lower string, s, e int) (deIDsDocHit, bool) {
 				return 0
 			}
 			r := deIDsMinRank(rankID, rankPass)
-			if r == deIDsNoRank && deIDsHasContext(lower, s, e, deIDsDocGateContext) {
+			if r == deIDsNoRank && deIDsDocGated(text, lower, s, e) {
 				// Only a gate word is near ("dokumentennummer"): eligible,
 				// ranked behind any kind with a word of its own.
 				r = 2*deIDsContextWindow + 2
@@ -374,12 +383,20 @@ func deIDsClassifyDocument(text, lower string, s, e int) (deIDsDocHit, bool) {
 		return deIDsNoRank
 	}
 
+	// In a German-language request any document word opens the gate,
+	// English labels included ("Passport: …" in a German form): no English
+	// recognizer runs there to claim the number. Elsewhere only German
+	// gate words do, so US_PASSPORT and IN_PASSPORT keep "passport number
+	// X12345678".
+	docGate := deIDsDocGated(text, lower, s, e) ||
+		(deIDsGermanLanguage(language) && deIDsMinRank(rankID, rankPass) != deIDsNoRank)
+
 	best := -1
 	bestRank := deIDsNoRank
 	for i, c := range cands {
 		r := rankOf(c.kind)
 		if c.gated && (r == deIDsNoRank ||
-			(c.kind == deIDsKindDocument && !idMRZ && !deIDsHasContext(lower, s, e, deIDsDocGateContext))) {
+			(c.kind == deIDsKindDocument && !idMRZ && !docGate)) {
 			continue
 		}
 		if best < 0 || deIDsRankLess(r, bestRank) ||
@@ -399,6 +416,52 @@ func deIDsClassifyDocument(text, lower string, s, e int) (deIDsDocHit, bool) {
 		}
 	}
 	return deIDsDocHit{deIDsSpan{s, e, c.score}, kind}, true
+}
+
+// deIDsGermanLanguage reports whether language is German ("de", "de-DE",
+// "de_AT", ...).
+func deIDsGermanLanguage(language string) bool {
+	return language == "de" || strings.HasPrefix(language, "de-") || strings.HasPrefix(language, "de_")
+}
+
+// deIDsDocGated reports whether a document number without a passing check
+// digit at text[s:e] has a gate word near: one of deIDsDocGateContext, or
+// the German noun "Pass" written with its capital ("Pass-ID", "mit dem Pass").
+func deIDsDocGated(text, lower string, s, e int) bool {
+	return deIDsHasContext(lower, s, e, deIDsDocGateContext) || deIDsCasedWordNear(text, s, e, "Pass")
+}
+
+// deIDsCasedWordNear reports whether w, matched case-sensitively as a whole
+// word (no ASCII letter or digit on either side), occurs within
+// deIDsContextWindow bytes of text[s:e].
+func deIDsCasedWordNear(text string, s, e int, w string) bool {
+	lo, hi := s-deIDsContextWindow, e+deIDsContextWindow
+	if lo < 0 {
+		lo = 0
+	}
+	if hi > len(text) {
+		hi = len(text)
+	}
+	edge := func(i int) bool {
+		if i < 0 || i >= len(text) {
+			return true
+		}
+		c := text[i]
+		return !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
+	}
+	for from := lo; from < hi; {
+		i := strings.Index(text[from:hi], w)
+		if i < 0 {
+			return false
+		}
+		a := from + i
+		b := a + len(w)
+		if (b <= s || a >= e) && edge(a-1) && edge(b) {
+			return true
+		}
+		from = a + 1
+	}
+	return false
 }
 
 // deIDsRankLess reports whether rank a is closer than rank b; deIDsNoRank is
@@ -425,9 +488,9 @@ func newDEIDsDocRecognizer(name, entity string, kind deIDsDocKind, ctx deIDsCont
 		name:   name,
 		entity: entity,
 		ctx:    ctx,
-		find: func(text string) []deIDsSpan {
+		findLang: func(text, language string) []deIDsSpan {
 			var out []deIDsSpan
-			for _, h := range deIDsScanDocuments(text) {
+			for _, h := range deIDsScanDocuments(text, language) {
 				if h.kind == kind {
 					out = append(out, h.deIDsSpan)
 				}

@@ -21,12 +21,14 @@ import "regexp"
 // unproven birth dates and exhausted serial numbers to rules of the carriers
 // that this file cannot source, and the German Wikipedia article on the
 // Versicherungsnummer reports birth-day values above 31 for the latter.
-// Presidio's DeSocialSecurityRecognizer accepts days 51-81 only; that rule
-// has no source in VKVV § 2.
+// Presidio's DeSocialSecurityRecognizer accepts only birth days 01-31 or
+// 51-81 and months 01-12; VKVV § 2 does not state that restriction, so this
+// recognizer accepts every digit pair (a superset of Presidio's matches).
 //
 // Gating: checksum, no context needed. A failing checksum drops the match.
-// Accepted surfaces: "15070649C103"-shaped, and the grouping printed on the
-// Sozialversicherungsausweis, "15 070649 C 103", with single spaces.
+// Accepted surfaces: twelve characters without spaces ("65170892W538",
+// synthetic), and the grouping printed on the Sozialversicherungsausweis,
+// "65 170892 W 538", with single spaces.
 
 var deIDsRVNRRE = regexp.MustCompile(`(\d{2}) ?(\d{6}) ?([A-Z]) ?(\d{3})`)
 

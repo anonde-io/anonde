@@ -1,6 +1,11 @@
 package recognizers
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
 
 // Handelsregisternummer (DE_HANDELSREGISTER).
 //
@@ -28,7 +33,23 @@ import "regexp"
 // broad (court, register and legal-form words), since the anchor already
 // carries most of the precision.
 
-var deIDsHandelsregisterRE = regexp.MustCompile(`HR[AB] ?(?:Nr\.? ?)?\d{1,6}(?: B)?`)
+var deIDsHandelsregisterRE = regexp.MustCompile(`HR[AB] ?(?:Nr\.? ?)?\d{1,6}`)
+
+// deIDsHandelsregisterEnd extends the number at text[:e] over a trailing
+// " B" suffix when that "B" is a token of its own ("HRB 12345 B"), not the
+// first letter of the next word ("HRB 9876 Bonn").
+func deIDsHandelsregisterEnd(text string, e int) int {
+	if !strings.HasPrefix(text[e:], " B") {
+		return e
+	}
+	if e+2 < len(text) {
+		r, _ := utf8.DecodeRuneInString(text[e+2:])
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return e
+		}
+	}
+	return e + 2
+}
 
 var deIDsHandelsregisterContext = deIDsContext{
 	words: []string{
@@ -42,14 +63,15 @@ func deIDsFindHandelsregister(text string) []deIDsSpan {
 	var out []deIDsSpan
 	var lower string
 	for _, m := range deIDsHandelsregisterRE.FindAllStringIndex(text, -1) {
-		if !deIDsIsolated(text, m[0], m[1]) {
+		s, e := m[0], deIDsHandelsregisterEnd(text, m[1])
+		if !deIDsIsolated(text, s, e) {
 			continue
 		}
 		if lower == "" {
 			lower = deIDsLower(text)
 		}
-		if deIDsHasContext(lower, m[0], m[1], deIDsHandelsregisterContext) {
-			out = append(out, deIDsSpan{m[0], m[1], deIDsScoreContext})
+		if deIDsHasContext(lower, s, e, deIDsHandelsregisterContext) {
+			out = append(out, deIDsSpan{s, e, deIDsScoreContext})
 		}
 	}
 	return out

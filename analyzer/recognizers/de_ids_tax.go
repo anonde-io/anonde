@@ -90,33 +90,52 @@ func NewDEVATIDRecognizer() *deIDsRecognizer {
 // ---------------------------------------------------------------------------
 //
 // The Steuernummer is assigned by the local Finanzamt (it changes when the
-// taxpayer moves; the lifelong Steuer-ID does not). Formats, per state, as
-// tabulated by the BZSt (Steuernummer structure list, cited by
-// https://de.wikipedia.org/wiki/Steuernummer, which this file used):
+// taxpayer moves; the lifelong Steuer-ID does not).
 //
-//   - state format with slashes: FF/BBB/UUUUP (2/3/5: BW, BE, HB, HH, NI,
-//     RP, SL, SH), FFF/BBB/UUUUP (3/3/5: BY, BB, MV, SN, ST, TH, and HE as
-//     0FF/BBB/UUUUP), FFF/BBBB/UUUP (3/4/4: NW).
-//   - federal format, 12 digits: state prefix + Finanzamt + district + number.
-//   - federal format for electronic filing (ELSTER), 13 digits: the 12-digit
-//     form with a "0" inserted after the fourth digit.
-//   - state prefixes of the federal formats: 10 SL, 11 BE, 21 SH, 22 HH,
-//     23 NI, 24 HB, 26 HE, 27 RP, 28 BW, 3 BB/SN/ST, 4 MV/TH, 5 NW, 9 BY.
+// Source: ELSTER interface specification "Prüfung der Steuer- und
+// Steueridentifikationsnummer" (Bayerisches Landesamt für Steuern, Stand
+// 16.11.2026), section 3 and table 4-1, which gives the format printed on
+// tax assessments in every state:
+// https://download.elster.de/download/schnittstellen/Pruefung_der_Steuer_und_Steueridentifikatsnummer.pdf
 //
-// The last digit P is a check digit whose algorithm differs by state and is
-// not published in a source this file could reach, so it is not validated.
-// Presidio's DeTaxNumberRecognizer expects the 13-digit form to start 01-16;
-// that does not match the federal prefixes above.
+//   - FF/BBB/UUUUP (2/3/5): BE, HH, NI, RP, SH.
+//   - FFF/BBB/UUUUP (3/3/5): BY, BB, MV, SL, SN, ST, TH.
+//   - FFF/BBBB/UUUP (3/4/4): NW.
+//   - FFBBB/UUUUP (5/5): BW.
+//   - FF BBB UUUUP (2 3 5, spaces): HB; also SH before its EOSS switch, and
+//     HE when the leading 0 is dropped, which the spec says is common.
+//   - 0FF BBB UUUUP (3 3 5, spaces): HE.
+//   - BBB/UUUUP (3/5): BY offices that leave out FFF (spec, notes to 4-1).
+//   - FF/BBB/UUUU/P (2/3/4/1): RP before its EOSS switch (spec, page 13).
+//   - ELSTER format, 13 digits: four-digit Bundesfinanzamtsnummer, "0",
+//     district and number, check digit (FFFF0BBBUUUUP; NW FFFF0BBBBUUUP).
+//     The Bundesfinanzamtsnummer starts with the state number: 10 SL, 11 BE,
+//     21 SH, 22 HH, 23 NI, 24 HB, 26 HE, 27 RP, 28 BW, 3 BB/SN/ST, 4 MV/TH,
+//     5 NW, 9 BY.
+//   - unified federal format, 12 digits: the 13-digit form without the
+//     inserted 0 (BZSt, "Erklärung Aufbau 12-stellige Steuernummer", as
+//     cited by https://de.wikipedia.org/wiki/Steuernummer).
 //
-// Gating: context only (no checksum). The 12- and 13-digit forms must carry
-// a valid state prefix (and the inserted 0 for 13 digits). Grouping with
-// spaces ("21 815 08150") is not accepted: it is the shape of a phone number
-// and of the Steuer-ID's spaced groups.
+// The check digit P differs by state (spec section 6). It is not validated
+// here, so every form needs a context word. Presidio's DeTaxNumberRecognizer
+// expects the 13-digit form to start 01-16, which does not match the state
+// numbers above.
+//
+// The spaced forms share their shape with phone numbers. They are skipped
+// when a digit, ")", "+" or "/" comes before them (an area or country code,
+// "+49 53 815 08158") or a digit group follows them, so the phone finding
+// keeps the whole number.
 
 var (
-	deIDsTaxSlashRE   = regexp.MustCompile(`\d{2,3}/\d{3,4}/\d{4,5}`)
+	deIDsTaxSlashRE   = regexp.MustCompile(`\d{2,5}(?:/\d{1,5}){1,3}`)
+	deIDsTaxSpacedRE  = regexp.MustCompile(`\d{2,3} \d{3} \d{5}`)
 	deIDsTaxFederalRE = regexp.MustCompile(`\d{12,13}`)
 )
+
+// deIDsTaxSlashShapes lists the group lengths of the slash formats.
+var deIDsTaxSlashShapes = [][]int{
+	{2, 3, 5}, {3, 3, 5}, {3, 4, 4}, {5, 5}, {3, 5}, {2, 3, 4, 1},
+}
 
 var deIDsTaxNumberContext = deIDsContext{
 	words: []string{"st-nr", "st.-nr", "st.nr", "stnr", "st nr", "tax number", "tax no", "tax ref"},
@@ -124,7 +143,7 @@ var deIDsTaxNumberContext = deIDsContext{
 }
 
 // deIDsTaxPrefixOK reports whether a federal-format Steuernummer starts with
-// a state prefix.
+// a state number.
 func deIDsTaxPrefixOK(s string) bool {
 	switch s[0] {
 	case '3', '4', '5', '9':
@@ -137,14 +156,47 @@ func deIDsTaxPrefixOK(s string) bool {
 	return false
 }
 
-// deIDsTaxSlashOK reports whether the slash groups are 2/3/5, 3/3/5 or 3/4/4.
+// deIDsTaxSlashOK reports whether the slash groups of s have one of the
+// lengths in deIDsTaxSlashShapes.
 func deIDsTaxSlashOK(s string) bool {
 	parts := strings.Split(s, "/")
-	if len(parts) != 3 {
-		return false
+	for _, shape := range deIDsTaxSlashShapes {
+		if len(shape) != len(parts) {
+			continue
+		}
+		ok := true
+		for i, p := range parts {
+			if len(p) != shape[i] {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return true
+		}
 	}
-	shape := [3]int{len(parts[0]), len(parts[1]), len(parts[2])}
-	return shape == [3]int{2, 3, 5} || shape == [3]int{3, 3, 5} || shape == [3]int{3, 4, 4}
+	return false
+}
+
+// deIDsTaxSpacedFree reports whether the spaced form text[s:e] stands apart
+// from a phone number: no digit, ")", "+" or "/" before it and no digit
+// group after it, across spaces and tabs.
+func deIDsTaxSpacedFree(text string, s, e int) bool {
+	i := s
+	for i > 0 && (text[i-1] == ' ' || text[i-1] == '\t') {
+		i--
+	}
+	if i > 0 {
+		switch c := text[i-1]; {
+		case isASCIIDigit(c), c == ')', c == '+', c == '/':
+			return false
+		}
+	}
+	j := e
+	for j < len(text) && (text[j] == ' ' || text[j] == '\t') {
+		j++
+	}
+	return j == e || j >= len(text) || !isASCIIDigit(text[j])
 }
 
 func deIDsFindTaxNumber(text string) []deIDsSpan {
@@ -160,6 +212,11 @@ func deIDsFindTaxNumber(text string) []deIDsSpan {
 	}
 	for _, m := range deIDsTaxSlashRE.FindAllStringIndex(text, -1) {
 		if deIDsIsolated(text, m[0], m[1]) && deIDsTaxSlashOK(text[m[0]:m[1]]) {
+			emit(m[0], m[1])
+		}
+	}
+	for _, m := range deIDsTaxSpacedRE.FindAllStringIndex(text, -1) {
+		if deIDsIsolated(text, m[0], m[1]) && deIDsTaxSpacedFree(text, m[0], m[1]) {
 			emit(m[0], m[1])
 		}
 	}

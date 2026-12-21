@@ -160,13 +160,16 @@ func deIDsHasContext(lower string, s, e int, c deIDsContext) bool {
 }
 
 // deIDsIsolated reports whether text[s:e] is a token of its own: no letter or
-// digit touches it, and no joiner links it to more of a longer value. A
-// joiner is "-", "/", "\", "@" or "+" before or after a letter or digit, or
-// "." or "," before or after a digit. Such a token is part of a URL, an email
-// address, a hyphenated case number or an amount, which other recognizers
-// cover whole; emitting the inner part at a higher score would make the
-// conflict resolver drop the whole and leave the rest visible.
+// digit touches it, no joiner links it to more of a longer value, and it is
+// not inside a URL. A joiner is "-", "/", "\", "@" or "+" before or after a
+// letter or digit, or "." or "," before or after a digit. Such a token is part
+// of a URL, an email address, a hyphenated case number or an amount, which
+// other recognizers cover whole; emitting the inner part at a higher score
+// would make the conflict resolver drop the whole and leave the rest visible.
 func deIDsIsolated(text string, s, e int) bool {
+	if deIDsInURL(text, s) {
+		return false
+	}
 	if s > 0 {
 		r, n := utf8.DecodeLastRuneInString(text[:s])
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
@@ -192,6 +195,30 @@ func deIDsIsolated(text string, s, e int) bool {
 		}
 	}
 	return true
+}
+
+// deIDsURLScan bounds how far deIDsInURL looks back for a URL scheme.
+const deIDsURLScan = 2048
+
+// deIDsInURL reports whether position s sits inside a URL: the run of
+// non-space characters that ends at s contains "://" or "www.", the two
+// starts URLRecognizer anchors on (url.go). A query value or fragment
+// ("?kvnr=…&…", "#…") is not linked by a joiner, so this is the check that
+// keeps an identifier there from evicting the URL finding.
+func deIDsInURL(text string, s int) bool {
+	lo := s
+	for lo > 0 && s-lo < deIDsURLScan {
+		r, n := utf8.DecodeLastRuneInString(text[:lo])
+		if unicode.IsSpace(r) {
+			break
+		}
+		lo -= n
+	}
+	run := text[lo:s]
+	if len(run) < 4 {
+		return false
+	}
+	return strings.Contains(run, "://") || strings.Contains(strings.ToLower(run), "www.")
 }
 
 // deIDsJoins reports whether separator sep links the token to beyond.
@@ -252,13 +279,15 @@ type deIDsSpan struct {
 }
 
 // deIDsRecognizer is the EntityRecognizer behind every lane-L5 constructor.
-// find returns the spans for one text; the recognizer adds the entity type
+// find returns the spans for one text; findLang, when set, is used instead
+// and also gets the request language. The recognizer adds the entity type
 // and its own name.
 type deIDsRecognizer struct {
-	name   string
-	entity string
-	ctx    deIDsContext
-	find   func(text string) []deIDsSpan
+	name     string
+	entity   string
+	ctx      deIDsContext
+	find     func(text string) []deIDsSpan
+	findLang func(text, language string) []deIDsSpan
 }
 
 func (r *deIDsRecognizer) Name() string                 { return r.name }
@@ -272,11 +301,16 @@ func (r *deIDsRecognizer) ContextKeywords() map[string][]string {
 }
 
 // Analyze runs the recognizer's finder over text.
-func (r *deIDsRecognizer) Analyze(_ context.Context, text string, _ []string, _ string) ([]analyzer.RecognizerResult, error) {
+func (r *deIDsRecognizer) Analyze(_ context.Context, text string, _ []string, language string) ([]analyzer.RecognizerResult, error) {
 	if text == "" {
 		return nil, nil
 	}
-	spans := r.find(text)
+	var spans []deIDsSpan
+	if r.findLang != nil {
+		spans = r.findLang(text, language)
+	} else {
+		spans = r.find(text)
+	}
 	if len(spans) == 0 {
 		return nil, nil
 	}

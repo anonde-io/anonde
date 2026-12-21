@@ -1,6 +1,10 @@
 package recognizers
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+	"unicode/utf8"
+)
 
 // ---------------------------------------------------------------------------
 // KFZ-Kennzeichen (DE_KFZ)
@@ -24,12 +28,78 @@ import "regexp"
 //
 // Gating: context only. The shape also fits all-caps phrases ("BMW X 5",
 // "ICD C 50").
+//
+// One-letter districts with a hyphen ("B-XY 98E") after a capitalised word:
+// DEAnomalyRecognizer (de_anomaly.go) reads "Erika Mustermann B-" as one
+// PERSON span, because "B-" fits its name-token pattern. A plate span starting
+// at "B" would overlap that span from inside, and the conflict resolver would
+// drop the whole PERSON span for the higher-scoring plate, leaving the name
+// visible. In that position the span starts after the hyphen ("XY 98E"), so
+// the two spans meet without overlapping. The exception is a run made only of
+// context words ("Kennzeichen B-XY 98E"): no name to lose there, so the plate
+// keeps its full span. See deIDsKFZStart.
 
 var deIDsKFZRE = regexp.MustCompile(`[A-ZÄÖÜ]{1,3}[ \-][A-Z]{1,2}[ \-][1-9][0-9]{0,3}[EH]?`)
 
 var deIDsKFZContext = deIDsContext{
 	words: []string{"kfz", "pkw", "lkw", "auto", "license plate", "licence plate", "number plate", "registration plate", "vehicle registration"},
 	stems: []string{"kennzeichen", "nummernschild", "fahrzeug", "zulassung"},
+}
+
+// deIDsKFZNameTokenRE matches a capitalised word plus horizontal space at the
+// end of a string: the token shape of DEAnomalyRecognizer's name patterns.
+var deIDsKFZNameTokenRE = regexp.MustCompile(`[A-ZÄÖÜ][a-zäöüß-]{1,30}[ \t]+$`)
+
+// deIDsKFZStart returns where the plate text[s:e] should start: s, or just
+// after the hyphen of a one-letter district that a preceding run of
+// capitalised words would pull into a heuristic PERSON span.
+func deIDsKFZStart(text string, s int) int {
+	_, n := utf8.DecodeRuneInString(text[s:])
+	if s+n >= len(text) || text[s+n] != '-' {
+		return s
+	}
+	end := s
+	allContext := true
+	tokens := 0
+	for tokens < 5 {
+		lo := end - 64
+		if lo < 0 {
+			lo = 0
+		}
+		for lo > 0 && !utf8.RuneStart(text[lo]) {
+			lo--
+		}
+		loc := deIDsKFZNameTokenRE.FindStringIndex(text[lo:end])
+		if loc == nil {
+			break
+		}
+		word := strings.TrimRight(text[lo+loc[0]:end], " \t")
+		if !deIDsIsContextTerm(deIDsLower(word), deIDsKFZContext) {
+			allContext = false
+		}
+		tokens++
+		end = lo + loc[0]
+	}
+	if tokens == 0 || allContext {
+		return s
+	}
+	return s + n + 1
+}
+
+// deIDsIsContextTerm reports whether word (lower-cased) is one of c's words
+// or contains one of its stems.
+func deIDsIsContextTerm(word string, c deIDsContext) bool {
+	for _, w := range c.words {
+		if word == w {
+			return true
+		}
+	}
+	for _, st := range c.stems {
+		if strings.Contains(word, st) {
+			return true
+		}
+	}
+	return false
 }
 
 func deIDsFindKFZ(text string) []deIDsSpan {
@@ -43,7 +113,7 @@ func deIDsFindKFZ(text string) []deIDsSpan {
 			lower = deIDsLower(text)
 		}
 		if deIDsHasContext(lower, m[0], m[1], deIDsKFZContext) {
-			out = append(out, deIDsSpan{m[0], m[1], deIDsScoreContext})
+			out = append(out, deIDsSpan{deIDsKFZStart(text, m[0]), m[1], deIDsScoreContext})
 		}
 	}
 	return out
