@@ -31,6 +31,15 @@ import (
 //     the nearest visible character on each side is an ASCII or full-width
 //     letter or digit, as in an e-mail address or an ID. Full-width
 //     punctuation in running text ("，" after a Han character) is kept.
+//   - Also folded before a letter or digit: the symbols that open or join an
+//     identifier, ＋ （ ） － ． ／ ＃ ＠ ＿ ：, when the next visible
+//     character is a letter or digit (after folding), whatever precedes them.
+//     A full-width phone number starts with "＋" after a space or a Han
+//     character ("电话：＋４４ ２０ …", "（０３０）"), and the phone patterns
+//     need the "+" or "(". Only the last symbol of a run can qualify, since
+//     the next visible character of any other is a symbol.
+//   - Also folded after a letter or digit: a closing ）, so "（０３０） １２３"
+//     reads "(030) 123". Only the first symbol of a run can qualify.
 //   - U+200C ZERO WIDTH NON-JOINER and U+200D ZERO WIDTH JOINER: removed only
 //     when the nearest visible character on each side is ASCII after folding.
 //     Next to non-ASCII they are kept, because Persian, Urdu, Indic scripts
@@ -42,8 +51,16 @@ import (
 //
 // The rules mirror Presidio's FullWidthAndInvisibleCharsNormalizer
 // (docs/analyzer/text_normalization.md, data-privacy-stack/presidio), with
-// one deliberate difference: Presidio keeps U+200C / U+200D everywhere, which
-// misses a card whose digits are joined by U+200D.
+// two deliberate differences:
+//   - Presidio keeps U+200C / U+200D everywhere, which misses a card whose
+//     digits are joined by U+200D.
+//   - Presidio folds symbols only between letters or digits, which misses a
+//     full-width phone number led by "＋" or written "（０３０） …" (the
+//     before / after a letter or digit rules above). Approved as a deviation
+//     from the Presidio-parity plan on 2026-12-21. The normalized text only
+//     feeds detection and offsets map back to the original, so folding more
+//     can only change which spans are found, and the shadow pass in Analyze
+//     keeps whatever the un-normalized text yields.
 
 // normRun maps a stretch of normalized bytes back to the source text. The
 // normalized bytes [norm, norm+n) come from the source bytes
@@ -160,13 +177,16 @@ func normalizeText(src string) normalizedText {
 
 		// A cluster is a maximal stretch of removed characters, joiners and
 		// full-width symbols. Its full-width symbols form one run in the
-		// visible sequence (the invisibles between them do not count), so
-		// they all fold or none do, decided by the visible neighbours just
-		// outside the cluster. Clusters are maximal, so the rune before i,
-		// if any, is visible.
+		// visible sequence (the invisibles between them do not count): they
+		// all fold when the visible neighbours just outside the cluster are
+		// letters or digits; the last one also folds when it is a lead
+		// symbol and the neighbour after the cluster is a letter or digit,
+		// and the first one when it is "）" after a letter or digit.
+		// Clusters are maximal, so the rune before i, if any, is visible.
 		prev, prevSize := utf8.DecodeLastRuneInString(src[:i])
 		hasPrev := prevSize > 0
 		end, symbols := i, 0
+		var firstSymbol, lastSymbol rune
 		for end < len(src) {
 			r2, s2 := utf8.DecodeRuneInString(src[end:])
 			c2 := classifyNormRune(r2)
@@ -174,16 +194,27 @@ func normalizeText(src string) normalizedText {
 				break
 			}
 			if c2 == ncFullSymbol {
+				if symbols == 0 {
+					firstSymbol = r2
+				}
 				symbols++
+				lastSymbol = r2
 			}
 			end += s2
 		}
 		next, _ := utf8.DecodeRuneInString(src[end:])
 		hasNext := end < len(src)
 
-		foldSymbols := symbols > 0 &&
-			hasPrev && isAlnumAfterFold(prev) &&
-			hasNext && isAlnumAfterFold(next)
+		prevAlnum := hasPrev && isAlnumAfterFold(prev)
+		nextAlnum := hasNext && isAlnumAfterFold(next)
+		foldRun := symbols > 0 && prevAlnum && nextAlnum
+		foldLast := symbols > 0 && nextAlnum && isLeadSymbol(lastSymbol)
+		foldFirst := symbols > 0 && prevAlnum && firstSymbol == fullWidthRightParen
+		// symbolFolds reports whether the k-th full-width symbol of the
+		// cluster (0-based) folds.
+		symbolFolds := func(k int) bool {
+			return foldRun || (k == symbols-1 && foldLast) || (k == 0 && foldFirst)
+		}
 		// A full-width symbol is ASCII after normalization only if it folds.
 		prevASCII := hasPrev && isASCIIAfterFold(prev)
 		nextASCII := hasNext && isASCIIAfterFold(next)
@@ -195,18 +226,18 @@ func normalizeText(src string) normalizedText {
 			case ncRemove:
 				nb.remove(j, s2)
 			case ncFullSymbol:
-				if foldSymbols {
+				if symbolFolds(symbolsSeen) {
 					nb.fold(j, r2)
 				}
 				symbolsSeen++
 			case ncJoiner:
 				left := prevASCII
 				if symbolsSeen > 0 {
-					left = foldSymbols
+					left = symbolFolds(symbolsSeen - 1)
 				}
 				right := nextASCII
 				if symbolsSeen < symbols {
-					right = foldSymbols
+					right = symbolFolds(symbolsSeen)
 				}
 				if left && right {
 					nb.remove(j, s2)
@@ -217,6 +248,19 @@ func normalizeText(src string) normalizedText {
 		i = end
 	}
 	return nb.finish()
+}
+
+// fullWidthRightParen is "）", which folds after a letter or digit.
+const fullWidthRightParen = 0xFF09
+
+// isLeadSymbol reports whether r is one of the full-width symbols that fold
+// before a letter or digit: ＋ （ ） － ． ／ ＃ ＠ ＿ ：.
+func isLeadSymbol(r rune) bool {
+	switch r {
+	case 0xFF0B, 0xFF08, 0xFF09, 0xFF0D, 0xFF0E, 0xFF0F, 0xFF03, 0xFF20, 0xFF3F, 0xFF1A:
+		return true
+	}
+	return false
 }
 
 // isAlnumAfterFold: ASCII letter or digit, or its full-width form.

@@ -31,8 +31,21 @@ func TestNormalizeText_Cases(t *testing.T) {
 		{"symbol run", "a\uFF20\uFF20b", "a@@b"},
 		{"symbol between full-width alnum", "\uFF41\uFF20\uFF42", "a@b"},
 		{"label colon", "Tel\uFF1A030", "Tel:030"},
-		{"symbol at start", "\uFF20b", "\uFF20b"},
+		{"lead symbol at start", "\uFF20b", "@b"},
 		{"symbol at end", "b\uFF20", "b\uFF20"},
+		{"non-lead symbol at start", "\uFF01b", "\uFF01b"},
+		// Lead symbols fold before a letter or digit, whatever precedes.
+		{"plus after space", "Call \uFF0B\uFF14\uFF14 \uFF12\uFF10", "Call +44 20"},
+		{"plus after Han colon", "电话\uFF1A\uFF0B\uFF14\uFF14", "电话\uFF1A+44"},
+		{"parenthesised area code", "Tel. \uFF08\uFF10\uFF13\uFF10\uFF09 \uFF11\uFF12", "Tel. (030) 12"},
+		{"closing paren after Han", "\uFF08注\uFF09 1", "\uFF08注\uFF09 1"},
+		{"closing paren first of a run", "a\uFF09\uFF0C b", "a)\uFF0C b"},
+		{"non-paren symbol after alnum", "a\uFF0C b", "a\uFF0C b"},
+		{"only the last symbol of a run leads", "\uFF0B\uFF08\uFF10", "\uFF0B(0"},
+		{"lead symbol after Han", "中\uFF20b", "中@b"},
+		{"joiner then lead symbol after Han", "中\u200D\uFF20b", "中\u200D@b"},
+		{"invisible between lead symbol and digit", "x \uFF0B\u200B\uFF11", "x +1"},
+		{"non-lead symbol before digit", "中\uFF0C\uFF11", "中\uFF0C1"},
 		{"symbol before space", "b\uFF0C c", "b\uFF0C c"},
 		{"invisible inside symbol run", "a\uFF20\u200B\uFF0Eb", "a@.b"},
 		{"invisible before symbol", "a\u200B\uFF20b", "a@b"},
@@ -75,8 +88,8 @@ func TestNormalizeText_Unchanged(t *testing.T) {
 		"ZWJ ASCII to Arabic":    "a\u200Dب",
 		"ZWJ Arabic to ASCII":    "ب\u200Ca",
 		"full-width punctuation": "中文，测试。（注）",
-		"symbol after Han":       "中\uFF20b",
-		"joiner then symbol":     "中\u200D\uFF20b",
+		"lead symbol before Han": "\uFF08注\uFF09",
+		"symbol before space":    "a\uFF0B b",
 		"no NFKC":                "①²ﬁ",
 		"half-width katakana":    "ｱｲｳ",
 		"beyond U+FF5E":          "｟｠",
@@ -104,6 +117,10 @@ func TestNormalizeText_InvalidUTF8NextToInvisible(t *testing.T) {
 	checkAlignment(t, in, got)
 }
 
+// refLeadSymbols are the full-width symbols that fold before a letter or
+// digit (spelled out here, independent of isLeadSymbol).
+const refLeadSymbols = "＋（）－．／＃＠＿："
+
 // refNormalize is an independent, quadratic reference for normalizeText. It
 // works on a rune slice and looks up each character's neighbours directly,
 // instead of the single-pass cluster walk in normalize.go, and returns the
@@ -125,7 +142,9 @@ func refNormalize(src string) (text string, starts, ends []int) {
 		return rs[k].class == ncFullAlnum || rs[k].r < 0x80 && isASCIIAlnum(rs[k].r)
 	}
 	// symbolFolds: walk out of the run of full-width symbols (and the
-	// invisibles between them) to the visible character on each side.
+	// invisibles between them) to the visible character on each side; a
+	// lead symbol also folds when the next visible character is alnum, and
+	// "）" when the previous one is.
 	symbolFolds := func(k int) bool {
 		l := k - 1
 		for l >= 0 && (!visible(l) || rs[l].class == ncFullSymbol) {
@@ -135,7 +154,21 @@ func refNormalize(src string) (text string, starts, ends []int) {
 		for r < len(rs) && (!visible(r) || rs[r].class == ncFullSymbol) {
 			r++
 		}
-		return l >= 0 && r < len(rs) && alnum(l) && alnum(r)
+		if l >= 0 && r < len(rs) && alnum(l) && alnum(r) {
+			return true
+		}
+		n := k + 1
+		for n < len(rs) && !visible(n) {
+			n++
+		}
+		if strings.ContainsRune(refLeadSymbols, rs[k].r) && n < len(rs) && alnum(n) {
+			return true
+		}
+		p := k - 1
+		for p >= 0 && !visible(p) {
+			p--
+		}
+		return rs[k].r == '）' && p >= 0 && alnum(p)
 	}
 	asciiAfter := func(k int) bool {
 		switch rs[k].class {
@@ -331,9 +364,9 @@ func checkSpanMapping(t *testing.T, src string, got normalizedText) {
 }
 
 func TestFindingsToSource(t *testing.T) {
-	src := "IBAN: DE12\u200B3456 \uFF20x"
+	src := "IBAN: DE12\u200B3456 \uFF0Cx"
 	nt := normalizeText(src)
-	if nt.text != "IBAN: DE123456 \uFF20x" {
+	if nt.text != "IBAN: DE123456 \uFF0Cx" {
 		t.Fatalf("setup: %+q", nt.text)
 	}
 	findings := []RecognizerResult{
@@ -341,14 +374,14 @@ func TestFindingsToSource(t *testing.T) {
 		{Start: 6, End: 99, EntityType: "B"},   // End past text: clamped, kept
 		{Start: 5, End: 5, EntityType: "C"},    // empty: dropped
 		{Start: -1, End: 3, EntityType: "D"},   // negative: dropped
-		{Start: 16, End: 17, EntityType: "E"},  // mid-rune inside the kept "＠": widened
+		{Start: 16, End: 17, EntityType: "E"},  // mid-rune inside the kept "，": widened
 		{Start: 99, End: 100, EntityType: "F"}, // past the end: dropped
 	}
 	got := nt.findingsToSource(findings)
 	want := map[string]string{
 		"A": "DE12\u200B3456",
-		"B": "DE12\u200B3456 \uFF20x",
-		"E": "\uFF20",
+		"B": "DE12\u200B3456 \uFF0Cx",
+		"E": "\uFF0C",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %d findings, want %d: %+v", len(got), len(want), got)
@@ -380,8 +413,8 @@ func TestNormalizeTerms(t *testing.T) {
 		"keep",
 		"jane@example.com",
 		"xy",
-		"\uFF0312", "#12", // edge symbol kept alone, folded in text ("Order＃１２")
-		"AB\uFF0D", "AB-",
+		"#12",             // a lead symbol before a digit folds on its own too
+		"AB\uFF0D", "AB-", // trailing symbol: kept alone, folded between letters in text
 		"ab\u200D", "ab", // trailing joiner: kept alone, removed before ASCII
 	}
 	if !reflect.DeepEqual(got, want) {

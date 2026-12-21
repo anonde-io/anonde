@@ -185,6 +185,36 @@ func TestNormalizeE2E_AnonymizeLeavesNoFragment(t *testing.T) {
 	}
 }
 
+// TestNormalizeE2E_FullWidthPhoneLedBySymbol: a full-width phone number
+// starts with "＋" or "（" after a space or a Han character, where the
+// between-letters-or-digits rule keeps the symbol full-width and no phone
+// pattern matches. Lead symbols fold before a digit and "）" after one
+// (orchestrator-approved deviation from Presidio, 2026-12-21).
+func TestNormalizeE2E_FullWidthPhoneLedBySymbol(t *testing.T) {
+	cases := []struct {
+		name, prefix, pii, suffix, lang string
+	}{
+		{"plus after space", "Call ", "\uFF0B\uFF14\uFF14 \uFF12\uFF10 \uFF17\uFF19\uFF14\uFF16 \uFF10\uFF19\uFF15\uFF18", " now", "en"},
+		{"plus after Han colon", "电话：", "\uFF0B\uFF14\uFF14 \uFF12\uFF10 \uFF17\uFF19\uFF14\uFF16 \uFF10\uFF19\uFF15\uFF18", "。", "zh"},
+		{"parenthesised area code", "Tel. ", "\uFF08\uFF10\uFF13\uFF10\uFF09 \uFF11\uFF12\uFF13\uFF14\uFF15\uFF16\uFF17", " bitte", "de"},
+	}
+	for _, tc := range cases {
+		for _, removeConflicts := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/removeConflicts=%v", tc.name, removeConflicts), func(t *testing.T) {
+				text := tc.prefix + tc.pii + tc.suffix
+				res := normProbe(t, text, analyzer.AnalysisConfig{Language: tc.lang, RemoveConflicts: removeConflicts})
+				start, end := len(tc.prefix), len(tc.prefix)+len(tc.pii)
+				for _, r := range res {
+					if r.EntityType == "PHONE_NUMBER" && r.Start == start && r.End == end {
+						return
+					}
+				}
+				t.Fatalf("no PHONE_NUMBER exactly over %+q: %s", tc.pii, normDescribe(text, res))
+			})
+		}
+	}
+}
+
 // TestNormalizeE2E_DisabledKeepsOldBehaviour pins the opt-out: with
 // DisableTextNormalization the five probe inputs are still missed exactly as
 // before normalization existed (a regression guard for the flag, not a
