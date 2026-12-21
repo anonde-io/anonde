@@ -101,6 +101,23 @@ var (
 			`([A-Z]{0,4}-?\d[\dA-Z-]{1,14})\b`,
 	)
 
+	// Number labels of German health and pension insurance: LANR
+	// (lebenslange Arztnummer), KVNR (Krankenversichertennummer), BSNR
+	// (Betriebsstättennummer), RVNR (Rentenversicherungsnummer), and the
+	// long forms Arztnummer / Arzt-Nr. and Betriebsstättennummer. The
+	// checksum recognizers in de_ids_*.go report a valid number under its
+	// own type at a higher score, so this anchor only matters for a number
+	// that fails its checksum (a typo, a pseudo-number): it is still
+	// redacted, as a generic ID. Capturing group 1 is the value: the
+	// grouped RVNR form "65 170892 W 538" (VKVV § 2, single blanks, as
+	// deIDsRVNRRE allows) when there is a blank in it, else the value shape
+	// of deClinicalIDKeywordRE.
+	deClinicalIDNumberLabelRE = regexp.MustCompile(
+		`\b(?i:LANR|KVNR|BSNR|RVNR|Arzt[-\s]?(?:nummer|Nr)|Betriebsst(?:ä|ae)tten[-\s]?(?:nummer|Nr))` +
+			`[\s.:;,\t]*` +
+			`(\d{2} \d{6} ?[A-Z] ?\d{3}|\d{8} [A-Z] ?\d{3}|\d{8}[A-Z] \d{3}|[A-Z]{0,4}-?\d[\dA-Z-]{1,14})\b`,
+	)
+
 	// German court-case number shape (Aktenzeichen). Examples:
 	//   "10 Ls 296/22"   "25 VIII 24/22"   "4 VII 532/21"
 	// The Roman-numeral chamber notation is distinctive enough that the
@@ -207,6 +224,22 @@ func (r *DEClinicalIDRecognizer) Analyze(_ context.Context, text string, _ []str
 	// 1. Keyword-anchored. Submatch group 1 = value.
 	for _, m := range deClinicalIDKeywordRE.FindAllStringSubmatchIndex(text, -1) {
 		if len(m) < 4 || m[2] < 0 {
+			continue
+		}
+		out = append(out, analyzer.RecognizerResult{
+			Start:          m[2],
+			End:            m[3],
+			Score:          0.85,
+			EntityType:     "ID",
+			RecognizerName: r.Name(),
+		})
+	}
+
+	// 1b. Health and pension insurance number labels. A value followed by
+	// another digit group is skipped, as in step 6: it is the first group
+	// of a longer number (a phone number after the label).
+	for _, m := range deClinicalIDNumberLabelRE.FindAllStringSubmatchIndex(text, -1) {
+		if deNextDigitGroupRE.MatchString(text[m[3]:]) {
 			continue
 		}
 		out = append(out, analyzer.RecognizerResult{
