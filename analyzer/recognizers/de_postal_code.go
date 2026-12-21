@@ -112,14 +112,17 @@ func (r *DEPostalCodeRecognizer) Analyze(_ context.Context, text string, _ []str
 	}
 
 	// 3. Medium-confidence: bare 5-digit with nearby address keyword.
-	lower := strings.ToLower(text)
 	for _, m := range dePLZBareRE.FindAllStringIndex(text, -1) {
 		// Skip if already inside a high-confidence match.
 		if covered(out, m[0], m[1]) || inLongerNumber(text, m[0], m[1]) {
 			continue
 		}
 		winStart := max(m[0]-dePLZContextWindow, 0)
-		window := lower[winStart:m[0]]
+		// Cut the window from text, then lower-case it: slicing a
+		// lower-cased copy of the whole text with these offsets reads the
+		// wrong bytes, or panics, after a rune whose lower case has another
+		// length ("STRAẞE" -> "straße").
+		window := strings.ToLower(text[winStart:m[0]])
 		hasContext := false
 		for _, trig := range dePLZContextTriggers {
 			if strings.Contains(window, trig) {

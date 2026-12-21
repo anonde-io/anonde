@@ -99,8 +99,25 @@ func EnhanceWithContext(text string, results []RecognizerResult, keywordsByEntit
 		cfg.Boost = 0.35
 	}
 
-	lower := strings.ToLower(text)
-	textLen := len(lower)
+	// Windows are cut from text with the findings' offsets and only then
+	// lower-cased. Slicing strings.ToLower(text) with those offsets reads
+	// the wrong bytes once a rune before them lower-cases to a different
+	// UTF-8 length ("ẞ" -> "ß", "İ" -> "i"): the windows drift, so a
+	// keyword next to the finding is missed and the finding's own text
+	// can confirm it. When no rune changes length, the whole text is
+	// lower-cased once and sliced, which gives the same windows.
+	aligned := !lowerChangesLength(text)
+	lower := text
+	if aligned {
+		lower = strings.ToLower(text)
+	}
+	window := func(lo, hi int) string {
+		if aligned {
+			return lower[lo:hi]
+		}
+		return strings.ToLower(text[lo:hi])
+	}
+	textLen := len(text)
 	for i, r := range results {
 		kws := keywordsByEntity[r.EntityType]
 		if len(kws) == 0 {
@@ -129,8 +146,8 @@ func EnhanceWithContext(text string, results []RecognizerResult, keywordsByEntit
 		// Exclude the finding itself from the context window so that a long
 		// match (e.g. an IBAN containing "IBAN" as a substring of nothing)
 		// can never self-confirm.
-		before := lower[start:fStart]
-		after := lower[fEnd:end]
+		before := window(start, fStart)
+		after := window(fEnd, end)
 		if sameSentenceContextRecognizers[r.RecognizerName] {
 			before = sentenceTailOf(before)
 			after = sentenceHeadOf(after)
