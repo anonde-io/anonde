@@ -239,7 +239,8 @@ func NewAnalyzerEngine(registry *RecognizerRegistry) *AnalyzerEngine {
 //  1. Filter recognizers by language and (optional) requested entity set.
 //  2. Skip NER recognizers when DisableNER is set.
 //  3. Dispatch surviving recognizers concurrently. When normalization changed
-//     the text, pattern recognizers also run on the un-normalized text.
+//     the text, pattern recognizers also run on the un-normalized text, for
+//     the shadow pass after step 8.
 //  4. Merge results.
 //  5. Apply context-keyword score boost (so a weak pattern hit can clear a
 //     score threshold when "phone:" / "ssn:" / etc. appears nearby).
@@ -247,7 +248,9 @@ func NewAnalyzerEngine(registry *RecognizerRegistry) *AnalyzerEngine {
 //  7. Filter below ScoreThreshold.
 //  8. Resolve span conflicts (keep highest score, then longest).
 //  9. Map offsets back through normalization and ANSI stripping to the
-//     caller's text.
+//     caller's text. In between, when normalization changed the text, a
+//     shadow pass runs steps 5 to 8 on the un-normalized findings and adds
+//     back anything it covers that the result does not.
 func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisConfig) ([]RecognizerResult, error) {
 	if cfg.Language == "" {
 		cfg.Language = "en"
@@ -267,6 +270,9 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 	// recognizers as ASCII. Offsets map back in two steps at the end:
 	// normalized -> cleanText -> original. On text without such characters
 	// norm.changed is false and both the text and the offsets are unchanged.
+	// Allow- and deny-list entries are compared with the normalized text, so
+	// they are normalized too, in both edge forms (see normalizeTerms); the
+	// shadow pass after step 8 uses them as given.
 	norm := identityNormalization(cleanText)
 	denyList, allowList := cfg.DenyList, cfg.AllowList
 	if !cfg.DisableTextNormalization {
@@ -315,6 +321,10 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 		results     []RecognizerResult
 		err         error
 		modelBacked bool // came from a NER/model recognizer (fail-closed on error)
+		// srcResults are the findings of a pattern recognizer on the
+		// un-normalized text (cleanText offsets), set only when normalization
+		// changed the text. See the shadow pass after step 8.
+		srcResults []RecognizerResult
 	}
 
 	// `ch` is buffered to the full candidate count so every recognizer can
@@ -335,29 +345,30 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 		ner := isModelBackedRecognizer(r)
 		defer func() {
 			if rec := recover(); rec != nil {
-				ch <- partial{nil, fmt.Errorf("recognizer %s panicked: %v", r.Name(), rec), ner}
+				ch <- partial{err: fmt.Errorf("recognizer %s panicked: %v", r.Name(), rec), modelBacked: ner}
 			}
 		}()
 		res, err := r.Analyze(ctx, text, cfg.Entities, cfg.Language)
+		var srcRes []RecognizerResult
 		if norm.changed && !ner {
 			// Normalization can also break a match: removing a zero-width
 			// space between a label and an ID glues them ("IBAN\u200BDE…" ->
-			// "IBANDE…") and the pattern's \b anchor no longer fits. Patterns
-			// therefore also run on the un-normalized text, so nothing found
-			// without normalization is lost. Model-backed recognizers run on
-			// the normalized text only (cost).
-			srcRes, srcOK := analyzeSourcePass(ctx, r, cleanText, &norm, cfg)
-			switch {
-			case err == nil:
-				res = mergeSourcePass(res, srcRes)
-			case srcOK:
-				// Only the normalized pass failed: keep what the recognizer
-				// finds without normalization, as it did before it existed.
+			// "IBANDE…") and the pattern's \b anchor no longer fits. Pattern
+			// recognizers therefore also run on the un-normalized text; the
+			// shadow pass after step 8 uses these findings so that nothing
+			// the un-normalized run would redact is lost. Model-backed
+			// recognizers run on the normalized text only (cost).
+			var srcOK bool
+			srcRes, srcOK = analyzeSourcePass(ctx, r, cleanText, cfg)
+			if err != nil && srcOK {
+				// Only the normalized pass failed: the recognizer still
+				// contributes what it finds without normalization, as it did
+				// before normalization existed.
 				log.Printf("analyzer: pattern recognizer %s error on normalized text (tolerated, un-normalized findings kept): %v", r.Name(), err)
-				res, err = srcRes, nil
+				res, err = nil, nil
 			}
 		}
-		ch <- partial{res, err, ner}
+		ch <- partial{results: res, err: err, modelBacked: ner, srcResults: srcRes}
 	}
 
 	// Split the fan-out. Model-backed recognizers (GLiNER and its pool /
@@ -448,6 +459,7 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 	//     backend that errors must fail the request, never return quietly.
 	var (
 		all     []RecognizerResult
+		srcAll  []RecognizerResult // shadow findings on cleanText, see after step 8
 		errs    []error
 		nerErrs []error
 		okCount int
@@ -465,6 +477,7 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 		}
 		okCount++
 		all = append(all, p.results...)
+		srcAll = append(srcAll, p.srcResults...)
 	}
 	// Two drain modes:
 	//   * ctxErr == nil: `ch` is closed; classic range drains all results.
@@ -502,6 +515,55 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 		return nil, ctxErr
 	}
 
+	// Steps 5 to 8 on the normalized text. Wire the metrics callback so
+	// anonde_conflicts_resolved_total{winner_kind, loser_kind} tracks
+	// pattern-vs-NER arbitration in production. Cardinality is 2×2 since
+	// the kinds collapse to {"ner","pattern"} regardless of recognizer name.
+	rec := e.recorder()
+	conflictCB := func(winner, loser RecognizerResult) {
+		rec.ConflictResolved(conflictKind(winner), conflictKind(loser))
+	}
+	all = refineFindings(text, all, candidates, cfg, denyList, allowList, conflictCB)
+
+	// 9a. Normalized text -> cleanText. No-op when normalization changed
+	// nothing.
+	all = norm.findingsToSource(all)
+
+	// Shadow pass. When normalization changed the text, the pattern
+	// recognizers' findings on cleanText go through steps 5 to 8 exactly as
+	// they did before normalization existed (raw allow and deny entries, no
+	// metrics). Whatever that run covers and the result above does not is
+	// added back, so normalization can only add coverage: a wide normalized
+	// finding winning a conflict cannot leave characters that the
+	// un-normalized run redacted in the clear.
+	if norm.changed {
+		shadow := refineFindings(cleanText, srcAll, candidates, cfg, cfg.DenyList, cfg.AllowList, nil)
+		all = backfillFindings(cleanText, all, shadow, cfg.RemoveConflicts)
+	}
+
+	// Emit per-finding metrics over the surviving set. Done here (vs.
+	// upstream of conflict resolution) because we want the
+	// score histogram + entities counter to reflect what the
+	// anonymizer actually tokenizes; losers in a conflict don't
+	// show up downstream and shouldn't be double-counted as
+	// "detected".
+	for _, r := range all {
+		rec.EntityDetected(r.EntityType, r.RecognizerName, r.Score)
+	}
+
+	// 9b. cleanText -> original input. No-op when stripANSI found no escape
+	// sequences (offsetMap == nil). Must be the last step so every
+	// downstream consumer (anonymizer, vault, audit log) sees positions that
+	// match the caller-supplied text exactly.
+	_ = originalText // retained for clarity; the caller owns the slice.
+	all = translateFindings(all, offsetMap)
+
+	return all, nil
+}
+
+// refineFindings applies pipeline steps 5 to 8 to findings on text: context
+// boost, deny and allow lists, score threshold, conflict resolution.
+func refineFindings(text string, all []RecognizerResult, candidates []EntityRecognizer, cfg AnalysisConfig, denyList, allowList []string, conflictCB func(winner, loser RecognizerResult)) []RecognizerResult {
 	// 5. Context-keyword score enhancement.
 	if !cfg.DisableContextEnhancement && len(all) > 0 {
 		ctxCfg := cfg.ContextEnhancement
@@ -513,8 +575,6 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 	}
 
 	// 6. DenyList (forced redaction) and AllowList (drop false positives).
-	// Both compare against the normalized text, with their entries
-	// normalized the same way, so an entry matches either spelling.
 	if len(denyList) > 0 {
 		all = append(all, scanDenyList(text, denyList)...)
 	}
@@ -533,49 +593,19 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 		all = filtered
 	}
 
-	// 8. Conflict resolution. Wire the metrics callback so
-	// anonde_conflicts_resolved_total{winner_kind, loser_kind}
-	// tracks pattern-vs-NER arbitration in production. Cardinality is
-	// 2×2 since the kinds collapse to {"ner","pattern"} regardless of
-	// recognizer name.
-	rec := e.recorder()
-	conflictCB := func(winner, loser RecognizerResult) {
-		rec.ConflictResolved(conflictKind(winner), conflictKind(loser))
-	}
+	// 8. Conflict resolution.
 	if cfg.RemoveConflicts {
 		all = RemoveConflictsWithCallback(all, conflictCB)
 	} else {
 		SortResults(all)
 	}
-
-	// Emit per-finding metrics over the surviving set. Done here (vs.
-	// upstream of conflict resolution) because we want the
-	// score histogram + entities counter to reflect what the
-	// anonymizer actually tokenizes; losers in a conflict don't
-	// show up downstream and shouldn't be double-counted as
-	// "detected".
-	for _, r := range all {
-		rec.EntityDetected(r.EntityType, r.RecognizerName, r.Score)
-	}
-
-	// 9. Translate findings back to the original input, in reverse order of
-	// the transforms: normalized text -> cleanText (no-op when normalization
-	// changed nothing), then cleanText -> original (no-op when stripANSI
-	// found no escape sequences, offsetMap == nil). Must be the last step so
-	// every downstream consumer (anonymizer, vault, audit log) sees positions
-	// that match the caller-supplied text exactly.
-	_ = originalText // retained for clarity; the caller owns the slice.
-	all = norm.findingsToSource(all)
-	all = translateFindings(all, offsetMap)
-
-	return all, nil
+	return all
 }
 
-// analyzeSourcePass runs a pattern recognizer on the un-normalized text and
-// maps its findings to normalized offsets. ok is false if it failed; the
-// failure is logged, and a panic here must not discard the recognizer's
-// findings on the normalized text.
-func analyzeSourcePass(ctx context.Context, r EntityRecognizer, src string, norm *normalizedText, cfg AnalysisConfig) (out []RecognizerResult, ok bool) {
+// analyzeSourcePass runs a pattern recognizer on the un-normalized text.
+// ok is false if it failed; the failure is logged, and a panic here must
+// not discard the recognizer's findings on the normalized text.
+func analyzeSourcePass(ctx context.Context, r EntityRecognizer, src string, cfg AnalysisConfig) (out []RecognizerResult, ok bool) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			log.Printf("analyzer: pattern recognizer %s panicked on un-normalized text (tolerated): %v", r.Name(), rec)
@@ -587,7 +617,7 @@ func analyzeSourcePass(ctx context.Context, r EntityRecognizer, src string, norm
 		log.Printf("analyzer: pattern recognizer %s error on un-normalized text (tolerated): %v", r.Name(), err)
 		return nil, false
 	}
-	return norm.findingsToNormalized(res), true
+	return res, true
 }
 
 // scanDenyList returns RecognizerResult for every case-insensitive occurrence

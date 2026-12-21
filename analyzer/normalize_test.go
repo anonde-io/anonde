@@ -266,8 +266,8 @@ func FuzzNormalizeText(f *testing.F) {
 	})
 }
 
-// checkSpanMapping checks toSource / toNormalized on every rune-aligned span
-// of the normalized text.
+// checkSpanMapping checks toSource on every rune-aligned span of the
+// normalized text.
 func checkSpanMapping(t *testing.T, src string, got normalizedText) {
 	t.Helper()
 	var bounds []int // rune boundaries of the normalized text
@@ -281,6 +281,7 @@ func checkSpanMapping(t *testing.T, src string, got normalizedText) {
 	for i := range src {
 		srcBound[i] = true
 	}
+	_, starts, ends := refNormalize(src)
 	for a := 0; a < len(bounds); a++ {
 		for b := a + 1; b < len(bounds); b++ {
 			s, e := bounds[a], bounds[b]
@@ -293,43 +294,37 @@ func checkSpanMapping(t *testing.T, src string, got normalizedText) {
 			if !srcBound[os] || !srcBound[oe] {
 				t.Fatalf("toSource(%d,%d) = [%d,%d) not on rune boundaries of %+q", s, e, os, oe, src)
 			}
-			// Normalizing the covered source and dropping what normalization
-			// removed must not lose any normalized byte: every normalized byte
-			// in [s,e) comes from inside [os,oe).
-			if got.changed && (got.srcStart(s) != os || got.srcEnd(e-1) != oe) {
+			if !got.changed {
+				if os != s || oe != e {
+					t.Fatalf("identity toSource(%d,%d) = [%d,%d)", s, e, os, oe)
+				}
+				continue
+			}
+			if got.srcStart(s) != os || got.srcEnd(e-1) != oe {
 				t.Fatalf("toSource(%d,%d) = [%d,%d), want [%d,%d)", s, e, os, oe, got.srcStart(s), got.srcEnd(e-1))
 			}
-			// Round trip.
-			ns, ne, ok := got.toNormalized(os, oe)
-			if !ok || ns != s || ne != e {
-				t.Fatalf("toNormalized(toSource(%d,%d)) = (%d,%d,%v) for %+q", s, e, ns, ne, ok, src)
-			}
-		}
-	}
-	// toNormalized against a linear scan, for every source span.
-	if !got.changed {
-		return
-	}
-	_, starts, ends := refNormalize(src)
-	for a := 0; a <= len(src); a++ {
-		for b := a + 1; b <= len(src); b++ {
-			ns, ne, ok := got.toNormalized(a, b)
-			wantS, wantE := len(got.text), len(got.text)
-			for j := range starts {
-				if ends[j] > a {
-					wantS = j
-					break
+			// The source span is exactly the surface of the normalized span:
+			// every source byte in it either produced a normalized byte in
+			// [s,e) or belongs to a character normalization removed.
+			for p := os; p < oe; p++ {
+				produced := false
+				for j := s; j < e; j++ {
+					if starts[j] <= p && p < ends[j] {
+						produced = true
+						break
+					}
 				}
-			}
-			for j := range starts {
-				if starts[j] >= b {
-					wantE = j
-					break
+				if produced {
+					continue
 				}
-			}
-			wantOK := wantS < wantE
-			if ok != wantOK || (ok && (ns != wantS || ne != wantE)) {
-				t.Fatalf("toNormalized(%d,%d) = (%d,%d,%v), want (%d,%d,%v) for %+q", a, b, ns, ne, ok, wantS, wantE, wantOK, src)
+				q := p
+				for q > 0 && !srcBound[q] {
+					q--
+				}
+				r, _ := utf8.DecodeRuneInString(src[q:])
+				if c := classifyNormRune(r); c != ncRemove && c != ncJoiner {
+					t.Fatalf("toSource(%d,%d) = [%d,%d) covers visible source byte %d (%+q) of %+q", s, e, os, oe, p, r, src)
+				}
 			}
 		}
 	}
@@ -374,67 +369,98 @@ func TestFindingsToSource_IdentityIsNoOp(t *testing.T) {
 	}
 }
 
-func TestFindingsToNormalized(t *testing.T) {
-	src := "x\u200B\u200By DE12\u200B34"
-	nt := normalizeText(src) // "xy DE1234"
-	idx := strings.Index(src, "DE12")
-	findings := []RecognizerResult{
-		{Start: 1, End: 7, EntityType: "only-removed"},             // the two ZWSPs
-		{Start: idx, End: len(src), EntityType: "id"},              // DE12\u200B34
-		{Start: idx + 4, End: idx + 7, EntityType: "only-removed"}, // the ZWSP inside the ID
-		{Start: 0, End: 8, EntityType: "word"},                     // x\u200B\u200By
-	}
-	got := nt.findingsToNormalized(findings)
-	want := map[string]string{"id": "DE1234", "word": "xy"}
-	if len(got) != len(want) {
-		t.Fatalf("got %+v", got)
-	}
-	for _, r := range got {
-		if s := nt.text[r.Start:r.End]; s != want[r.EntityType] {
-			t.Errorf("%s: %+q, want %+q", r.EntityType, s, want[r.EntityType])
-		}
-	}
-}
-
-func TestMergeSourcePass(t *testing.T) {
-	norm := []RecognizerResult{
-		{Start: 0, End: 4, EntityType: "X", Score: 0.5},
-		{Start: 5, End: 9, EntityType: "Y", Score: 1.0},
-	}
-	src := []RecognizerResult{
-		{Start: 0, End: 4, EntityType: "X", Score: 0.9}, // duplicate, higher score
-		{Start: 5, End: 9, EntityType: "Y", Score: 0.3}, // duplicate, lower score
-		{Start: 0, End: 4, EntityType: "Z", Score: 0.4}, // same span, other type
-		{Start: 2, End: 9, EntityType: "Y", Score: 0.6}, // new span
-	}
-	got := mergeSourcePass(norm, src)
-	want := []RecognizerResult{
-		{Start: 0, End: 4, EntityType: "X", Score: 0.9},
-		{Start: 5, End: 9, EntityType: "Y", Score: 1.0},
-		{Start: 0, End: 4, EntityType: "Z", Score: 0.4},
-		{Start: 2, End: 9, EntityType: "Y", Score: 0.6},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %+v\nwant %+v", got, want)
-	}
-}
-
 func TestNormalizeTerms(t *testing.T) {
-	plain := []string{"a", "b"}
+	plain := []string{"a", "b", "中，测"}
 	if got := normalizeTerms(plain); &got[0] != &plain[0] {
 		t.Fatalf("unchanged terms should be returned as is")
 	}
-	in := []string{"keep", "jane\uFF20example\uFF0Ecom", "x\u200By"}
+	in := []string{"keep", "jane\uFF20example\uFF0Ecom", "x\u200By", "\uFF03\uFF11\uFF12", "\uFF21\uFF22\uFF0D", "ab\u200D"}
 	got := normalizeTerms(in)
-	want := []string{"keep", "jane@example.com", "xy"}
+	want := []string{
+		"keep",
+		"jane@example.com",
+		"xy",
+		"\uFF0312", "#12", // edge symbol kept alone, folded in text ("Order＃１２")
+		"AB\uFF0D", "AB-",
+		"ab\u200D", "ab", // trailing joiner: kept alone, removed before ASCII
+	}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %+q want %+q", got, want)
+		t.Fatalf("got %+q\nwant %+q", got, want)
 	}
 	if in[1] != "jane\uFF20example\uFF0Ecom" {
 		t.Fatalf("input slice modified")
 	}
 	if normalizeTerms(nil) != nil {
 		t.Fatalf("nil in, non-nil out")
+	}
+}
+
+func TestBackfillFindings_Resolved(t *testing.T) {
+	src := "Tel 0149 708.165-3352 \u200B und X15\u2062ABC end"
+	at := func(sub string) (int, int) {
+		i := strings.Index(src, sub)
+		if i < 0 {
+			t.Fatalf("setup: %q not in src", sub)
+		}
+		return i, i + len(sub)
+	}
+	ks, ke := at("0149 708.165")
+	k2s, k2e := at("ABC")
+	kept := []RecognizerResult{
+		{Start: ks, End: ke, EntityType: "ID", Score: 1},
+		{Start: k2s, End: k2e, EntityType: "AU_ACN", Score: 1},
+	}
+	ps, pe := at("708.165-3352")
+	is, ie := at("X15\u2062ABC")
+	ws, we := at(" \u200B ")
+	shadow := []RecognizerResult{
+		{Start: ps, End: pe, EntityType: "PHONE_NUMBER", Score: 0.9, RecognizerName: "Phone"},
+		{Start: is, End: ie, EntityType: "ID", Score: 0.8, RecognizerName: "Id"},
+		{Start: ws, End: we, EntityType: "WS", Score: 0.8}, // whitespace and ZWSP only: not added
+		{Start: ks, End: ke, EntityType: "ID", Score: 1},   // fully covered: not added
+	}
+	got := backfillFindings(src, append([]RecognizerResult(nil), kept...), shadow, true)
+	var surf []string
+	for _, r := range got {
+		surf = append(surf, r.EntityType+":"+src[r.Start:r.End])
+	}
+	want := []string{"ID:0149 708.165", "PHONE_NUMBER:-3352", "ID:X15\u2062", "AU_ACN:ABC"}
+	if !reflect.DeepEqual(surf, want) {
+		t.Fatalf("got %+q\nwant %+q", surf, want)
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i].Start < got[i-1].End {
+			t.Fatalf("overlap between %+v and %+v", got[i-1], got[i])
+		}
+	}
+	if got[1].Score != 0.9 || got[1].RecognizerName != "Phone" {
+		t.Fatalf("piece lost its attribution: %+v", got[1])
+	}
+}
+
+func TestBackfillFindings_Unresolved(t *testing.T) {
+	kept := []RecognizerResult{{Start: 0, End: 4, EntityType: "X", Score: 0.5}}
+	shadow := []RecognizerResult{
+		{Start: 0, End: 4, EntityType: "X", Score: 0.9}, // same span and type: score raised
+		{Start: 2, End: 6, EntityType: "Y", Score: 0.4}, // overlapping: added whole
+	}
+	got := backfillFindings("abcdefgh", kept, shadow, false)
+	want := []RecognizerResult{
+		{Start: 0, End: 4, EntityType: "X", Score: 0.9},
+		{Start: 2, End: 6, EntityType: "Y", Score: 0.4},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestCoveredIntervals(t *testing.T) {
+	got := coveredIntervals([]RecognizerResult{
+		{Start: 5, End: 8}, {Start: 0, End: 2}, {Start: 1, End: 3}, {Start: 3, End: 4}, {Start: 9, End: 9}, {Start: 7, End: 10},
+	})
+	want := [][2]int{{0, 4}, {5, 10}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v want %v", got, want)
 	}
 }
 

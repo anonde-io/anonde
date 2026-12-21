@@ -4,6 +4,7 @@ import (
 	"log"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -323,22 +324,6 @@ func (nt *normalizedText) toSource(start, end int) (int, int, bool) {
 	return nt.srcStart(start), nt.srcEnd(end - 1), true
 }
 
-// toNormalized maps a source span [start, end) to the normalized span
-// covering every normalized byte that comes from a source byte inside it.
-// ok is false when the span holds only removed characters.
-func (nt *normalizedText) toNormalized(start, end int) (int, int, bool) {
-	if !nt.changed {
-		return start, end, start < end
-	}
-	// srcStart and srcEnd never decrease with j, so both are binary searches.
-	ns := sort.Search(len(nt.text), func(j int) bool { return nt.srcEnd(j) > start })
-	ne := sort.Search(len(nt.text), func(j int) bool { return nt.srcStart(j) >= end })
-	if ns >= ne {
-		return 0, 0, false
-	}
-	return ns, ne, true
-}
-
 // findingsToSource rewrites findings from normalized offsets to source
 // offsets in place. An End past the normalized text is clamped (over-redact
 // rather than drop); an empty or negative span cannot be mapped and is
@@ -372,75 +357,142 @@ func (nt *normalizedText) findingsToSource(findings []RecognizerResult) []Recogn
 	return out
 }
 
-// findingsToNormalized maps findings from source offsets to normalized
-// offsets, dropping those that cover only removed characters.
-func (nt *normalizedText) findingsToNormalized(findings []RecognizerResult) []RecognizerResult {
-	if !nt.changed {
-		return findings
+// backfillFindings adds to kept whatever the shadow findings cover and kept
+// does not. Both are in source (cleanText) offsets; shadow is the
+// un-normalized run after steps 5 to 8.
+//
+// With resolved (RemoveConflicts), kept and shadow are each free of overlaps
+// and the result must stay so, or the anonymizer's own conflict pass would
+// drop spans again. Each shadow finding therefore contributes only its
+// stretches outside every kept span, as findings of its own type and score.
+// A stretch of whitespace and invisible characters alone is not added.
+// Without resolved, the caller gets every finding anyway, so shadow findings
+// are added whole unless an identical one (same span and type) is present.
+func backfillFindings(src string, kept, shadow []RecognizerResult, resolved bool) []RecognizerResult {
+	if len(shadow) == 0 {
+		return kept
 	}
-	out := findings[:0]
+	if !resolved {
+		type key struct {
+			start, end int
+			entity     string
+		}
+		have := make(map[key]int, len(kept)+len(shadow))
+		for i, r := range kept {
+			k := key{r.Start, r.End, r.EntityType}
+			if _, dup := have[k]; !dup {
+				have[k] = i
+			}
+		}
+		for _, r := range shadow {
+			k := key{r.Start, r.End, r.EntityType}
+			if i, dup := have[k]; dup {
+				if r.Score > kept[i].Score {
+					kept[i].Score = r.Score
+				}
+				continue
+			}
+			have[k] = len(kept)
+			kept = append(kept, r)
+		}
+		SortResults(kept)
+		return kept
+	}
+
+	covered := coveredIntervals(kept)
+	added := false
+	for _, r := range shadow {
+		pos := r.Start
+		k := sort.Search(len(covered), func(i int) bool { return covered[i][1] > r.Start })
+		for pos < r.End {
+			if k < len(covered) && covered[k][0] <= pos {
+				pos = covered[k][1] // inside a kept span: skip to its end
+				k++
+				continue
+			}
+			gapEnd := r.End
+			if k < len(covered) && covered[k][0] < gapEnd {
+				gapEnd = covered[k][0]
+			}
+			if hasVisibleRune(src[pos:gapEnd]) {
+				piece := r
+				piece.Start, piece.End = pos, gapEnd
+				kept = append(kept, piece)
+				added = true
+			}
+			pos = gapEnd
+		}
+	}
+	if added {
+		SortResults(kept)
+	}
+	return kept
+}
+
+// coveredIntervals returns the union of the findings' spans as sorted,
+// disjoint [start, end) pairs.
+func coveredIntervals(findings []RecognizerResult) [][2]int {
+	spans := make([][2]int, 0, len(findings))
 	for _, r := range findings {
-		s, e, ok := nt.toNormalized(r.Start, r.End)
-		if !ok {
+		if r.Start < r.End {
+			spans = append(spans, [2]int{r.Start, r.End})
+		}
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
+	out := spans[:0]
+	for _, sp := range spans {
+		if n := len(out); n > 0 && sp[0] <= out[n-1][1] {
+			if sp[1] > out[n-1][1] {
+				out[n-1][1] = sp[1]
+			}
 			continue
 		}
-		r.Start, r.End = s, e
-		out = append(out, r)
+		out = append(out, sp)
 	}
 	return out
 }
 
-// mergeSourcePass adds the findings a pattern recognizer produced on the
-// un-normalized text (already mapped to normalized offsets) to the ones it
-// produced on the normalized text. A finding with the same span and type as
-// one already present is folded into it, keeping the higher score.
-func mergeSourcePass(normalized, source []RecognizerResult) []RecognizerResult {
-	if len(source) == 0 {
-		return normalized
-	}
-	type key struct {
-		start, end int
-		entity     string
-	}
-	idx := make(map[key]int, len(normalized)+len(source))
-	for i, r := range normalized {
-		k := key{r.Start, r.End, r.EntityType}
-		if _, dup := idx[k]; !dup {
-			idx[k] = i
-		}
-	}
-	for _, r := range source {
-		k := key{r.Start, r.End, r.EntityType}
-		if i, dup := idx[k]; dup {
-			if r.Score > normalized[i].Score {
-				normalized[i].Score = r.Score
-			}
+// hasVisibleRune reports whether s holds anything but whitespace and the
+// invisible characters the normalizer removes or may remove.
+func hasVisibleRune(s string) bool {
+	for _, r := range s {
+		if unicode.IsSpace(r) {
 			continue
 		}
-		idx[k] = len(normalized)
-		normalized = append(normalized, r)
+		if c := classifyNormRune(r); c == ncRemove || c == ncJoiner {
+			continue
+		}
+		return true
 	}
-	return normalized
+	return false
 }
 
-// normalizeTerms normalizes allow- and deny-list entries the same way as
-// the text, so an entry matches whichever form the text uses. Returns terms
-// itself when nothing changes.
+// normalizeTerms normalizes allow- and deny-list entries for comparison with
+// the normalized text. A term is normalized without the text around it, so
+// a full-width symbol at its edge would be kept even where the text folds
+// it ("＃１２３４５" is "#12345" after a letter, "＃12345" after a space).
+// Each changed term therefore yields two forms: normalized on its own, and
+// normalized between ASCII digits (as if the text folded its edges). Returns
+// terms itself when no term changes.
 func normalizeTerms(terms []string) []string {
 	var out []string
 	for i, t := range terms {
-		n := normalizeText(t)
-		if !n.changed {
-			if out != nil {
-				out = append(out, t)
-			}
-			continue
-		}
+		alone := normalizeText(t).text
+		// The '0' brackets are ASCII and never rewritten, so dropping one
+		// byte at each end of the result removes exactly them.
+		bracketed := normalizeText("0" + t + "0").text
+		inText := bracketed[1 : len(bracketed)-1]
 		if out == nil {
-			out = make([]string, i, len(terms))
+			if alone == t && inText == t {
+				continue
+			}
+			out = make([]string, i, len(terms)+1)
 			copy(out, terms[:i])
 		}
-		out = append(out, n.text)
+		out = append(out, alone)
+		if inText != alone {
+			out = append(out, inText)
+		}
 	}
 	if out == nil {
 		return terms
