@@ -9,8 +9,7 @@ import (
 )
 
 // presidioAliases maps a Presidio entity name to the anonde entity types
-// that cover it, where the two differ. A request may name either side;
-// results always carry anonde's name.
+// that cover it, where the two differ. A request may name either side.
 //
 //   - Address-family entities use anonde's generic POSTAL_CODE: Presidio's
 //     UK_POSTCODE, CA_POSTAL_CODE and DE_PLZ all land there.
@@ -24,24 +23,40 @@ var presidioAliases = map[string][]string{
 	"DE_STEUER_ID":   {"DE_TAX_ID"},
 }
 
-// expandEntities returns the requested entity names, upper-cased, plus
-// every alias of each. Nil when the request named none (all entities).
-func expandEntities(requested []string) map[string]bool {
+// expandEntities resolves the request's entities. want holds every
+// requested name, upper-cased, plus the anonde types its aliases cover;
+// nil when the request named none (all entities). reportAs maps an
+// entity type a result may carry to the requested names, in request
+// order, it is reported under: a client that asked for DE_TAX_ID gets
+// DE_TAX_ID back, so its per-entity rules (a gateway's BLOCK list) see
+// the name they were written for. A type several requested names cover
+// (POSTAL_CODE for UK_POSTCODE and DE_PLZ) is reported once per name.
+func expandEntities(requested []string) (want map[string]bool, reportAs map[string][]string) {
 	if len(requested) == 0 {
-		return nil
+		return nil, nil
 	}
-	want := make(map[string]bool, len(requested)*2)
+	want = make(map[string]bool, len(requested)*2)
+	reportAs = make(map[string][]string, len(requested)*2)
+	add := func(entityType, name string) {
+		want[entityType] = true
+		for _, n := range reportAs[entityType] {
+			if n == name {
+				return
+			}
+		}
+		reportAs[entityType] = append(reportAs[entityType], name)
+	}
 	for _, e := range requested {
 		e = strings.ToUpper(strings.TrimSpace(e))
 		if e == "" {
 			continue
 		}
-		want[e] = true
+		add(e, e)
 		for _, a := range presidioAliases[e] {
-			want[a] = true
+			add(a, e)
 		}
 	}
-	return want
+	return want, reportAs
 }
 
 // operatorAliasKeys lists the operator-map keys that may configure the

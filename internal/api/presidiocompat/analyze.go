@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/anonde-io/anonde/analyzer"
 	"github.com/anonde-io/anonde/internal/metrics"
@@ -64,18 +67,15 @@ type explanationJSON struct {
 // text of a batch.
 type analyzePlan struct {
 	language       string
-	want           map[string]bool // upper-cased entity names + aliases; nil = all
+	want           map[string]bool     // upper-cased entity names + aliases; nil = all
+	reportAs       map[string][]string // result type -> requested names; nil = as is
 	engineEntities []string
 	threshold      float64
-	// engineThreshold is passed to the engine. It is 0 when the request
-	// carries context words, because the context boost below must see
-	// findings the threshold would otherwise drop.
-	engineThreshold float64
-	adHoc           []*adHocRecognizer
-	allow           *allowList
-	context         []string // lower-cased request context words
-	explain         bool
-	correlationID   string
+	adHoc          []*adHocRecognizer
+	allow          *allowList
+	context        []string // lower-cased request context words
+	explain        bool
+	correlationID  string
 }
 
 // finding is one result on its way to the response, in byte offsets.
@@ -86,6 +86,7 @@ type finding struct {
 	contextWord   string
 	adHoc         *adHocPattern
 	flags         int
+	backfill      bool // the uncovered part of a finding that lost a conflict
 }
 
 func (s *server) handleAnalyze(w http.ResponseWriter, r *http.Request) {
@@ -122,10 +123,16 @@ func (s *server) handleAnalyze(w http.ResponseWriter, r *http.Request) {
 	}
 	span.BytesIn(bytesIn)
 
+	budget := &matchBudget{ctx: r.Context(), deadline: time.Now().Add(s.regexBudget)}
+	found := 0
 	out := make([][]resultJSON, len(texts))
 	for i, text := range texts {
-		res, err := s.analyzeText(r.Context(), text, plan, span)
+		res, err := s.analyzeText(r.Context(), text, plan, span, budget, &found)
 		if err != nil {
+			if aerr := budgetError(err); aerr != nil {
+				writeError(w, aerr.status, aerr.msg)
+				return
+			}
 			s.logFailure(r, "/analyze", err, "correlation_id", plan.correlationID)
 			writeError(w, http.StatusInternalServerError, "Analysis failed; see the server log for the request id")
 			return
@@ -180,23 +187,25 @@ func (s *server) buildPlan(req *analyzeRequest) (*analyzePlan, *apiError) {
 	if req.ScoreThreshold != nil {
 		p.threshold = *req.ScoreThreshold
 	}
-	p.want = expandEntities(req.Entities)
+	p.want, p.reportAs = expandEntities(req.Entities)
 	for e := range p.want {
 		p.engineEntities = append(p.engineEntities, e)
 	}
-	if len(req.Context) > maxContextWords {
-		return nil, newAPIError(http.StatusBadRequest, fmt.Sprintf("context: at most %d words", maxContextWords))
+	sort.Strings(p.engineEntities)
+	ctxWords, aerr := parseContextWords(req.Context, "context")
+	if aerr != nil {
+		return nil, aerr
 	}
-	for _, c := range req.Context {
-		if c = strings.ToLower(strings.TrimSpace(c)); c != "" {
-			p.context = append(p.context, c)
+	p.context = ctxWords
+	if req.RegexFlags != nil {
+		// Validate even when no regex allow list uses them, so a bad
+		// value is never accepted silently.
+		if err := validateRegexFlags(*req.RegexFlags); err != nil {
+			return nil, newAPIError(http.StatusBadRequest, "regex_flags: "+err.Error())
 		}
 	}
-	p.engineThreshold = p.threshold
-	if len(p.context) > 0 {
-		p.engineThreshold = 0
-	}
-	adHoc, aerr := parseAdHoc(req.AdHocRecognizers)
+	src := &sourceBudget{}
+	adHoc, aerr := parseAdHoc(req.AdHocRecognizers, src)
 	if aerr != nil {
 		return nil, aerr
 	}
@@ -209,18 +218,12 @@ func (s *server) buildPlan(req *analyzeRequest) (*analyzePlan, *apiError) {
 		if p.want != nil && !p.want[strings.ToUpper(rec.entity)] {
 			continue
 		}
+		rec.reqHit = firstInAny(rec.context, p.context)
 		p.adHoc = append(p.adHoc, rec)
 	}
-	p.allow, aerr = parseAllowList(req.AllowList, req.AllowListMatch, req.RegexFlags)
+	p.allow, aerr = parseAllowList(req.AllowList, req.AllowListMatch, req.RegexFlags, src)
 	if aerr != nil {
 		return nil, aerr
-	}
-	if req.RegexFlags != nil {
-		// Validate even when no regex allow list uses them, so a bad
-		// value is never accepted silently.
-		if _, err := regexFlagPrefix(*req.RegexFlags); err != nil {
-			return nil, newAPIError(http.StatusBadRequest, "regex_flags: "+err.Error())
-		}
 	}
 	p.explain = req.ReturnDecisionProcess != nil && *req.ReturnDecisionProcess
 	if req.CorrelationID != nil {
@@ -240,20 +243,21 @@ func adHocRecognizerName(i int) string {
 // analyzeText runs the live engine and the request's ad-hoc recognizers
 // on one text and returns Presidio-shaped results in code-point offsets.
 //
-// Order: engine -> request-context boost -> ad-hoc recognizers (with
-// their own context boost) -> entity filter -> allow list -> score
-// threshold -> anonde's conflict resolution. The allow list and the
-// threshold run before conflict resolution, as the native pipeline's
-// threshold does: a finding dropped after resolution could take the
-// overlapping finding it had displaced with it and leave that text
-// unredacted.
-func (s *server) analyzeText(ctx context.Context, text string, p *analyzePlan, span metrics.RequestSpan) ([]resultJSON, error) {
+// The engine applies the exact allow list, the score threshold and its
+// own conflict resolution, in that order, so dropping a finding never
+// takes text it had displaced with it. A regex allow list can only run
+// after the engine, so with one the engine returns its findings
+// unresolved and they are resolved here, after the allow list. Ad-hoc
+// findings pass their own threshold and allow list, then merge with the
+// engine's findings without losing coverage (mergeFindings).
+func (s *server) analyzeText(ctx context.Context, text string, p *analyzePlan, span metrics.RequestSpan, budget *matchBudget, found *int) ([]resultJSON, error) {
 	cfg := analyzer.AnalysisConfig{
 		Language:        p.language,
 		Entities:        p.engineEntities,
-		ScoreThreshold:  p.engineThreshold,
-		RemoveConflicts: false, // resolved below, together with ad-hoc findings
+		ScoreThreshold:  p.threshold,
+		RemoveConflicts: !p.allow.isRegex(),
 		DisableNER:      s.deps.DisableNER,
+		AllowList:       p.allow.engineTerms(),
 	}
 	start := time.Now()
 	engineResults, err := s.deps.Analyzer.Analyze(ctx, text, cfg)
@@ -274,12 +278,36 @@ func (s *server) analyzeText(ctx context.Context, text string, p *analyzePlan, s
 		if p.want != nil && !p.want[strings.ToUpper(res.EntityType)] {
 			continue
 		}
+		if p.allow.isRegex() {
+			allowed, err := p.allow.allows(text[res.Start:res.End], budget)
+			if err != nil {
+				return nil, err
+			}
+			if allowed {
+				continue
+			}
+		}
 		findings = append(findings, finding{res: res, display: res.RecognizerName, originalScore: res.Score})
 	}
 	s.applyRequestContext(text, findings, p)
 
+	toks := &textTokens{text: text}
 	for i, rec := range p.adHoc {
-		for _, m := range rec.analyze(text, p.context) {
+		matches, err := rec.analyze(text, toks, budget, found)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range matches {
+			if m.score < p.threshold {
+				continue
+			}
+			allowed, err := p.allow.allows(text[m.start:m.end], budget)
+			if err != nil {
+				return nil, err
+			}
+			if allowed {
+				continue
+			}
 			pat := m.pattern
 			findings = append(findings, finding{
 				res: analyzer.RecognizerResult{
@@ -295,56 +323,186 @@ func (s *server) analyzeText(ctx context.Context, text string, p *analyzePlan, s
 		}
 	}
 
-	kept := findings[:0]
-	for _, f := range findings {
-		if f.res.Score <= 0 || f.res.Score < p.threshold {
-			continue
-		}
-		if p.allow.allows(text[f.res.Start:f.res.End]) {
-			continue
-		}
-		kept = append(kept, f)
-	}
+	merged := mergeFindings(text, findings, func(winner, loser analyzer.RecognizerResult) {
+		s.deps.Metrics.ConflictResolved(conflictKind(winner.RecognizerName), conflictKind(loser.RecognizerName))
+	})
 
-	// Conflict resolution runs on bare results; carry each finding's
-	// metadata across by identity.
+	spans := make([][2]int, len(merged))
+	for i, f := range merged {
+		spans[i] = [2]int{f.res.Start, f.res.End}
+	}
+	runeSpans := byteSpansToRunes(text, spans)
+	out := make([]resultJSON, 0, len(merged))
+	for i, f := range merged {
+		names := p.reportAs[strings.ToUpper(f.res.EntityType)]
+		if len(names) == 0 {
+			names = []string{f.res.EntityType}
+		}
+		for _, name := range names {
+			rj := resultJSON{
+				Start:               runeSpans[i][0],
+				End:                 runeSpans[i][1],
+				EntityType:          name,
+				Score:               f.res.Score,
+				RecognitionMetadata: map[string]string{"recognizer_name": f.display},
+			}
+			if p.explain {
+				rj.AnalysisExplanation = f.explanation()
+			}
+			out = append(out, rj)
+		}
+	}
+	return out, nil
+}
+
+// mergeFindings resolves overlapping findings with anonde's conflict
+// rules, then gives back every stretch of text an input finding covered
+// that no surviving finding covers. analyzer.RemoveConflicts drops a
+// partly overlapping loser whole; on its own that would leave the part
+// of the loser outside the winner in the clear. Each uncovered stretch is
+// returned as a finding of the loser it came from (its type, score and
+// recognizer), trimmed of surrounding white space; losers are consulted
+// highest score first, so a stretch two losers share goes to the
+// stronger one.
+//
+// Invariant: the bytes covered by the output are a superset of the bytes
+// covered by the input (white space at the edges of a give-back aside).
+func mergeFindings(text string, in []finding, cb func(winner, loser analyzer.RecognizerResult)) []finding {
+	if len(in) == 0 {
+		return nil
+	}
 	type key struct {
 		start, end int
 		entity     string
 		recognizer string
 		score      float64
 	}
-	byKey := make(map[key]finding, len(kept))
-	results := make([]analyzer.RecognizerResult, len(kept))
-	for i, f := range kept {
+	keyOf := func(r analyzer.RecognizerResult) key {
+		return key{r.Start, r.End, r.EntityType, r.RecognizerName, r.Score}
+	}
+	results := make([]analyzer.RecognizerResult, len(in))
+	for i, f := range in {
 		results[i] = f.res
-		byKey[key{f.res.Start, f.res.End, f.res.EntityType, f.res.RecognizerName, f.res.Score}] = f
 	}
-	results = analyzer.RemoveConflictsWithCallback(results, func(winner, loser analyzer.RecognizerResult) {
-		s.deps.Metrics.ConflictResolved(conflictKind(winner.RecognizerName), conflictKind(loser.RecognizerName))
-	})
+	kept := analyzer.RemoveConflictsWithCallback(results, cb)
 
-	spans := make([][2]int, len(results))
-	for i, res := range results {
-		spans[i] = [2]int{res.Start, res.End}
+	// Match survivors back to their findings, by identity; equal keys are
+	// interchangeable.
+	byKey := make(map[key][]int, len(in))
+	for i, f := range in {
+		k := keyOf(f.res)
+		byKey[k] = append(byKey[k], i)
 	}
-	runeSpans := byteSpansToRunes(text, spans)
-	out := make([]resultJSON, 0, len(results))
-	for i, res := range results {
-		f := byKey[key{res.Start, res.End, res.EntityType, res.RecognizerName, res.Score}]
-		rj := resultJSON{
-			Start:               runeSpans[i][0],
-			End:                 runeSpans[i][1],
-			EntityType:          res.EntityType,
-			Score:               res.Score,
-			RecognitionMetadata: map[string]string{"recognizer_name": f.display},
+	used := make([]bool, len(in))
+	out := make([]finding, 0, len(kept))
+	var covered [][2]int
+	for _, r := range kept {
+		k := keyOf(r)
+		idx := byKey[k]
+		if len(idx) == 0 {
+			continue // not reachable: RemoveConflicts returns its inputs
 		}
-		if p.explain {
-			rj.AnalysisExplanation = f.explanation()
-		}
-		out = append(out, rj)
+		used[idx[0]] = true
+		byKey[k] = idx[1:]
+		out = append(out, in[idx[0]])
+		covered = append(covered, [2]int{r.Start, r.End})
 	}
-	return out, nil
+	covered = unionSpans(covered)
+
+	var losers []int
+	for i := range in {
+		if !used[i] {
+			losers = append(losers, i)
+		}
+	}
+	sort.SliceStable(losers, func(a, b int) bool {
+		ra, rb := in[losers[a]].res, in[losers[b]].res
+		if ra.Score != rb.Score {
+			return ra.Score > rb.Score
+		}
+		if la, lb := ra.End-ra.Start, rb.End-rb.Start; la != lb {
+			return la > lb
+		}
+		return ra.Start < rb.Start
+	})
+	for _, li := range losers {
+		f := in[li]
+		for _, piece := range subtractSpans([2]int{f.res.Start, f.res.End}, covered) {
+			piece = trimSpaceSpan(text, piece)
+			if piece[1] <= piece[0] {
+				continue
+			}
+			g := f
+			g.res.Start, g.res.End = piece[0], piece[1]
+			g.backfill = true
+			out = append(out, g)
+			covered = unionSpans(append(covered, piece))
+		}
+	}
+	sort.SliceStable(out, func(a, b int) bool {
+		if out[a].res.Start != out[b].res.Start {
+			return out[a].res.Start < out[b].res.Start
+		}
+		return out[a].res.End < out[b].res.End
+	})
+	return out
+}
+
+// unionSpans sorts spans and merges the ones that overlap or touch.
+func unionSpans(spans [][2]int) [][2]int {
+	sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
+	out := spans[:0]
+	for _, s := range spans {
+		if n := len(out); n > 0 && s[0] <= out[n-1][1] {
+			if s[1] > out[n-1][1] {
+				out[n-1][1] = s[1]
+			}
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// subtractSpans returns the parts of s outside the sorted, disjoint spans.
+func subtractSpans(s [2]int, covered [][2]int) [][2]int {
+	var out [][2]int
+	cur := s[0]
+	for _, c := range covered {
+		if c[1] <= cur {
+			continue
+		}
+		if c[0] >= s[1] {
+			break
+		}
+		if c[0] > cur {
+			out = append(out, [2]int{cur, c[0]})
+		}
+		cur = c[1]
+	}
+	if cur < s[1] {
+		out = append(out, [2]int{cur, s[1]})
+	}
+	return out
+}
+
+// trimSpaceSpan narrows a span by the Unicode white space at its edges.
+func trimSpaceSpan(text string, s [2]int) [2]int {
+	for s[0] < s[1] {
+		r, size := utf8.DecodeRuneInString(text[s[0]:s[1]])
+		if !unicode.IsSpace(r) {
+			break
+		}
+		s[0] += size
+	}
+	for s[0] < s[1] {
+		r, size := utf8.DecodeLastRuneInString(text[s[0]:s[1]])
+		if !unicode.IsSpace(r) {
+			break
+		}
+		s[1] -= size
+	}
+	return s
 }
 
 // conflictKind labels a finding for anonde_conflicts_resolved_total, as
@@ -361,35 +519,45 @@ func conflictKind(recognizer string) string {
 // its recognizer's context keywords is a substring of a request context
 // word. The boost is the engine's own (+0.35, capped at 1.0), applied at
 // most once: a finding the engine already boosted from its text window
-// is left alone.
+// is left alone. The engine applied the score threshold before this, so
+// request context raises the scores of findings above the threshold; it
+// cannot bring back one below it (the engine has already resolved
+// conflicts without it).
 func (s *server) applyRequestContext(text string, findings []finding, p *analyzePlan) {
 	if len(p.context) == 0 || len(findings) == 0 {
 		return
 	}
 	keywords := analyzer.CollectContextKeywords(s.engineCandidates(p))
 	enh := analyzer.DefaultContextEnhancement()
+	// One pass of the engine's own window check over every finding: a
+	// finding it would boost has its keyword in the text window, so the
+	// engine boosted it already.
+	probe := make([]analyzer.RecognizerResult, len(findings))
+	for i, f := range findings {
+		probe[i] = f.res
+	}
+	analyzer.EnhanceWithContext(text, probe, keywords, enh)
+	// The supportive word depends only on the entity type.
+	words := map[string]string{}
 	for i := range findings {
 		f := &findings[i]
-		kws := keywords[f.res.EntityType]
-		if len(kws) == 0 {
+		if probe[i].Score != f.res.Score {
 			continue
 		}
-		lowered := make([]string, 0, len(kws))
-		for _, k := range kws {
-			if k = strings.ToLower(strings.TrimSpace(k)); k != "" {
-				lowered = append(lowered, k)
+		word, ok := words[f.res.EntityType]
+		if !ok {
+			var lowered []string
+			for _, k := range keywords[f.res.EntityType] {
+				if k = strings.ToLower(strings.TrimSpace(k)); k != "" {
+					lowered = append(lowered, k)
+				}
 			}
+			if j := firstInAny(lowered, p.context); j >= 0 {
+				word = lowered[j]
+			}
+			words[f.res.EntityType] = word
 		}
-		word := supportiveWord(lowered, p.context)
 		if word == "" {
-			continue
-		}
-		// Re-run the engine's window check on this one finding: if it
-		// would boost, the keyword is in the text window, so the engine
-		// has boosted the finding already.
-		probe := []analyzer.RecognizerResult{f.res}
-		analyzer.EnhanceWithContext(text, probe, map[string][]string{f.res.EntityType: kws}, enh)
-		if probe[0].Score != f.res.Score {
 			continue
 		}
 		f.res.Score = math.Min(f.res.Score+enh.Boost, 1.0)
@@ -426,10 +594,20 @@ func (f finding) explanation() *explanationJSON {
 		ScoreContextImprovement: f.res.Score - f.originalScore,
 		SupportiveContextWord:   f.contextWord,
 	}
+	var text string
 	if f.adHoc != nil {
 		name, pattern, flags := f.adHoc.name, f.adHoc.regex, f.flags
-		text := fmt.Sprintf("Detected by `%s` using pattern `%s`", f.display, name)
-		e.PatternName, e.Pattern, e.RegexFlags, e.TextualExplanation = &name, &pattern, &flags, &text
+		text = fmt.Sprintf("Detected by `%s` using pattern `%s`", f.display, name)
+		e.PatternName, e.Pattern, e.RegexFlags = &name, &pattern, &flags
+	}
+	if f.backfill {
+		if text == "" {
+			text = "Detected by `" + f.display + "`"
+		}
+		text += "; the part not covered by an overlapping result that took precedence"
+	}
+	if text != "" {
+		e.TextualExplanation = &text
 	}
 	return e
 }

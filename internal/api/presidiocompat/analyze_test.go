@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -17,7 +18,9 @@ import (
 )
 
 // fakeAnalyzer returns canned byte-offset results and records what the
-// handler asked for.
+// handler asked for. Like the engine, it applies the config's allow list
+// (trimmed, case-insensitive), then its score threshold, then conflict
+// resolution, in that order (analyzer.AnalyzerEngine.Analyze).
 type fakeAnalyzer struct {
 	mu      sync.Mutex
 	results func(text string) []analyzer.RecognizerResult
@@ -35,7 +38,23 @@ func (f *fakeAnalyzer) Analyze(_ context.Context, text string, cfg analyzer.Anal
 	if f.results == nil {
 		return nil, nil
 	}
-	return f.results(text), nil
+	var out []analyzer.RecognizerResult
+	for _, r := range f.results(text) {
+		if r.Start >= 0 && r.End <= len(text) && r.Start <= r.End {
+			surface := strings.ToLower(strings.TrimSpace(text[r.Start:r.End]))
+			if slices.ContainsFunc(cfg.AllowList, func(a string) bool { return strings.ToLower(strings.TrimSpace(a)) == surface }) {
+				continue
+			}
+		}
+		if cfg.ScoreThreshold > 0 && r.Score < cfg.ScoreThreshold {
+			continue
+		}
+		out = append(out, r)
+	}
+	if cfg.RemoveConflicts {
+		out = analyzer.RemoveConflicts(out)
+	}
+	return out, nil
 }
 
 func (f *fakeAnalyzer) lastCfg(t *testing.T) analyzer.AnalysisConfig {
@@ -279,15 +298,22 @@ func TestAnalyze_AllowList(t *testing.T) {
 		return strings.Join(s, ",")
 	}
 
-	// exact: case-sensitive equality.
-	out := analyzeOK(t, h, map[string]any{"text": text, "language": "en", "allow_list": []string{"jane@example.com"}})
-	if got := texts(out); got != "JANE@EXAMPLE.COM,bob@corp.test" {
+	// exact: the engine's allow list (trimmed, case-insensitive), applied
+	// before the engine resolves conflicts.
+	out := analyzeOK(t, h, map[string]any{"text": text, "language": "en", "allow_list": []string{" jane@example.com"}})
+	if got := texts(out); got != "bob@corp.test" {
 		t.Errorf("exact allow list kept %q", got)
+	}
+	if cfg := engine.lastCfg(t); !slices.Equal(cfg.AllowList, []string{" jane@example.com"}) || !cfg.RemoveConflicts {
+		t.Errorf("exact allow list: engine config %+v, want the terms and RemoveConflicts", cfg)
 	}
 	// regex: a search anywhere in the finding, IGNORECASE by default.
 	out = analyzeOK(t, h, map[string]any{"text": text, "language": "en", "allow_list": []string{`example\.com`}, "allow_list_match": "regex"})
 	if got := texts(out); got != "bob@corp.test" {
 		t.Errorf("regex allow list kept %q", got)
+	}
+	if cfg := engine.lastCfg(t); len(cfg.AllowList) != 0 || cfg.RemoveConflicts {
+		t.Errorf("regex allow list: engine config %+v, want no engine allow list and unresolved findings", cfg)
 	}
 	// regex with regex_flags 0: case-sensitive.
 	out = analyzeOK(t, h, map[string]any{"text": text, "language": "en", "allow_list": []string{`example\.com`}, "allow_list_match": "regex", "regex_flags": 0})
@@ -311,9 +337,14 @@ func TestAnalyze_AllowListRunsBeforeConflictResolution(t *testing.T) {
 			{Start: 5, End: 15, EntityType: "PHONE_NUMBER", RecognizerName: "PhoneRecognizer", Score: 0.5},
 		}
 	}}
-	out := analyzeOK(t, New(Deps{Analyzer: engine}), map[string]any{"text": text, "language": "en", "allow_list": []string{"Acme 0301"}})
-	if r, ok := findResult(out, "PHONE_NUMBER"); !ok || r.Start != 5 || r.End != 15 {
-		t.Fatalf("phone number lost after allowing the overlapping ORG: %+v", out)
+	for _, req := range []map[string]any{
+		{"text": text, "language": "en", "allow_list": []string{"Acme 0301"}},
+		{"text": text, "language": "en", "allow_list": []string{`^acme \d+$`}, "allow_list_match": "regex"},
+	} {
+		out := analyzeOK(t, New(Deps{Analyzer: engine}), req)
+		if r, ok := findResult(out, "PHONE_NUMBER"); !ok || r.Start != 5 || r.End != 15 || len(out) != 1 {
+			t.Fatalf("%v: phone number lost after allowing the overlapping ORG: %+v", req["allow_list_match"], out)
+		}
 	}
 }
 
@@ -356,10 +387,12 @@ func TestAnalyze_AdHocNameCannotClaimNERPreference(t *testing.T) {
 }
 
 func TestAnalyze_EntitiesAliasesAndFilter(t *testing.T) {
-	text := "Steuer-ID 86095742719 in 10115 Berlin"
+	// 46279312581 is a synthetic Steuer-ID, generated to pass the
+	// recognizer's checksum.
+	text := "Steuer-ID 46279312581 in 10115 Berlin"
 	engine := &fakeAnalyzer{results: func(text string) []analyzer.RecognizerResult {
 		return []analyzer.RecognizerResult{
-			span(t, text, "86095742719", "DE_STEUER_ID", "DESteuerIDRecognizer", 1),
+			span(t, text, "46279312581", "DE_STEUER_ID", "DESteuerIDRecognizer", 1),
 			span(t, text, "10115", "POSTAL_CODE", "DEPostalCodeRecognizer", 0.6),
 			span(t, text, "Berlin", "LOCATION", "DEPlaceRecognizer", 0.7),
 		}
@@ -376,12 +409,31 @@ func TestAnalyze_EntitiesAliasesAndFilter(t *testing.T) {
 			t.Errorf("engine entities %v lack %s", cfg.Entities, want)
 		}
 	}
-	types := map[string]bool{}
+	// Results carry the names the request asked for.
+	var types []string
 	for _, r := range out {
-		types[r.EntityType] = true
+		types = append(types, r.EntityType)
 	}
-	if !types["DE_STEUER_ID"] || !types["POSTAL_CODE"] || types["LOCATION"] {
-		t.Errorf("result types %v, want DE_STEUER_ID + POSTAL_CODE only", types)
+	if !slices.Equal(types, []string{"DE_TAX_ID", "UK_POSTCODE"}) {
+		t.Errorf("result types %v, want [DE_TAX_ID UK_POSTCODE]", types)
+	}
+	// One type asked for under two names is reported under both, in
+	// request order; without entities, under anonde's names.
+	out = analyzeOK(t, h, map[string]any{"text": text, "language": "de", "entities": []string{"de_plz", "UK_POSTCODE"}})
+	types = types[:0]
+	for _, r := range out {
+		types = append(types, r.EntityType)
+	}
+	if !slices.Equal(types, []string{"DE_PLZ", "UK_POSTCODE"}) || out[0].Start != out[1].Start {
+		t.Errorf("result types %v, want [DE_PLZ UK_POSTCODE] on one span", types)
+	}
+	out = analyzeOK(t, h, map[string]any{"text": text, "language": "de"})
+	types = types[:0]
+	for _, r := range out {
+		types = append(types, r.EntityType)
+	}
+	if !slices.Equal(types, []string{"DE_STEUER_ID", "POSTAL_CODE", "LOCATION"}) {
+		t.Errorf("result types without entities %v", types)
 	}
 }
 
@@ -469,43 +521,40 @@ func (contextRec) Analyze(context.Context, string, []string, string) ([]analyzer
 // Request context words boost anonde's own findings, Presidio-style
 // (keyword substring of a context word), once: a finding whose keyword is
 // already in the text window was boosted by the engine and is left alone.
+// The engine applies the threshold first, so context cannot bring back a
+// finding below it.
 func TestAnalyze_RequestContextBoostsEngineFindingsOnce(t *testing.T) {
-	// The first number sits more than the engine's 80-character window
-	// away from "acct"; the second right after it.
-	text := "ref 12345678 " + strings.Repeat("filler ", 15) + "acct 87654321"
+	// The first numbers sit more than the engine's 80-character window
+	// away from "acct"; the last right after it.
+	text := "ref 12345678 low 11112222 " + strings.Repeat("filler ", 15) + "acct 87654321"
 	engine := &fakeAnalyzer{results: func(text string) []analyzer.RecognizerResult {
 		return []analyzer.RecognizerResult{
-			span(t, text, "12345678", "ACCOUNT", "AcctRecognizer", 0.25),
-			// The engine already boosted this one (0.25 + 0.35) from "acct".
-			span(t, text, "87654321", "ACCOUNT", "AcctRecognizer", 0.6),
+			span(t, text, "12345678", "ACCOUNT", "AcctRecognizer", 0.4),
+			span(t, text, "11112222", "ACCOUNT", "AcctRecognizer", 0.25),
+			// The engine already boosted this one (0.4 + 0.35) from "acct".
+			span(t, text, "87654321", "ACCOUNT", "AcctRecognizer", 0.75),
 		}
 	}}
 	deps := Deps{Analyzer: engine, DefaultScoreThreshold: 0.3,
 		Recognizers: func() []analyzer.EntityRecognizer { return []analyzer.EntityRecognizer{contextRec{}} }}
 	h := New(deps)
 
-	out := analyzeOK(t, h, map[string]any{"text": text, "language": "en"})
-	if len(out) != 1 {
+	out := analyzeOK(t, h, map[string]any{"text": text, "language": "en", "return_decision_process": true})
+	if len(out) != 2 || out[0].Score != 0.4 || out[1].Score != 0.75 {
 		t.Fatalf("without context: %+v", out)
 	}
 	out = analyzeOK(t, h, map[string]any{"text": text, "language": "en", "context": []string{"Bank-Acct"}, "return_decision_process": true})
-	if engine.lastCfg(t).ScoreThreshold != 0 {
-		t.Errorf("engine threshold %v with request context, want 0", engine.lastCfg(t).ScoreThreshold)
+	if engine.lastCfg(t).ScoreThreshold != 0.3 {
+		t.Errorf("engine threshold %v with request context, want 0.3", engine.lastCfg(t).ScoreThreshold)
 	}
 	if len(out) != 2 {
 		t.Fatalf("with context: %+v", out)
 	}
-	for _, r := range out {
-		switch r.Start {
-		case 4:
-			if r.Score != 0.6 || r.AnalysisExplanation.SupportiveContextWord != "acct" || r.AnalysisExplanation.OriginalScore != 0.25 {
-				t.Errorf("boosted finding %+v / %+v", r, r.AnalysisExplanation)
-			}
-		default:
-			if r.Score != 0.6 || r.AnalysisExplanation.SupportiveContextWord != "" {
-				t.Errorf("finding boosted twice: %+v / %+v", r, r.AnalysisExplanation)
-			}
-		}
+	if r := out[0]; r.Score != 0.75 || r.AnalysisExplanation.SupportiveContextWord != "acct" || r.AnalysisExplanation.OriginalScore != 0.4 {
+		t.Errorf("boosted finding %+v / %+v", r, r.AnalysisExplanation)
+	}
+	if r := out[1]; r.Score != 0.75 || r.AnalysisExplanation.SupportiveContextWord != "" {
+		t.Errorf("finding boosted twice: %+v / %+v", r, r.AnalysisExplanation)
 	}
 }
 
@@ -528,6 +577,11 @@ func TestAnalyze_RejectsBadRequests(t *testing.T) {
 		"deny score below 0":  `{"text":"abc","language":"en","ad_hoc_recognizers":[{"supported_entity":"X","deny_list":["a"],"deny_list_score":-1}]}`,
 		"bad allow mode":      `{"text":"abc","language":"en","allow_list":["a"],"allow_list_match":"fuzzy"}`,
 		"bad regex_flags":     `{"text":"abc","language":"en","regex_flags":4}`,
+		"ASCII and UNICODE":   `{"text":"abc","language":"en","regex_flags":160}`,
+		"long context word":   `{"text":"abc","language":"en","context":["` + strings.Repeat("x", maxContextWordBytes+1) + `"]}`,
+		"POSIX class":         `{"text":"abc","language":"en","ad_hoc_recognizers":[{"supported_entity":"X","patterns":[{"name":"p","regex":"[[:alpha:]]+","score":0.5}]}]}`,
+		"quoted literal":      `{"text":"abc","language":"en","ad_hoc_recognizers":[{"supported_entity":"X","patterns":[{"name":"p","regex":"\\Qa.b\\E","score":0.5}]}]}`,
+		"huge allow regex":    `{"text":"abc","language":"en","allow_list_match":"regex","allow_list":["` + strings.Repeat("a", maxRegexSourceBytes+1) + `"]}`,
 		"not json":            `text=abc`,
 		"trailing data":       `{"text":"abc","language":"en"} {}`,
 	} {
@@ -562,7 +616,7 @@ func TestAnalyze_PassesServerDefaultsToEngine(t *testing.T) {
 	h := New(Deps{Analyzer: engine, DisableNER: true, DefaultScoreThreshold: 0.3})
 	analyzeOK(t, h, map[string]any{"text": "abc", "language": "DE-at", "correlation_id": "c-1"})
 	cfg := engine.lastCfg(t)
-	if cfg.Language != "de" || !cfg.DisableNER || cfg.RemoveConflicts {
+	if cfg.Language != "de" || !cfg.DisableNER || !cfg.RemoveConflicts || cfg.ScoreThreshold != 0.3 || len(cfg.AllowList) != 0 {
 		t.Errorf("engine config %+v", cfg)
 	}
 }

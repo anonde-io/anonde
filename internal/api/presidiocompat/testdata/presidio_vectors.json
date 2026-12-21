@@ -140,107 +140,107 @@
   {
    "key": "anonde-test-k16!",
    "plaintext": "John Smith",
-   "ciphertext": "8x-9K0zEo8_C64DGDnOAHXI22S63Mvvx8QZ6DpGA1w4="
+   "ciphertext": "e3775S9OsQpS_2vPfHFkTl0ELnLQtxSI0Q3K2sWfzLg="
   },
   {
    "key": "anonde-test-k16!",
    "plaintext": "Müller",
-   "ciphertext": "EEsy45ZrcgmnXd_0-OTmrxwnLLK3-h1WXmhgxxJEFhM="
+   "ciphertext": "3uY6uXPzOJ0NMJKF27G51Y8yomaEsBLkv52pYhnvzDc="
   },
   {
    "key": "anonde-test-k16!",
    "plaintext": "王小明",
-   "ciphertext": "C4jplfbb2Y_vZUoF0G6jBWq2Uvh1Iu1_IlKIMaijZ2s="
+   "ciphertext": "1KoBhyiS4HeVtlXjslueW56-Z9fVAcZf3kA-aq1Xddo="
   },
   {
    "key": "anonde-test-k16!",
    "plaintext": "👍🏽 ok",
-   "ciphertext": "xyxKtpRUozkmmSrQeUKz_tN5YnJnE8DTUQH0l2tgYBU="
+   "ciphertext": "HOp5QHpjB-RNF5ebCl_cssYeaWhdgWMf4c4fbWkqKHo="
   },
   {
    "key": "anonde-test-k16!",
    "plaintext": "",
-   "ciphertext": "SCzi_Gk8SjCI3PyFVnsnzUigwSlrHF7Aj_xkL_VGn2c="
+   "ciphertext": "QiqHY7eJBLc4nGuNgnI1jeUq7o2I3bJ3kZsg2tTGwzs="
   },
   {
    "key": "anonde-test-k16!",
    "plaintext": "exactly16bytes!!",
-   "ciphertext": "KnAwInVqOj2xz-ZyP3KdJgEQJJaSAQAuB3z5hlHV7M2EMQLjaofnTDGcGndSOkZl"
+   "ciphertext": "o3M8rMKeEFaohOfx75YZ-s2kKsjk4Xr2sPuXwUk7VH-BEh0IAsI8W4RPMv9TnHw_"
   },
   {
    "key": "anonde-test-k16!",
    "plaintext": "Straße İstanbul",
-   "ciphertext": "7f5dWQaAoRT2nL4YSDafVT2hQ2NO7IYmtdggzl0VH3uLSPfsknHh4WdDpFawJHNz"
+   "ciphertext": "OOzS7yJl-hlb6WraWA0tF3nFuwOLRcu3A7KuqHD5TN_8aj0MhuquEv5R1f-4rcAZ"
   },
   {
    "key": "anonde-test-key-24-bytes",
    "plaintext": "John Smith",
-   "ciphertext": "1FiViQEhW-0RiYX5VlYsjCfM6Aj5xnG2KIyOONTgkkE="
+   "ciphertext": "7SfuDoeH8FkzLggB1sDHk9LVTLk3ar_BjCR9tJ4SzNk="
   },
   {
    "key": "anonde-test-key-24-bytes",
    "plaintext": "Müller",
-   "ciphertext": "dgQ8Jc1dnHJ9JZWOi2xwi7FxBmzD-GMkDQw2VI90Mnw="
+   "ciphertext": "BOBCpkCsf1NOx51cF3-rZh7IgUt4o3b8DiAMA4aPnFc="
   },
   {
    "key": "anonde-test-key-24-bytes",
    "plaintext": "王小明",
-   "ciphertext": "L6F_eONPIlxhR-I0tSztePStc7S7E6VH0RJB-sSPSaA="
+   "ciphertext": "jo4uZgFHM0wGuEuuDiVKGOWuQJVeanvTSp8iZsnonK0="
   },
   {
    "key": "anonde-test-key-24-bytes",
    "plaintext": "👍🏽 ok",
-   "ciphertext": "oH0aIJ6SM3bK4SzUecyUDbgN_YLIf_dHyTNH6T7qX2U="
+   "ciphertext": "c9V9LnDnVQcPwJE4XqUJwqfdcy1LESkq6wN72jaFawo="
   },
   {
    "key": "anonde-test-key-24-bytes",
    "plaintext": "",
-   "ciphertext": "RIKPErPtLLtlWhNcCzPppNbzMkY2bCFXRHU394ggO88="
+   "ciphertext": "T0juf1tz44Ue-mivNnePJ5_rlNP2Xfq7KjNacbwBfxw="
   },
   {
    "key": "anonde-test-key-24-bytes",
    "plaintext": "exactly16bytes!!",
-   "ciphertext": "qAdGnQq7IsyxB0HsG820x_-ijYiBMF9YHCdpyOcxNMP2jwM-zZiFef33WZYDBsIm"
+   "ciphertext": "tVRHTaKZdcDZMuggYlzcHZr3qvAdHGbIy5_LHudAgT-7tTV5L5SsLLCFPXxJX3jV"
   },
   {
    "key": "anonde-test-key-24-bytes",
    "plaintext": "Straße İstanbul",
-   "ciphertext": "9nh-v4ckU2xvDY8HP4ksMx337ARBYzj9OmlYx8EAwn8uL4BaDgmcJvYGQGuEaTIz"
+   "ciphertext": "uthHU3DBHDSMi4O5eGCLAZJ30aKukRSaCJFhEENzVJRlkx2KE0GmQOPgCYDflZWS"
   },
   {
    "key": "anonde-test-key-for-aes-256-ok!!",
    "plaintext": "John Smith",
-   "ciphertext": "x8dp5cqFT6bS-2Xm5cylq08ZCwYcYZ2Of94Fm2_sY0o="
+   "ciphertext": "a51e7-1kgoisJkmtvSD-K2WvY_fpArLuH4r8wC-6Qa8="
   },
   {
    "key": "anonde-test-key-for-aes-256-ok!!",
    "plaintext": "Müller",
-   "ciphertext": "qmGt40DbZ972Rn8pHkL_fDossvM6KMFL_fteTMnKuMk="
+   "ciphertext": "4eSln34Q-KIQE0pLIE_RomW2Ttcg5Zr3kHwJHhf1zpc="
   },
   {
    "key": "anonde-test-key-for-aes-256-ok!!",
    "plaintext": "王小明",
-   "ciphertext": "hdk1s8ro6nMBZASqaqLIiYT6Y2pTvibl_jsv0cjp6hs="
+   "ciphertext": "4Wre7Mb6LjCCf5gS2jpy_X7AbuPdDUl7qoiLI01xuxs="
   },
   {
    "key": "anonde-test-key-for-aes-256-ok!!",
    "plaintext": "👍🏽 ok",
-   "ciphertext": "OS1ZBcOG6U5hNLaRsILyE4HmrnHg5vr1oisdVPMmJOA="
+   "ciphertext": "OE9HTmMW1J0H4tkhnoth7q4WPC-jHsocV03q5PMVsbY="
   },
   {
    "key": "anonde-test-key-for-aes-256-ok!!",
    "plaintext": "",
-   "ciphertext": "BG3BWFZQqL9Oc3bp2jOYYgDIf84TUapqJ6GNwVOdrTM="
+   "ciphertext": "tKtaRht6J6nYVq7Ly188pOtRGqcnYdvTpB7ys4GzYGk="
   },
   {
    "key": "anonde-test-key-for-aes-256-ok!!",
    "plaintext": "exactly16bytes!!",
-   "ciphertext": "xvAGg7d8riqzHd1sDeTB2g7r7mQ8zbwYJADjKenKd6azOhqr14r0vv4j_lPRAYJD"
+   "ciphertext": "qx2vycDKhMKdRf9_ezFJPOgcA0cxPzZ17X5QvLFHuHWgk-ojt3tSP6Fm6V7bc__X"
   },
   {
    "key": "anonde-test-key-for-aes-256-ok!!",
    "plaintext": "Straße İstanbul",
-   "ciphertext": "RVWAV_A2pAhALQc7R8SQQ7HETi_8vy039EVKtnoUn3CUnj43E0OdTM0XM4KqpAG6"
+   "ciphertext": "B6cUUEqflz0Us5WqKryXYNR0V103ohjjrmPrD1Cw38zgAASsg6_dFZGBng5bPRiF"
   }
  ],
  "hash_salted": [
@@ -1651,7 +1651,7 @@
     ]
    },
    "request": {
-    "text": "Herr C-M445KRQyGDhSrQVeRgwIaJrpMdH-aVY_2pTforj-s= (_YeeJRHTzZ8vUOR5amzyLwt2l5bjtfNsAYTQzwybFFE=) v68-wHOmdMfw9MtYqCZN_r0AQgkbZAAqGNVtn45W3Dk= schrieb an AbDQ3nIrK48kq0ezwVSmNFYKxEZESM4cmEapnm8TrExOsxJ4f70CIOZgflJpYpNy, Tel uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=.",
+    "text": "Herr fj1I2V5lQOlCCq5yuV-ZblTbdlz7CSLhKCipo_FhhHA= (e2KojIhGs7dhuhNFoduEiF_xTaV16ZsbNzPhhoBADGg=) O4YdxyO_73J1_NeYdVUQOyBqftenmwiNeTEb6e593gs= schrieb an 0xPOZvQLL1zGcnLpnbp-I6SxUfKFs6scx8lsD2c-YOkDcocfmqUDX3GpFxe1ch3t, Tel TdFFWaSdw5UJ06wJFjTfaQRGMgdQtVDRdP8dtu5W-hM=.",
     "deanonymizers": {
      "DEFAULT": {
       "type": "decrypt",
@@ -1663,7 +1663,7 @@
       "start": 223,
       "end": 267,
       "entity_type": "PHONE_NUMBER",
-      "text": "uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=",
+      "text": "TdFFWaSdw5UJ06wJFjTfaQRGMgdQtVDRdP8dtu5W-hM=",
       "operator": "encrypt",
       "score": 0.75
      },
@@ -1671,7 +1671,7 @@
       "start": 153,
       "end": 217,
       "entity_type": "EMAIL_ADDRESS",
-      "text": "AbDQ3nIrK48kq0ezwVSmNFYKxEZESM4cmEapnm8TrExOsxJ4f70CIOZgflJpYpNy",
+      "text": "0xPOZvQLL1zGcnLpnbp-I6SxUfKFs6scx8lsD2c-YOkDcocfmqUDX3GpFxe1ch3t",
       "operator": "encrypt",
       "score": 1.0
      },
@@ -1679,7 +1679,7 @@
       "start": 97,
       "end": 141,
       "entity_type": "EMOJI",
-      "text": "v68-wHOmdMfw9MtYqCZN_r0AQgkbZAAqGNVtn45W3Dk=",
+      "text": "O4YdxyO_73J1_NeYdVUQOyBqftenmwiNeTEb6e593gs=",
       "operator": "encrypt",
       "score": 0.5
      },
@@ -1687,7 +1687,7 @@
       "start": 51,
       "end": 95,
       "entity_type": "PERSON",
-      "text": "_YeeJRHTzZ8vUOR5amzyLwt2l5bjtfNsAYTQzwybFFE=",
+      "text": "e2KojIhGs7dhuhNFoduEiF_xTaV16ZsbNzPhhoBADGg=",
       "operator": "encrypt",
       "score": 0.8
      },
@@ -1695,7 +1695,7 @@
       "start": 5,
       "end": 49,
       "entity_type": "PERSON",
-      "text": "C-M445KRQyGDhSrQVeRgwIaJrpMdH-aVY_2pTforj-s=",
+      "text": "fj1I2V5lQOlCCq5yuV-ZblTbdlz7CSLhKCipo_FhhHA=",
       "operator": "encrypt",
       "score": 0.85
      }
@@ -1707,13 +1707,13 @@
    "path": "/deanonymize",
    "status": 200,
    "response": {
-    "text": "Herr Müller (王小明) 👍🏽 schrieb an jane@example.com, Tel uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=.",
+    "text": "Herr Müller (王小明) 👍🏽 schrieb an jane@example.com, Tel TdFFWaSdw5UJ06wJFjTfaQRGMgdQtVDRdP8dtu5W-hM=.",
     "items": [
      {
       "start": 54,
       "end": 98,
       "entity_type": "PHONE_NUMBER",
-      "text": "uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=",
+      "text": "TdFFWaSdw5UJ06wJFjTfaQRGMgdQtVDRdP8dtu5W-hM=",
       "operator": "deanonymize_keep",
       "score": 0.75
      },
@@ -1752,7 +1752,7 @@
     ]
    },
    "request": {
-    "text": "Herr C-M445KRQyGDhSrQVeRgwIaJrpMdH-aVY_2pTforj-s= (_YeeJRHTzZ8vUOR5amzyLwt2l5bjtfNsAYTQzwybFFE=) v68-wHOmdMfw9MtYqCZN_r0AQgkbZAAqGNVtn45W3Dk= schrieb an AbDQ3nIrK48kq0ezwVSmNFYKxEZESM4cmEapnm8TrExOsxJ4f70CIOZgflJpYpNy, Tel uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=.",
+    "text": "Herr fj1I2V5lQOlCCq5yuV-ZblTbdlz7CSLhKCipo_FhhHA= (e2KojIhGs7dhuhNFoduEiF_xTaV16ZsbNzPhhoBADGg=) O4YdxyO_73J1_NeYdVUQOyBqftenmwiNeTEb6e593gs= schrieb an 0xPOZvQLL1zGcnLpnbp-I6SxUfKFs6scx8lsD2c-YOkDcocfmqUDX3GpFxe1ch3t, Tel TdFFWaSdw5UJ06wJFjTfaQRGMgdQtVDRdP8dtu5W-hM=.",
     "deanonymizers": {
      "DEFAULT": {
       "type": "decrypt",
@@ -1767,7 +1767,7 @@
       "start": 223,
       "end": 267,
       "entity_type": "PHONE_NUMBER",
-      "text": "uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=",
+      "text": "TdFFWaSdw5UJ06wJFjTfaQRGMgdQtVDRdP8dtu5W-hM=",
       "operator": "encrypt",
       "score": 0.75
      },
@@ -1775,7 +1775,7 @@
       "start": 153,
       "end": 217,
       "entity_type": "EMAIL_ADDRESS",
-      "text": "AbDQ3nIrK48kq0ezwVSmNFYKxEZESM4cmEapnm8TrExOsxJ4f70CIOZgflJpYpNy",
+      "text": "0xPOZvQLL1zGcnLpnbp-I6SxUfKFs6scx8lsD2c-YOkDcocfmqUDX3GpFxe1ch3t",
       "operator": "encrypt",
       "score": 1.0
      },
@@ -1783,7 +1783,7 @@
       "start": 97,
       "end": 141,
       "entity_type": "EMOJI",
-      "text": "v68-wHOmdMfw9MtYqCZN_r0AQgkbZAAqGNVtn45W3Dk=",
+      "text": "O4YdxyO_73J1_NeYdVUQOyBqftenmwiNeTEb6e593gs=",
       "operator": "encrypt",
       "score": 0.5
      },
@@ -1791,7 +1791,7 @@
       "start": 51,
       "end": 95,
       "entity_type": "PERSON",
-      "text": "_YeeJRHTzZ8vUOR5amzyLwt2l5bjtfNsAYTQzwybFFE=",
+      "text": "e2KojIhGs7dhuhNFoduEiF_xTaV16ZsbNzPhhoBADGg=",
       "operator": "encrypt",
       "score": 0.8
      },
@@ -1799,7 +1799,7 @@
       "start": 5,
       "end": 49,
       "entity_type": "PERSON",
-      "text": "C-M445KRQyGDhSrQVeRgwIaJrpMdH-aVY_2pTforj-s=",
+      "text": "fj1I2V5lQOlCCq5yuV-ZblTbdlz7CSLhKCipo_FhhHA=",
       "operator": "encrypt",
       "score": 0.85
      }
@@ -1848,7 +1848,7 @@
     "error": "Internal server error"
    },
    "request": {
-    "text": "Herr C-M445KRQyGDhSrQVeRgwIaJrpMdH-aVY_2pTforj-s= (_YeeJRHTzZ8vUOR5amzyLwt2l5bjtfNsAYTQzwybFFE=) v68-wHOmdMfw9MtYqCZN_r0AQgkbZAAqGNVtn45W3Dk= schrieb an AbDQ3nIrK48kq0ezwVSmNFYKxEZESM4cmEapnm8TrExOsxJ4f70CIOZgflJpYpNy, Tel uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=.",
+    "text": "Herr fj1I2V5lQOlCCq5yuV-ZblTbdlz7CSLhKCipo_FhhHA= (e2KojIhGs7dhuhNFoduEiF_xTaV16ZsbNzPhhoBADGg=) O4YdxyO_73J1_NeYdVUQOyBqftenmwiNeTEb6e593gs= schrieb an 0xPOZvQLL1zGcnLpnbp-I6SxUfKFs6scx8lsD2c-YOkDcocfmqUDX3GpFxe1ch3t, Tel TdFFWaSdw5UJ06wJFjTfaQRGMgdQtVDRdP8dtu5W-hM=.",
     "deanonymizers": {
      "DEFAULT": {
       "type": "decrypt",
@@ -1860,7 +1860,7 @@
       "start": 223,
       "end": 267,
       "entity_type": "PHONE_NUMBER",
-      "text": "uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=",
+      "text": "TdFFWaSdw5UJ06wJFjTfaQRGMgdQtVDRdP8dtu5W-hM=",
       "operator": "encrypt",
       "score": 0.75
      },
@@ -1868,7 +1868,7 @@
       "start": 153,
       "end": 217,
       "entity_type": "EMAIL_ADDRESS",
-      "text": "AbDQ3nIrK48kq0ezwVSmNFYKxEZESM4cmEapnm8TrExOsxJ4f70CIOZgflJpYpNy",
+      "text": "0xPOZvQLL1zGcnLpnbp-I6SxUfKFs6scx8lsD2c-YOkDcocfmqUDX3GpFxe1ch3t",
       "operator": "encrypt",
       "score": 1.0
      },
@@ -1876,7 +1876,7 @@
       "start": 97,
       "end": 141,
       "entity_type": "EMOJI",
-      "text": "v68-wHOmdMfw9MtYqCZN_r0AQgkbZAAqGNVtn45W3Dk=",
+      "text": "O4YdxyO_73J1_NeYdVUQOyBqftenmwiNeTEb6e593gs=",
       "operator": "encrypt",
       "score": 0.5
      },
@@ -1884,7 +1884,7 @@
       "start": 51,
       "end": 95,
       "entity_type": "PERSON",
-      "text": "_YeeJRHTzZ8vUOR5amzyLwt2l5bjtfNsAYTQzwybFFE=",
+      "text": "e2KojIhGs7dhuhNFoduEiF_xTaV16ZsbNzPhhoBADGg=",
       "operator": "encrypt",
       "score": 0.8
      },
@@ -1892,7 +1892,7 @@
       "start": 5,
       "end": 49,
       "entity_type": "PERSON",
-      "text": "C-M445KRQyGDhSrQVeRgwIaJrpMdH-aVY_2pTforj-s=",
+      "text": "fj1I2V5lQOlCCq5yuV-ZblTbdlz7CSLhKCipo_FhhHA=",
       "operator": "encrypt",
       "score": 0.85
      }
@@ -1907,13 +1907,13 @@
     "error": "Internal server error"
    },
    "request": {
-    "text": "Herr C-M445KRQyGDhSrQVeRgwIaJrpMdH-aVY_2pTforj-s= (_YeeJRHTzZ8vUOR5amzyLwt2l5bjtfNsAYTQzwybFFE=) v68-wHOmdMfw9MtYqCZN_r0AQgkbZAAqGNVtn45W3Dk= schrieb an AbDQ3nIrK48kq0ezwVSmNFYKxEZESM4cmEapnm8TrExOsxJ4f70CIOZgflJpYpNy, Tel uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=.",
+    "text": "Herr fj1I2V5lQOlCCq5yuV-ZblTbdlz7CSLhKCipo_FhhHA= (e2KojIhGs7dhuhNFoduEiF_xTaV16ZsbNzPhhoBADGg=) O4YdxyO_73J1_NeYdVUQOyBqftenmwiNeTEb6e593gs= schrieb an 0xPOZvQLL1zGcnLpnbp-I6SxUfKFs6scx8lsD2c-YOkDcocfmqUDX3GpFxe1ch3t, Tel TdFFWaSdw5UJ06wJFjTfaQRGMgdQtVDRdP8dtu5W-hM=.",
     "anonymizer_results": [
      {
       "start": 223,
       "end": 267,
       "entity_type": "PHONE_NUMBER",
-      "text": "uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=",
+      "text": "TdFFWaSdw5UJ06wJFjTfaQRGMgdQtVDRdP8dtu5W-hM=",
       "operator": "encrypt",
       "score": 0.75
      },
@@ -1921,7 +1921,7 @@
       "start": 153,
       "end": 217,
       "entity_type": "EMAIL_ADDRESS",
-      "text": "AbDQ3nIrK48kq0ezwVSmNFYKxEZESM4cmEapnm8TrExOsxJ4f70CIOZgflJpYpNy",
+      "text": "0xPOZvQLL1zGcnLpnbp-I6SxUfKFs6scx8lsD2c-YOkDcocfmqUDX3GpFxe1ch3t",
       "operator": "encrypt",
       "score": 1.0
      },
@@ -1929,7 +1929,7 @@
       "start": 97,
       "end": 141,
       "entity_type": "EMOJI",
-      "text": "v68-wHOmdMfw9MtYqCZN_r0AQgkbZAAqGNVtn45W3Dk=",
+      "text": "O4YdxyO_73J1_NeYdVUQOyBqftenmwiNeTEb6e593gs=",
       "operator": "encrypt",
       "score": 0.5
      },
@@ -1937,7 +1937,7 @@
       "start": 51,
       "end": 95,
       "entity_type": "PERSON",
-      "text": "_YeeJRHTzZ8vUOR5amzyLwt2l5bjtfNsAYTQzwybFFE=",
+      "text": "e2KojIhGs7dhuhNFoduEiF_xTaV16ZsbNzPhhoBADGg=",
       "operator": "encrypt",
       "score": 0.8
      },
@@ -1945,7 +1945,7 @@
       "start": 5,
       "end": 49,
       "entity_type": "PERSON",
-      "text": "C-M445KRQyGDhSrQVeRgwIaJrpMdH-aVY_2pTforj-s=",
+      "text": "fj1I2V5lQOlCCq5yuV-ZblTbdlz7CSLhKCipo_FhhHA=",
       "operator": "encrypt",
       "score": 0.85
      }
@@ -1960,7 +1960,7 @@
     "error": "Invalid input, key must be of length 128, 192 or 256 bits"
    },
    "request": {
-    "text": "Herr C-M445KRQyGDhSrQVeRgwIaJrpMdH-aVY_2pTforj-s= (_YeeJRHTzZ8vUOR5amzyLwt2l5bjtfNsAYTQzwybFFE=) v68-wHOmdMfw9MtYqCZN_r0AQgkbZAAqGNVtn45W3Dk= schrieb an AbDQ3nIrK48kq0ezwVSmNFYKxEZESM4cmEapnm8TrExOsxJ4f70CIOZgflJpYpNy, Tel uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=.",
+    "text": "Herr fj1I2V5lQOlCCq5yuV-ZblTbdlz7CSLhKCipo_FhhHA= (e2KojIhGs7dhuhNFoduEiF_xTaV16ZsbNzPhhoBADGg=) O4YdxyO_73J1_NeYdVUQOyBqftenmwiNeTEb6e593gs= schrieb an 0xPOZvQLL1zGcnLpnbp-I6SxUfKFs6scx8lsD2c-YOkDcocfmqUDX3GpFxe1ch3t, Tel TdFFWaSdw5UJ06wJFjTfaQRGMgdQtVDRdP8dtu5W-hM=.",
     "deanonymizers": {
      "DEFAULT": {
       "type": "decrypt",
@@ -1972,7 +1972,7 @@
       "start": 223,
       "end": 267,
       "entity_type": "PHONE_NUMBER",
-      "text": "uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=",
+      "text": "TdFFWaSdw5UJ06wJFjTfaQRGMgdQtVDRdP8dtu5W-hM=",
       "operator": "encrypt",
       "score": 0.75
      },
@@ -1980,7 +1980,7 @@
       "start": 153,
       "end": 217,
       "entity_type": "EMAIL_ADDRESS",
-      "text": "AbDQ3nIrK48kq0ezwVSmNFYKxEZESM4cmEapnm8TrExOsxJ4f70CIOZgflJpYpNy",
+      "text": "0xPOZvQLL1zGcnLpnbp-I6SxUfKFs6scx8lsD2c-YOkDcocfmqUDX3GpFxe1ch3t",
       "operator": "encrypt",
       "score": 1.0
      },
@@ -1988,7 +1988,7 @@
       "start": 97,
       "end": 141,
       "entity_type": "EMOJI",
-      "text": "v68-wHOmdMfw9MtYqCZN_r0AQgkbZAAqGNVtn45W3Dk=",
+      "text": "O4YdxyO_73J1_NeYdVUQOyBqftenmwiNeTEb6e593gs=",
       "operator": "encrypt",
       "score": 0.5
      },
@@ -1996,7 +1996,7 @@
       "start": 51,
       "end": 95,
       "entity_type": "PERSON",
-      "text": "_YeeJRHTzZ8vUOR5amzyLwt2l5bjtfNsAYTQzwybFFE=",
+      "text": "e2KojIhGs7dhuhNFoduEiF_xTaV16ZsbNzPhhoBADGg=",
       "operator": "encrypt",
       "score": 0.8
      },
@@ -2004,7 +2004,7 @@
       "start": 5,
       "end": 49,
       "entity_type": "PERSON",
-      "text": "C-M445KRQyGDhSrQVeRgwIaJrpMdH-aVY_2pTforj-s=",
+      "text": "fj1I2V5lQOlCCq5yuV-ZblTbdlz7CSLhKCipo_FhhHA=",
       "operator": "encrypt",
       "score": 0.85
      }
@@ -2374,6 +2374,718 @@
     [
      16,
      23
+    ]
+   ]
+  },
+  {
+   "text": "Projektleitung: Musterfrau² (siehe Fußnote)",
+   "terms": [
+    "Musterfrau"
+   ],
+   "flags": 26,
+   "spans": [
+    [
+     16,
+     26
+    ]
+   ]
+  },
+  {
+   "text": "Musterfrau① Musterfrau½ Musterfrau³ Musterfrau",
+   "terms": [
+    "Musterfrau"
+   ],
+   "flags": 26,
+   "spans": [
+    [
+     0,
+     10
+    ],
+    [
+     12,
+     22
+    ],
+    [
+     24,
+     34
+    ],
+    [
+     36,
+     46
+    ]
+   ]
+  },
+  {
+   "text": "Musterfrau‍ Musterfrau‌ x Musterfrau",
+   "terms": [
+    "Musterfrau"
+   ],
+   "flags": 26,
+   "spans": [
+    [
+     26,
+     36
+    ]
+   ]
+  },
+  {
+   "text": "ⒶMusterfrau Musterfrauⓐ Musterfrau",
+   "terms": [
+    "Musterfrau"
+   ],
+   "flags": 26,
+   "spans": [
+    [
+     24,
+     34
+    ]
+   ]
+  },
+  {
+   "text": "١٢٣ 123 ١٢٣٤",
+   "terms": [
+    "١٢٣"
+   ],
+   "flags": 26,
+   "spans": [
+    [
+     0,
+     3
+    ]
+   ]
+  },
+  {
+   "text": "Ⅻ12 Ⅻ 12",
+   "terms": [
+    "12"
+   ],
+   "flags": 26,
+   "spans": [
+    [
+     6,
+     8
+    ]
+   ]
+  },
+  {
+   "text": "ΣK K ΣK éK",
+   "terms": [
+    "K"
+   ],
+   "flags": 154,
+   "spans": [
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     9,
+     10
+    ]
+   ]
+  },
+  {
+   "text": "ΣK K ΣK éK",
+   "terms": [
+    "k"
+   ],
+   "flags": 154,
+   "spans": [
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     9,
+     10
+    ]
+   ]
+  },
+  {
+   "text": "Kelvin 5K and 5k",
+   "terms": [
+    "5k"
+   ],
+   "flags": 154,
+   "spans": [
+    [
+     7,
+     9
+    ],
+    [
+     14,
+     16
+    ]
+   ]
+  },
+  {
+   "text": "İSTANBUL Istanbul ıstanbul istanbul",
+   "terms": [
+    "istanbul"
+   ],
+   "flags": 154,
+   "spans": [
+    [
+     9,
+     17
+    ],
+    [
+     27,
+     35
+    ]
+   ]
+  },
+  {
+   "text": "Müller müller MÜLLER",
+   "terms": [
+    "müller"
+   ],
+   "flags": 152,
+   "spans": [
+    [
+     7,
+     13
+    ]
+   ]
+  },
+  {
+   "text": "Straße STRASSE straße",
+   "terms": [
+    "straße"
+   ],
+   "flags": 128,
+   "spans": [
+    [
+     15,
+     21
+    ]
+   ]
+  },
+  {
+   "text": "x_K K-K 9K",
+   "terms": [
+    "K"
+   ],
+   "flags": 128,
+   "spans": [
+    [
+     4,
+     5
+    ],
+    [
+     6,
+     7
+    ]
+   ]
+  }
+ ],
+ "patterns": [
+  {
+   "pattern": "\\b(Özdemir|Weiß)\\b",
+   "flags": 26,
+   "text": "Termin mit Herrn Özdemir und Frau Weiß, nicht Weißwurst.",
+   "spans": [
+    [
+     17,
+     24
+    ],
+    [
+     34,
+     38
+    ]
+   ]
+  },
+  {
+   "pattern": "\\b\\w+kammer-\\d{4}\\b",
+   "flags": 26,
+   "text": "Ärztekammer-4711, Zahnärztekammer-1234 und Xkammer-12345",
+   "spans": [
+    [
+     0,
+     16
+    ],
+    [
+     18,
+     38
+    ]
+   ]
+  },
+  {
+   "pattern": "ID-\\d{,4}",
+   "flags": 26,
+   "text": "ID-123 ID-98765 ID-",
+   "spans": [
+    [
+     0,
+     6
+    ],
+    [
+     7,
+     14
+    ],
+    [
+     16,
+     19
+    ]
+   ]
+  },
+  {
+   "pattern": "(\\b\\d{5}(?:\\-\\d{4})?\\b)",
+   "flags": 26,
+   "text": "zip 12345, 123456, 12345-6789, ١٢٣٤٥ and １２３４５",
+   "spans": [
+    [
+     4,
+     9
+    ],
+    [
+     19,
+     29
+    ],
+    [
+     31,
+     36
+    ],
+    [
+     41,
+     46
+    ]
+   ]
+  },
+  {
+   "pattern": "\\d{3}\\Z",
+   "flags": 26,
+   "text": "abc 123\n456",
+   "spans": [
+    [
+     8,
+     11
+    ]
+   ]
+  },
+  {
+   "pattern": "\\d{3}\\Z",
+   "flags": 26,
+   "text": "abc 123 456",
+   "spans": [
+    [
+     8,
+     11
+    ]
+   ]
+  },
+  {
+   "pattern": "\\bK\\b",
+   "flags": 154,
+   "text": "ΣK K éK _K",
+   "spans": [
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     6,
+     7
+    ]
+   ]
+  },
+  {
+   "pattern": "\\bK\\b",
+   "flags": 26,
+   "text": "ΣK K éK _K",
+   "spans": [
+    [
+     3,
+     4
+    ]
+   ]
+  },
+  {
+   "pattern": "\\w+",
+   "flags": 26,
+   "text": "naïve café Ⓐbc x‍y ½off 2²",
+   "spans": [
+    [
+     0,
+     5
+    ],
+    [
+     6,
+     10
+    ],
+    [
+     11,
+     14
+    ],
+    [
+     15,
+     18
+    ],
+    [
+     20,
+     23
+    ],
+    [
+     24,
+     25
+    ]
+   ]
+  },
+  {
+   "pattern": "\\w+",
+   "flags": 128,
+   "text": "naïve café x_y",
+   "spans": [
+    [
+     0,
+     2
+    ],
+    [
+     3,
+     5
+    ],
+    [
+     6,
+     9
+    ],
+    [
+     11,
+     14
+    ]
+   ]
+  },
+  {
+   "pattern": "[\\w.]+@[\\w.]+",
+   "flags": 26,
+   "text": "mail jörg.müller@bücher.example now",
+   "spans": [
+    [
+     5,
+     31
+    ]
+   ]
+  },
+  {
+   "pattern": "\\s+",
+   "flags": 26,
+   "text": "a b c\u000bd\u001ce",
+   "spans": [
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     5,
+     6
+    ]
+   ]
+  },
+  {
+   "pattern": "\\S+",
+   "flags": 26,
+   "text": "a b c",
+   "spans": [
+    [
+     0,
+     1
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     4,
+     5
+    ]
+   ]
+  },
+  {
+   "pattern": "[^\\W\\d]+",
+   "flags": 26,
+   "text": "abc123 éèê ١٢٣",
+   "spans": [
+    [
+     0,
+     3
+    ],
+    [
+     7,
+     10
+    ]
+   ]
+  },
+  {
+   "pattern": "[\\W\\d]+",
+   "flags": 26,
+   "text": "abc, 123 ½ é",
+   "spans": [
+    [
+     3,
+     11
+    ]
+   ]
+  },
+  {
+   "pattern": "\\D+",
+   "flags": 26,
+   "text": "a1b２c",
+   "spans": [
+    [
+     0,
+     1
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     4,
+     5
+    ]
+   ]
+  },
+  {
+   "pattern": "istanbul",
+   "flags": 26,
+   "text": "İSTANBUL Istanbul ıstanbul istanbul",
+   "spans": [
+    [
+     0,
+     8
+    ],
+    [
+     9,
+     17
+    ],
+    [
+     27,
+     35
+    ]
+   ]
+  },
+  {
+   "pattern": "ISTANBUL",
+   "flags": 26,
+   "text": "İSTANBUL Istanbul ıstanbul istanbul",
+   "spans": [
+    [
+     9,
+     17
+    ],
+    [
+     18,
+     26
+    ],
+    [
+     27,
+     35
+    ]
+   ]
+  },
+  {
+   "pattern": "[a-z]+",
+   "flags": 26,
+   "text": "İstanbul ıi",
+   "spans": [
+    [
+     0,
+     8
+    ],
+    [
+     10,
+     11
+    ]
+   ]
+  },
+  {
+   "pattern": "[^a-z ]+",
+   "flags": 26,
+   "text": "İstanbul ıi 123",
+   "spans": [
+    [
+     9,
+     10
+    ],
+    [
+     12,
+     15
+    ]
+   ]
+  },
+  {
+   "pattern": "\\u00e9t\\u00e9",
+   "flags": 26,
+   "text": "été ÉTÉ",
+   "spans": [
+    [
+     0,
+     3
+    ],
+    [
+     4,
+     7
+    ]
+   ]
+  },
+  {
+   "pattern": "a*",
+   "flags": 26,
+   "text": "baaac",
+   "spans": [
+    [
+     1,
+     4
+    ]
+   ]
+  },
+  {
+   "pattern": "x*|ab",
+   "flags": 26,
+   "text": "abxab",
+   "spans": [
+    [
+     0,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     5
+    ]
+   ]
+  },
+  {
+   "pattern": "\\B\\d+\\B",
+   "flags": 26,
+   "text": "a12b 345 x6y",
+   "spans": [
+    [
+     1,
+     3
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     10,
+     11
+    ]
+   ]
+  },
+  {
+   "pattern": "^\\d+",
+   "flags": 26,
+   "text": "12\n34\nx5",
+   "spans": [
+    [
+     0,
+     2
+    ],
+    [
+     3,
+     5
+    ]
+   ]
+  },
+  {
+   "pattern": "^\\d+",
+   "flags": 0,
+   "text": "12\n34",
+   "spans": [
+    [
+     0,
+     2
+    ]
+   ]
+  },
+  {
+   "pattern": "(756\\.\\d{4}\\.\\d{4}\\.\\d{2})|(756\\d{10})",
+   "flags": 26,
+   "text": "AHV 756.1234.5678.97 or 7561234567897",
+   "spans": [
+    [
+     4,
+     20
+    ],
+    [
+     24,
+     37
+    ]
+   ]
+  },
+  {
+   "pattern": "(?i)ä+",
+   "flags": 0,
+   "text": "ÄäA",
+   "spans": [
+    [
+     0,
+     2
+    ]
+   ]
+  },
+  {
+   "pattern": "\\bstraße\\b",
+   "flags": 26,
+   "text": "STRASSE Straße STRAẞE",
+   "spans": [
+    [
+     8,
+     14
+    ],
+    [
+     15,
+     21
+    ]
+   ]
+  },
+  {
+   "pattern": "[]a]+",
+   "flags": 26,
+   "text": "x]a]y",
+   "spans": [
+    [
+     1,
+     4
+    ]
+   ]
+  },
+  {
+   "pattern": "[^]a]+",
+   "flags": 26,
+   "text": "]xy]a",
+   "spans": [
+    [
+     1,
+     3
     ]
    ]
   }

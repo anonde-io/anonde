@@ -79,7 +79,7 @@ func TestHashWithoutSaltIsRandomised(t *testing.T) {
 // names for the same thing.
 func TestOperatorAliasLookup(t *testing.T) {
 	h := New(Deps{})
-	text := "id 86095742719 plz 10115"
+	text := "id 46279312581 plz 10115"
 	results := []any{
 		map[string]any{"start": 3, "end": 14, "score": 1, "entity_type": "DE_STEUER_ID"},
 		map[string]any{"start": 19, "end": 24, "score": 1, "entity_type": "POSTAL_CODE"},

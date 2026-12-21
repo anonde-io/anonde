@@ -3,33 +3,22 @@ package presidiocompat
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
 	"regexp"
+	"sort"
 	"strings"
-	"unicode"
+	"time"
 	"unicode/utf8"
 )
 
-// Python regex flag bits as Presidio passes them (Presidio compiles with
-// the third-party `regex` module, whose ASCII bit is 128, not the stdlib
-// re's 256).
-const (
-	pyIgnoreCase = 2
-	pyMultiline  = 8
-	pyDotAll     = 16
-	pyUnicode    = 32   // the default for str patterns; no-op
-	pyASCII      = 128  // Go's \w \d \s \b are already ASCII-only; no-op
-	pyVersion0   = 8192 // the `regex` module's default behaviour; no-op
-
-	// defaultRegexFlags is Presidio's default for ad-hoc patterns, deny
-	// lists and allow-list regexes: DOTALL | MULTILINE | IGNORECASE.
-	defaultRegexFlags = pyDotAll | pyMultiline | pyIgnoreCase
-)
-
-// Caps on request-supplied matchers. RE2 matching is linear, so these
-// bound compile cost and memory, not matching time.
+// Caps on request-supplied matchers. Matching cost grows with the text
+// times the size of the regexes, so the regex source is capped per
+// request, every matcher checks the request's time budget as it runs, and
+// ad-hoc findings are capped. A request over a cap is refused, never
+// answered with a truncated result.
 const (
 	maxAdHocRecognizers = 50
 	maxPatterns         = 50
@@ -37,51 +26,31 @@ const (
 	maxListTerms        = 5000
 	maxTermBytes        = 512
 	maxContextWords     = 200
+	maxContextWordBytes = 100
+	// maxRegexSourceBytes caps, per request, the bytes of every ad-hoc
+	// pattern, deny-list term and regex allow-list term together.
+	maxRegexSourceBytes = 64 << 10
+	// maxAdHocFindings caps the ad-hoc matches of one request.
+	maxAdHocFindings = 50000
+	// regexTimeBudget caps the time one request spends in request-supplied
+	// regexes and context words.
+	regexTimeBudget = 30 * time.Second
 )
 
-// regexFlagPrefix translates a Python flag bitmask into an RE2 inline
-// flag group. Flags RE2 cannot honour (VERBOSE, LOCALE, fuzzy matching,
-// …) are rejected rather than dropped.
-func regexFlagPrefix(flags int) (string, error) {
-	const supported = pyIgnoreCase | pyMultiline | pyDotAll | pyUnicode | pyASCII | pyVersion0
-	if flags < 0 || flags&^supported != 0 {
-		return "", fmt.Errorf("regex flags %d are not supported: anonde accepts IGNORECASE (2), MULTILINE (8), DOTALL (16), UNICODE (32), ASCII (128) and VERSION0 (8192)", flags)
-	}
-	var b strings.Builder
-	if flags&pyIgnoreCase != 0 {
-		b.WriteByte('i')
-	}
-	if flags&pyMultiline != 0 {
-		b.WriteByte('m')
-	}
-	if flags&pyDotAll != 0 {
-		b.WriteByte('s')
-	}
-	if b.Len() == 0 {
-		return "", nil
-	}
-	return "(?" + b.String() + ")", nil
-}
+// errTooManyFindings is returned when ad-hoc recognizers match more than
+// maxAdHocFindings times.
+var errTooManyFindings = fmt.Errorf("ad-hoc recognizers matched more than %d times", maxAdHocFindings)
 
-// compileRequestRegex compiles a request-supplied Python regex as RE2
-// under the given flags. A compile error names RE2, because the usual
-// cause is Python-only syntax (lookarounds, backreferences, \Z, atomic
-// groups), which RE2 does not support.
-func compileRequestRegex(expr string, flags int, where string, maxLen int) (*regexp.Regexp, *apiError) {
-	if len(expr) > maxLen {
-		return nil, newAPIError(http.StatusBadRequest, fmt.Sprintf("%s: regex longer than %d bytes", where, maxLen))
+// sourceBudget counts the regex source bytes a request has used.
+type sourceBudget struct{ used int }
+
+func (b *sourceBudget) take(n int, where string) *apiError {
+	b.used += n
+	if b.used > maxRegexSourceBytes {
+		return newAPIError(http.StatusBadRequest, fmt.Sprintf(
+			"%s: the request's patterns, deny lists and regex allow list exceed %d bytes together", where, maxRegexSourceBytes))
 	}
-	prefix, err := regexFlagPrefix(flags)
-	if err != nil {
-		return nil, newAPIError(http.StatusBadRequest, where+": "+err.Error())
-	}
-	re, err := regexp.Compile(prefix + expr)
-	if err != nil {
-		return nil, newAPIError(http.StatusBadRequest, fmt.Sprintf(
-			"%s: invalid regex for anonde's RE2 engine (lookarounds, backreferences and other Python-only syntax are not supported): %v",
-			where, err))
-	}
-	return re, nil
+	return nil
 }
 
 // adHocJSON is one entry of ad_hoc_recognizers, the fields Presidio's
@@ -112,7 +81,7 @@ type patternJSON struct {
 type adHocPattern struct {
 	name  string
 	regex string // as sent, for the decision process
-	re    *regexp.Regexp
+	re    *pyRegex
 	score float64
 	deny  bool // the deny-list pseudo-pattern
 }
@@ -125,10 +94,13 @@ type adHocRecognizer struct {
 	flags    int
 	patterns []adHocPattern
 	context  []string // lower-cased
+	// reqHit is the index in context of the first word found in the
+	// request's context words, or -1; set by buildPlan.
+	reqHit int
 }
 
 // parseAdHoc validates and compiles the request's ad-hoc recognizers.
-func parseAdHoc(raws []json.RawMessage) ([]*adHocRecognizer, *apiError) {
+func parseAdHoc(raws []json.RawMessage, src *sourceBudget) ([]*adHocRecognizer, *apiError) {
 	if len(raws) > maxAdHocRecognizers {
 		return nil, newAPIError(http.StatusBadRequest, fmt.Sprintf("ad_hoc_recognizers: at most %d recognizers per request", maxAdHocRecognizers))
 	}
@@ -139,7 +111,7 @@ func parseAdHoc(raws []json.RawMessage) ([]*adHocRecognizer, *apiError) {
 		if err := decodeStrict(raw, &in); err != nil {
 			return nil, newAPIError(http.StatusBadRequest, where+": "+err.Error())
 		}
-		rec := &adHocRecognizer{name: "PatternRecognizer", language: "en", flags: defaultRegexFlags}
+		rec := &adHocRecognizer{name: "PatternRecognizer", language: "en", flags: defaultRegexFlags, reqHit: -1}
 		if in.Name != nil && *in.Name != "" {
 			rec.name = *in.Name
 		}
@@ -160,6 +132,9 @@ func parseAdHoc(raws []json.RawMessage) ([]*adHocRecognizer, *apiError) {
 		if in.GlobalRegexFlags != nil {
 			rec.flags = *in.GlobalRegexFlags
 		}
+		if err := validateRegexFlags(rec.flags); err != nil {
+			return nil, newAPIError(http.StatusBadRequest, where+".global_regex_flags: "+err.Error())
+		}
 		if len(in.Patterns) == 0 && len(in.DenyList) == 0 {
 			return nil, newAPIError(http.StatusBadRequest, where+": patterns or deny_list is required")
 		}
@@ -178,6 +153,9 @@ func parseAdHoc(raws []json.RawMessage) ([]*adHocRecognizer, *apiError) {
 			if *p.Score < 0 || *p.Score > 1 {
 				return nil, newAPIError(http.StatusBadRequest, fmt.Sprintf("%s: score %v is outside [0, 1]", pwhere, *p.Score))
 			}
+			if aerr := src.take(len(*p.Regex), pwhere); aerr != nil {
+				return nil, aerr
+			}
 			re, aerr := compileRequestRegex(*p.Regex, rec.flags, pwhere, maxRegexBytes)
 			if aerr != nil {
 				return nil, aerr
@@ -192,7 +170,7 @@ func parseAdHoc(raws []json.RawMessage) ([]*adHocRecognizer, *apiError) {
 			if score < 0 || score > 1 {
 				return nil, newAPIError(http.StatusBadRequest, fmt.Sprintf("%s: deny_list_score %v is outside [0, 1]", where, score))
 			}
-			p, aerr := compileDenyList(in.DenyList, rec.flags, where+".deny_list")
+			p, aerr := compileDenyList(in.DenyList, rec.flags, where+".deny_list", src)
 			if aerr != nil {
 				return nil, aerr
 			}
@@ -201,15 +179,29 @@ func parseAdHoc(raws []json.RawMessage) ([]*adHocRecognizer, *apiError) {
 				rec.patterns = append(rec.patterns, *p)
 			}
 		}
-		if len(in.Context) > maxContextWords {
-			return nil, newAPIError(http.StatusBadRequest, fmt.Sprintf("%s: at most %d context words", where, maxContextWords))
+		ctx, aerr := parseContextWords(in.Context, where+".context")
+		if aerr != nil {
+			return nil, aerr
 		}
-		for _, c := range in.Context {
-			if c = strings.ToLower(strings.TrimSpace(c)); c != "" {
-				rec.context = append(rec.context, c)
-			}
-		}
+		rec.context = ctx
 		out = append(out, rec)
+	}
+	return out, nil
+}
+
+// parseContextWords validates context words and lower-cases them.
+func parseContextWords(words []string, where string) ([]string, *apiError) {
+	if len(words) > maxContextWords {
+		return nil, newAPIError(http.StatusBadRequest, fmt.Sprintf("%s: at most %d words", where, maxContextWords))
+	}
+	var out []string
+	for _, c := range words {
+		if len(c) > maxContextWordBytes {
+			return nil, newAPIError(http.StatusBadRequest, fmt.Sprintf("%s: words of at most %d bytes", where, maxContextWordBytes))
+		}
+		if c = strings.ToLower(strings.TrimSpace(c)); c != "" {
+			out = append(out, c)
+		}
 	}
 	return out, nil
 }
@@ -224,89 +216,71 @@ func decodeStrict(raw json.RawMessage, dst any) error {
 	return nil
 }
 
-// wordClass is the character class of a Unicode "word" character, the
-// complement of Python's \W: letters, marks, digits and connector
-// punctuation (the underscore). RE2's \w is ASCII-only, so the deny-list
-// boundary uses this class instead.
-const wordClass = `\p{L}\p{M}\p{N}\p{Pc}`
-
-// isWordRune is wordClass as a predicate.
-func isWordRune(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsMark(r) || unicode.IsNumber(r) || unicode.Is(unicode.Pc, r)
-}
-
 // compileDenyList builds the matcher for a deny list. Presidio turns a
 // deny list into the regex
 //
 //	(?:^|(?<=\W))(term1|term2|…)(?:(?=\W)|$)
 //
-// RE2 has no lookarounds, so the right boundary is matched as a consumed
-// non-word character (or end of text) and the left boundary is checked
-// in code (see denyListMatches). Alternation keeps leftmost-first order,
-// which RE2 implements exactly as Python's backtracking does. Matching
-// runs on the original string, so offsets are byte offsets of the
-// caller's text by construction: no case-folded copy whose byte length
-// could differ (ẞ, İ, K) is ever indexed.
+// There are no lookarounds here, so the right boundary is matched as a
+// consumed non-word character (or end of text) and the left boundary is
+// checked in code (see denyListMatches). Word characters are Python's
+// (Unicode, or ASCII under the ASCII flag), and alternation keeps
+// Python's leftmost-first order. Matching runs on the original string,
+// so offsets are byte offsets of the caller's text by construction: no
+// case-folded copy whose byte length could differ (ẞ, İ, K) is ever
+// indexed.
 //
 // Returns nil when every term is empty.
-func compileDenyList(terms []string, flags int, where string) (*adHocPattern, *apiError) {
+func compileDenyList(terms []string, flags int, where string, src *sourceBudget) (*adHocPattern, *apiError) {
 	if len(terms) > maxListTerms {
 		return nil, newAPIError(http.StatusBadRequest, fmt.Sprintf("%s: at most %d terms", where, maxListTerms))
+	}
+	if err := validateRegexFlags(flags); err != nil {
+		return nil, newAPIError(http.StatusBadRequest, where+": "+err.Error())
 	}
 	quoted := make([]string, 0, len(terms))
 	for _, t := range terms {
 		if len(t) > maxTermBytes {
 			return nil, newAPIError(http.StatusBadRequest, fmt.Sprintf("%s: term longer than %d bytes", where, maxTermBytes))
 		}
+		if !utf8.ValidString(t) {
+			return nil, newAPIError(http.StatusBadRequest, where+": term is not valid UTF-8")
+		}
+		if aerr := src.take(len(t)+1, where); aerr != nil {
+			return nil, aerr
+		}
 		if t == "" {
 			// An empty alternative only ever matches the empty string,
 			// which Presidio skips.
 			continue
 		}
-		quoted = append(quoted, quoteDenyTerm(t, flags&pyIgnoreCase != 0))
+		quoted = append(quoted, quoteDenyTerm(t, flags))
 	}
 	if len(quoted) == 0 {
 		return nil, nil
 	}
-	prefix, err := regexFlagPrefix(flags)
-	if err != nil {
-		return nil, newAPIError(http.StatusBadRequest, where+": "+err.Error())
+	word := classBodies()["w"].pos
+	if flags&pyASCII != 0 {
+		word = classBodies()["aw"].pos
 	}
 	// Group 1 is the term; the trailing group is the right boundary.
-	expr := prefix + `(` + strings.Join(quoted, "|") + `)(?:[^` + wordClass + `]|\z)`
-	re, err := regexp.Compile(expr)
+	re, err := compilePy(`(`+strings.Join(quoted, "|")+`)(?:[^`+word+`]|\z)`, flags)
 	if err != nil {
 		return nil, newAPIError(http.StatusBadRequest, where+": "+err.Error())
 	}
 	return &adHocPattern{name: "deny_list", regex: strings.Join(terms, "|"), re: re, deny: true}, nil
 }
 
-// pyTurkishI lists, for the four Turkish i letters, every letter the
-// Python `regex` module matches case-insensitively. Its pairing is not an
-// equivalence (i~İ and i~I, but I!~İ), and RE2's simple folding pairs
-// none of them with the other dotted / dotless forms, so a deny-list term
-// spells these out explicitly. Every other letter folds the same way in
-// both engines (checked against the vectors in testdata).
-var pyTurkishI = map[rune]string{
-	'i': "iIİ",
-	'I': "Iiı",
-	'İ': "İi",
-	'ı': "ıI",
-}
-
-// quoteDenyTerm escapes a deny-list term for RE2, spelling out the
-// Turkish i letters when matching ignores case.
-func quoteDenyTerm(term string, ignoreCase bool) string {
-	if !ignoreCase || !strings.ContainsAny(term, "iIİı") {
+// quoteDenyTerm escapes a deny-list term; under IGNORECASE each
+// character becomes the class of its cases as Python pairs them
+// (foldLiteral).
+func quoteDenyTerm(term string, flags int) string {
+	if flags&pyIgnoreCase == 0 {
 		return regexp.QuoteMeta(term)
 	}
 	var b strings.Builder
 	for _, r := range term {
-		if set, ok := pyTurkishI[r]; ok {
-			b.WriteString("(?-i:[" + set + "])")
-			continue
-		}
-		b.WriteString(regexp.QuoteMeta(string(r)))
+		b.WriteString(foldLiteral(r, flags&pyASCII != 0))
 	}
 	return b.String()
 }
@@ -314,21 +288,25 @@ func quoteDenyTerm(term string, ignoreCase bool) string {
 // denyListMatches returns the byte spans of every deny-list match in
 // text, non-overlapping, left to right, as Presidio's finditer reports
 // them.
-func denyListMatches(re *regexp.Regexp, text string) [][2]int {
+func denyListMatches(re *pyRegex, text string, b *matchBudget) ([][2]int, error) {
+	m := re.matcher()
 	var out [][2]int
 	pos := 0
 	for pos <= len(text) {
-		loc := re.FindStringSubmatchIndex(text[pos:])
-		if loc == nil {
+		caps, ok, err := m.find(text, pos, b)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
 			break
 		}
-		start, end := pos+loc[2], pos+loc[3]
+		start, end := caps[2], caps[3]
 		if start > 0 {
 			prev, _ := utf8.DecodeLastRuneInString(text[:start])
-			if isWordRune(prev) {
+			if isPyWord(prev, re.ascii) {
 				// Left boundary fails here; a match may still start on
 				// the next character.
-				_, size := utf8.DecodeRuneInString(text[start:])
+				_, size := decodeAt(text, start)
 				if size == 0 {
 					break
 				}
@@ -342,16 +320,16 @@ func denyListMatches(re *regexp.Regexp, text string) [][2]int {
 		// Resume after the term, not after the consumed boundary
 		// character: Presidio's lookahead does not consume it, so a term
 		// may start right after it ("a,b").
-		if end == pos {
-			_, size := utf8.DecodeRuneInString(text[end:])
+		if end <= pos {
+			_, size := decodeAt(text, pos)
 			if size == 0 {
 				break
 			}
-			end += size
+			end = pos + size
 		}
 		pos = end
 	}
-	return out
+	return out, nil
 }
 
 // adHocMatch is one ad-hoc finding in byte offsets, with what the
@@ -364,43 +342,150 @@ type adHocMatch struct {
 	contextWord   string
 }
 
+// textTokens is the word tokenisation of one text, computed on first use
+// and shared by every ad-hoc recognizer of the request.
+type textTokens struct {
+	text   string
+	starts []int32
+	ends   []int32
+	lower  map[int]string
+	done   bool
+}
+
+func (t *textTokens) build() {
+	if t.done {
+		return
+	}
+	t.done = true
+	t.lower = map[int]string{}
+	start := -1
+	for i, r := range t.text {
+		if isPyWord(r, false) {
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+		if start >= 0 {
+			t.starts, t.ends = append(t.starts, int32(start)), append(t.ends, int32(i))
+			start = -1
+		}
+	}
+	if start >= 0 {
+		t.starts, t.ends = append(t.starts, int32(start)), append(t.ends, int32(len(t.text)))
+	}
+}
+
+// word returns token i lower-cased.
+func (t *textTokens) word(i int) string {
+	if w, ok := t.lower[i]; ok {
+		return w
+	}
+	w := strings.ToLower(t.text[t.starts[i]:t.ends[i]])
+	t.lower[i] = w
+	return w
+}
+
+// window returns the indexes of the token a match starting at byte start
+// begins in (or the first token after it) and of up to n tokens before
+// it, as Presidio's window does: the entity's own token is included so a
+// context word glued to the match still counts. Tokens stand in for
+// spaCy's: no lemmatisation and no stop-word filtering.
+func (t *textTokens) window(start, n int) []int {
+	t.build()
+	if len(t.starts) == 0 {
+		return nil
+	}
+	idx := sort.Search(len(t.ends), func(i int) bool { return int(t.ends[i]) > start })
+	if idx == len(t.ends) {
+		idx = len(t.ends) - 1
+	}
+	out := make([]int, 0, n+1)
+	for i := idx; i >= 0 && len(out) < n+1; i-- {
+		out = append(out, i)
+	}
+	return out
+}
+
 // analyze runs every pattern of the recognizer over text and applies
-// Presidio's context enhancement. reqContext is the request's context
-// words, lower-cased.
-func (rec *adHocRecognizer) analyze(text string, reqContext []string) []adHocMatch {
+// Presidio's context enhancement. found counts ad-hoc matches across the
+// request, for maxAdHocFindings.
+func (rec *adHocRecognizer) analyze(text string, toks *textTokens, b *matchBudget, found *int) ([]adHocMatch, error) {
 	var out []adHocMatch
 	for _, p := range rec.patterns {
+		if p.score <= 0 {
+			continue // Presidio drops results whose score is the minimum (0)
+		}
 		var spans [][2]int
+		var err error
 		if p.deny {
-			spans = denyListMatches(p.re, text)
+			spans, err = denyListMatches(p.re, text, b)
 		} else {
-			for _, loc := range p.re.FindAllStringIndex(text, -1) {
-				if loc[1] > loc[0] { // Presidio skips empty matches
-					spans = append(spans, [2]int{loc[0], loc[1]})
-				}
-			}
+			spans, err = p.re.findAll(text, b)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if *found += len(spans); *found > maxAdHocFindings {
+			return nil, errTooManyFindings
 		}
 		for _, sp := range spans {
-			if p.score <= 0 {
-				// Presidio drops results whose score is the minimum (0).
-				continue
-			}
 			out = append(out, adHocMatch{start: sp[0], end: sp[1], score: p.score, originalScore: p.score, pattern: p})
 		}
 	}
 	if len(rec.context) == 0 || len(out) == 0 {
-		return out
+		return out, nil
 	}
-	toks := wordTokens(text)
+	// hits caches, per token, the index of the first recognizer context
+	// word it contains (-1 for none), so each token is scanned once.
+	hits := map[int]int{}
 	for i := range out {
-		window := precedingWords(toks, out[i].start, contextPrefixCount)
-		window = append(window, reqContext...)
-		if w := supportiveWord(rec.context, window); w != "" {
-			out[i].contextWord = w
+		if i%budgetStride == budgetStride-1 {
+			if err := b.check(); err != nil {
+				return nil, err
+			}
+		}
+		best := rec.reqHit
+		for _, ti := range toks.window(out[i].start, contextPrefixCount) {
+			h, ok := hits[ti]
+			if !ok {
+				h = firstContained(rec.context, toks.word(ti))
+				hits[ti] = h
+			}
+			if h >= 0 && (best < 0 || h < best) {
+				best = h
+			}
+		}
+		if best >= 0 {
+			out[i].contextWord = rec.context[best]
 			out[i].score = boostedScore(out[i].score)
 		}
 	}
-	return out
+	return out, nil
+}
+
+// firstContained returns the index of the first of words that is a
+// substring of w (Presidio's default "substring" matching), or -1.
+func firstContained(words []string, w string) int {
+	for i, c := range words {
+		if strings.Contains(w, c) {
+			return i
+		}
+	}
+	return -1
+}
+
+// firstInAny returns the index of the first of words that is a substring
+// of any of ws, or -1.
+func firstInAny(words, ws []string) int {
+	for i, c := range words {
+		for _, w := range ws {
+			if strings.Contains(w, c) {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 // Presidio's LemmaContextAwareEnhancer defaults.
@@ -418,68 +503,15 @@ func boostedScore(score float64) float64 {
 	return math.Min(score, 1.0)
 }
 
-// supportiveWord returns the first recognizer context word that is a
-// substring of any window word (Presidio's default "substring" matching
-// mode), or "".
-func supportiveWord(recContext, window []string) string {
-	for _, c := range recContext {
-		for _, w := range window {
-			if strings.Contains(w, c) {
-				return c
-			}
-		}
+// budgetError maps a matching error to the client-facing error, or nil
+// for errors that are not the request's fault.
+func budgetError(err error) *apiError {
+	switch {
+	case errors.Is(err, errRegexBudget):
+		return newAPIError(http.StatusBadRequest, fmt.Sprintf(
+			"ad-hoc recognizers, context words and allow list took longer than %s on this text; shorten the text or simplify the patterns", regexTimeBudget))
+	case errors.Is(err, errTooManyFindings):
+		return newAPIError(http.StatusBadRequest, err.Error()+"; narrow the patterns or split the text")
 	}
-	return ""
-}
-
-// wordToken is one word of the text: a maximal run of word characters.
-type wordToken struct {
-	start, end int // bytes
-	lower      string
-}
-
-// wordTokens splits text into words. It stands in for spaCy's tokens and
-// lemmas: no lemmatisation and no stop-word filtering, so the window
-// counts every word (documented as an approximation).
-func wordTokens(text string) []wordToken {
-	var toks []wordToken
-	start := -1
-	for i, r := range text {
-		if isWordRune(r) {
-			if start < 0 {
-				start = i
-			}
-			continue
-		}
-		if start >= 0 {
-			toks = append(toks, wordToken{start: start, end: i, lower: strings.ToLower(text[start:i])})
-			start = -1
-		}
-	}
-	if start >= 0 {
-		toks = append(toks, wordToken{start: start, end: len(text), lower: strings.ToLower(text[start:])})
-	}
-	return toks
-}
-
-// precedingWords returns the token the match starts in (or the first
-// token after its start) and up to n tokens before it, as Presidio's
-// window does: the entity's own token is included so a context word glued
-// to the match still counts.
-func precedingWords(toks []wordToken, start, n int) []string {
-	idx := -1
-	for i, t := range toks {
-		if t.start == start || start < t.end {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
-		idx = len(toks) - 1
-	}
-	var out []string
-	for i := idx; i >= 0 && len(out) < n+1; i-- {
-		out = append(out, toks[i].lower)
-	}
-	return out
+	return nil
 }

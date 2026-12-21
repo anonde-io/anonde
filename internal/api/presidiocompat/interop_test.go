@@ -231,11 +231,15 @@ func TestDenyList_MatchesPresidioRegex(t *testing.T) {
 		t.Fatal("no deny-list vectors")
 	}
 	for _, c := range v.DenyList {
-		p, aerr := compileDenyList(c.Terms, c.Flags, "test")
+		p, aerr := compileDenyList(c.Terms, c.Flags, "test", &sourceBudget{})
 		if aerr != nil {
 			t.Fatalf("%v: %v", c.Terms, aerr)
 		}
-		got := byteSpansToRunes(c.Text, denyListMatches(p.re, c.Text))
+		spans, err := denyListMatches(p.re, c.Text, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := byteSpansToRunes(c.Text, spans)
 		if len(got) == 0 && len(c.Spans) == 0 {
 			continue
 		}

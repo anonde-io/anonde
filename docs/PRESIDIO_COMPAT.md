@@ -80,13 +80,13 @@ points (the emoji and its skin-tone modifier), exactly as in Python.
 |---|---|---|
 | `text` | honoured | A string, or an array of strings (answered with an array of result lists, one per text). Missing or empty: `400`. |
 | `language` | honoured | Required. Case-insensitive; a region subtag is dropped (`en-US` runs as `en`). Runs anonde's recognizers for that language plus the language-independent ones (email, IBAN, credit card, …). |
-| `entities` | honoured | Case-insensitive. Presidio names with an anonde equivalent are translated, see [Entity names](#entity-names). |
+| `entities` | honoured | Case-insensitive. Presidio names with an anonde equivalent are translated, and results come back under the name you asked for, see [Entity names](#entity-names). |
 | `score_threshold` | honoured | Default: the server's default threshold, `0.3`. Send `0` to get every finding. |
 | `return_decision_process` | honoured | Adds `analysis_explanation` (see below). |
 | `ad_hoc_recognizers` | honoured | See [Ad-hoc recognizers](#ad-hoc-recognizers). |
-| `context` | honoured | Extra context words for this request, as in Presidio: a finding is boosted when one of its recognizer's context keywords is a substring of one of these words. |
-| `allow_list` | honoured | Findings whose text is on the list are dropped. |
-| `allow_list_match` | honoured | `exact` (default, case-sensitive equality) or `regex` (the terms are joined with `\|` and searched anywhere in the finding's text). Anything else: `400`. |
+| `context` | honoured | Extra context words for this request, as in Presidio: a finding is boosted when one of its recognizer's context keywords is a substring of one of these words. See [Context words](#context-words). |
+| `allow_list` | honoured | Findings whose text is on the list are dropped, before overlapping findings are resolved, so dropping one never takes text another finding had covered with it. |
+| `allow_list_match` | honoured | `exact` (default) or `regex`. Anything else: `400`. `exact` is anonde's own allow-list rule: the finding's text, trimmed of surrounding white space, equals a term, **ignoring case** (Presidio's is case-sensitive). `regex`: the terms are joined with `\|` and searched anywhere in the finding's text, the original text as it appears in the request, with Presidio's regex semantics (see [Regular expressions](#regular-expressions)). |
 | `regex_flags` | honoured | Flags for `allow_list_match: regex`, Presidio's numeric values, default `26` (IGNORECASE, MULTILINE, DOTALL). Validated even when no regex allow list uses them. |
 | `correlation_id` | logged | Written to the server log next to anonde's request id when a request fails. Not echoed in the response. |
 | `trace`, any other key | ignored | As in Presidio. |
@@ -111,7 +111,15 @@ Each result is
 - Overlapping findings are resolved with anonde's conflict rules (the
   same as `/v1/`): where findings of different types overlap, one
   survives. Presidio's analyzer only removes duplicates of the same
-  type, so it can return two results for one span.
+  type, so it can return two results for one span. When an ad-hoc
+  finding and one of anonde's overlap only in part, the part of the
+  losing finding outside the winner is still returned, as a result of
+  the loser's type and score (with `return_decision_process`, its
+  explanation says so). Merging never leaves text uncovered that either
+  finding covered (white space at the edge of such a part aside).
+- `entity_type` is the name the request asked for in `entities` (an
+  alias such as `DE_TAX_ID` or `UK_POSTCODE`, see
+  [Entity names](#entity-names)), otherwise anonde's name.
 
 ### Ad-hoc recognizers
 
@@ -138,31 +146,87 @@ Scoring follows Presidio: a match scores its pattern's score; a context
 word among the five words before the match (or in the request's
 `context`) raises it by `0.35`, to at least `0.4` and at most `1.0`.
 Matches that score `0` are dropped. Ad-hoc findings then go through the
-score threshold, the allow list and the conflict resolution together
-with anonde's own findings. An ad-hoc recognizer never gets the
-preference anonde gives its NER model, whatever its `name`.
+score threshold and the allow list, and are merged with anonde's own
+findings (see [Response](#response)). An ad-hoc recognizer never gets
+the preference anonde gives its NER model, whatever its `name`.
 
-**Regular expressions are RE2**, the Go engine, not Python's `regex`.
-Lookarounds (`(?=`, `(?<=`, …), backreferences and possessive
-quantifiers are rejected with `400` and a message naming the field,
-never silently skipped. Flags: IGNORECASE (2), MULTILINE (8), DOTALL
-(16), UNICODE (32), ASCII (128) and VERSION0 (8192) are accepted;
-VERBOSE (64) and the other values are `400`. `\w`, `\d`, `\s` and `\b`
-are ASCII-only in RE2, where Python matches any Unicode letter or
-digit: write `\p{L}` / `\p{N}` to match non-ASCII text. Case folding
-also differs for the Turkish dotted and dotless i (Python folds `i`
-with `İ` and `I` with `ı`, RE2 does not) in `patterns` and the regex
-allow list.
-
-`deny_list` matching does **not** inherit those differences: anonde
-builds it to match exactly what Presidio's deny-list regex matches,
-including Unicode word boundaries and the Turkish i, and the matches
-are checked against spans Presidio's own regex produced (see
+`deny_list` matches exactly what Presidio's deny-list regex matches:
+whole words, with Python's Unicode word characters, Python's case
+folding and the request's flags, at the same offsets (see
 [What was tested](#what-was-tested-against-presidio)).
 
-Limits per request: 50 ad-hoc recognizers, 50 patterns each, 4096 bytes
-per regex, 5000 terms per deny list or allow list, 512 bytes per term,
-200 context words.
+### Regular expressions
+
+`patterns`, `deny_list` and the regex allow list are written for
+Python's `regex` module, which Presidio compiles them with. anonde runs
+them on Go's RE2 engine with a matcher of its own that keeps Python's
+meaning where RE2's would differ:
+
+- `\w`, `\d`, `\s` (and `\W`, `\D`, `\S`) are Python's Unicode classes
+  (`\w` is letters, marks, decimal digits, letter numbers, connector
+  punctuation, Join_Control and Other_Alphabetic); with the ASCII flag
+  (`128`) they are ASCII-only, as in Python. `\b` and `\B` use the same
+  word characters.
+- Case-insensitive matching (IGNORECASE, on by default) pairs the
+  letters Python pairs, not RE2's: the Turkish `i`/`İ` and `I`/`ı`
+  (`istanbul` matches `İSTANBUL`), Python's handling of sets
+  (`[^ı]` excludes `I` but not `i`), and with the ASCII flag only ASCII
+  letters fold (the Kelvin sign is not `k`).
+- `{,n}` means `{0,n}`; `\Z` is the end of the text; `\uXXXX` and
+  `\UXXXXXXXX` are code points; a `]` first in a set and a `[` inside one
+  are literal characters; inline flags `(?i)`, `(?m)`, `(?s)` and scoped
+  `(?i:…)` / `(?-i:…)` last to the end of their group, as in Python.
+- Matches are found left to right, leftmost first, without overlaps,
+  and empty matches are skipped, as Presidio's `finditer` loop does.
+
+Where an exact match is not possible:
+
+- `$` without MULTILINE matches before every newline, not only before a
+  final one (RE2 has no lookahead to tell them apart), so it can match
+  where Python does not.
+- Unicode properties (`\p{…}`) under IGNORECASE: Python's `regex` module
+  reads `\p{Lu}` on its own as "any cased letter" and inside a set (or
+  where its optimiser merges one, as in `x*?\p{Lu}`) as "a character
+  one of whose cases is uppercase". anonde matches either, which adds a
+  few characters such as `ΐ` and `ﬆ`; a match can then start earlier
+  than Python's and end in a different place. `\P{Lu}`, `\P{Ll}`,
+  `\P{Lt}` and negated sets holding `\p{Lu}`, `\p{Ll}` or `\p{Lt}` are
+  refused under IGNORECASE: there the two readings are far apart. With
+  the ASCII flag every `\p{…}` is refused (Python narrows most
+  properties to ASCII then, but not all).
+- Characters newer than Go's Unicode tables (Unicode 15.0; the `regex`
+  module tested is on 16.0) are neither word characters nor cased in
+  anonde, where Python may treat them as either.
+
+Syntax RE2 cannot run is refused with `400` and a message naming the
+field, never skipped: lookarounds (`(?=`, `(?<=`, …), backreferences,
+atomic groups, possessive quantifiers, conditionals, `(?#…)` comments,
+POSIX classes (`[[:alpha:]]`), `\Q…\E`, `\N{…}`, `\X`, `\K`, inline
+flags other than `i`, `m` and `s`. Flags: IGNORECASE (2), MULTILINE (8),
+DOTALL (16), UNICODE (32), ASCII (128) and VERSION0 (8192) are
+accepted; VERBOSE (64), UNICODE with ASCII, and any other value are
+`400`.
+
+### Limits
+
+Per request: 50 ad-hoc recognizers, 50 patterns each, 4096 bytes per
+regex, 5000 terms per deny list or allow list, 512 bytes per term, 64
+KiB of regex source in all (patterns, deny-list terms and regex
+allow-list terms together), 200 context words of at most 100 bytes,
+50,000 ad-hoc matches, and 30 seconds of matching for ad-hoc
+recognizers and the regex allow list. Past any of them the answer is
+`400` with the limit in the message, never a partial result.
+
+### Context words
+
+For ad-hoc recognizers, the request's `context` words count as if they
+preceded every match, as in Presidio. For anonde's own findings a
+request context word raises a finding's score by `0.35` (at most
+`1.0`) when one of its recognizer's context keywords is a substring of
+the word, unless anonde's own context rule (a keyword within 80
+characters on either side) already raised it. anonde applies the score
+threshold before this, so request context raises the scores of findings
+above the threshold; it does not bring back one below it.
 
 ## POST /anonymize
 
@@ -220,17 +284,21 @@ on `/anonymize` applies to the anonde type:
 | `UK_POSTCODE`, `CA_POSTAL_CODE`, `DE_PLZ` | `POSTAL_CODE` |
 | `DE_TAX_ID` | `DE_STEUER_ID` |
 
-Results always carry anonde's name. An operator under an anonde type's
-own name wins over an alias; if several aliases of one type are
-configured (`UK_POSTCODE` and `CA_POSTAL_CODE` for `POSTAL_CODE`), the
-choice would be arbitrary, so `DEFAULT` applies instead.
-`/supportedentities` lists anonde's names.
+Results carry the name the request asked for: with `"entities":
+["DE_TAX_ID"]`, a Steuer-ID comes back as `DE_TAX_ID`. A type asked for
+under two names (`DE_PLZ` and `UK_POSTCODE`) is returned once under
+each, in the order of `entities`. Without `entities`, results carry
+anonde's names. On `/anonymize`, an operator under an anonde type's own
+name wins over an alias; if several aliases of one type are configured
+(`UK_POSTCODE` and `CA_POSTAL_CODE` for `POSTAL_CODE`), the choice would
+be arbitrary, so `DEFAULT` applies instead. `/supportedentities` lists
+anonde's names.
 
 ## Errors
 
 | Status | When |
 |---|---|
-| `400` | Body is not a JSON object; on `/analyze` also missing `text` or `language`, an invalid field, an invalid ad-hoc recognizer, regex or allow list; `custom` operator |
+| `400` | Body is not a JSON object; on `/analyze` also missing `text` or `language`, an invalid field, an invalid ad-hoc recognizer, regex or allow list, or a request past one of the [limits](#limits); `custom` operator |
 | `404` / `405` | Unknown path / wrong method |
 | `413` | Body over `MAX_CONTENT_BYTES` |
 | `422` | Invalid anonymizer input: missing `analyzer_results`, a result out of range, a bad operator parameter, a wrong key, a ciphertext that does not decrypt |
@@ -251,16 +319,19 @@ deliberate differences:
 - **Default `score_threshold`** is the server's default, `0.3`;
   Presidio's is `0`.
 - **Conflict resolution on `/analyze`**: one result per overlapping
-  region (see [Response](#response)).
+  region, with the uncovered part of a partly overlapping loser kept
+  (see [Response](#response)).
+- **Exact allow list** ignores case and surrounding white space;
+  Presidio's is case-sensitive, so anonde drops a few findings Presidio
+  would keep (`JANE@EXAMPLE.COM` when `jane@example.com` is allowed).
 - **`recognition_metadata`** is returned; Presidio's REST server strips it.
-- **Regex engine**: RE2 for `patterns` and the regex allow list (see
-  [Ad-hoc recognizers](#ad-hoc-recognizers)); deny lists match
-  Presidio's semantics.
+- **Regex engine**: Python's syntax and meaning on RE2, with the
+  supersets and refusals listed under
+  [Regular expressions](#regular-expressions).
 - **Context words**: no lemmatisation and no stop-word removal (anonde
-  has no spaCy). Presidio's formula is used for ad-hoc recognizers;
-  anonde's own findings use anonde's context rule (a keyword within 80
-  characters on either side of the finding, `+0.35`, at most `1.0`),
-  plus the request's `context` words as described above.
+  has no spaCy; words are runs of Python word characters). Presidio's
+  formula is used for ad-hoc recognizers; anonde's own findings use
+  anonde's context rule (see [Context words](#context-words)).
 - **Languages**: any language code is accepted; anonde runs what it has
   for that language plus its language-independent recognizers.
   Presidio refuses a language it has no NLP model for.
@@ -297,7 +368,17 @@ side against Presidio's source and regex semantics:
 - `TestDenyList_MatchesPresidioRegex`: deny-list matches equal the spans
   of Presidio's deny-list regex, built the way `PatternRecognizer` builds
   it and run with Python's `regex` module (Unicode word boundaries, `ẞ`,
-  `ſ`, the Kelvin sign, the Turkish i, Greek final sigma).
+  `ſ`, the Kelvin sign, the Turkish i, Greek final sigma, `²` and `①`
+  next to a word, zero-width joiners, the ASCII flag).
+- `TestPatterns_MatchPython`: ad-hoc patterns find the spans
+  `regex.finditer` finds for the same pattern, flags and text (Unicode
+  `\w` `\b` `\d` `\s`, `{,n}`, `\Z`, `\u` escapes, the Turkish i in
+  literals and sets, negated sets, empty matches, a literal `]`).
+- `TestPyClasses_MatchPython` and `TestPyAllCases_MatchPython`: anonde's
+  `\w`, `\s`, `\d` (plain and ASCII) and its case pairs equal the
+  `regex` module's, code point by code point, for every code point Go's
+  Unicode tables know (`testdata/python_classes.json`, generated with
+  `regex` 2026.12.19).
 - `TestAnalyze_PresidioDocsRequestWorksUnchanged`: the "Enhanced
   Request" example from Presidio's API docs (ad-hoc ZIP recognizer with
   context, `trace`, `correlation_id`) is accepted unchanged and scored
@@ -306,7 +387,13 @@ side against Presidio's source and regex semantics:
   (real random IVs) decrypted by Presidio's `DeanonymizeEngine`,
   Presidio's `encrypt` output decrypted by anonde's `/deanonymize`, and
   `/analyze` output fed to Presidio's `AnonymizerEngine`, all
-  round-tripping the original text.
+  round-tripping the original text. Also by hand: randomly generated
+  patterns, deny lists and texts (Turkish, Greek, German and ligature
+  letters, digits from other scripts, zero-width joiners, all supported
+  flag combinations) sent to `/presidio/analyze` and compared with the
+  `regex` module's matches; the only differences found are the
+  property supersets described under
+  [Regular expressions](#regular-expressions).
 
 Not tested: a running `presidio-analyzer` service. `/analyze` was built
 from Presidio's source code and API spec; its findings come from
@@ -338,6 +425,8 @@ The two URLs can also be set per guardrail as `presidio_analyzer_api_base`
 and `presidio_anonymizer_api_base` under `litellm_params`. LiteLLM sends
 `entities` from its `pii_entities_config` and the guardrail's
 `presidio_ad_hoc_recognizers` file as `ad_hoc_recognizers`; both work
-unchanged. Run the NER image (`ghcr.io/anonde-io/anonde-ner`) when names
+unchanged, and results come back under the entity names in
+`pii_entities_config`, so its per-entity `MASK` / `BLOCK` actions apply
+to aliases such as `UK_POSTCODE` too. Run the NER image (`ghcr.io/anonde-io/anonde-ner`) when names
 must be caught: the patterns-only image finds structured identifiers
 (emails, phone numbers, IBANs, IDs), not names.
