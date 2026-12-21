@@ -1,0 +1,449 @@
+package analyzer
+
+import (
+	"log"
+	"sort"
+	"strings"
+	"unicode/utf8"
+)
+
+// Text normalization: zero-width and full-width characters.
+//
+// Patterns and models expect ASCII. An identifier typed with a full-width
+// input method ("４０００…", "jane＠example.com") or split by invisible
+// characters ("DE12\u200B3456…", card digits joined by U+200D) matches
+// nothing, so it is returned unredacted. Analyze therefore runs recognizers on
+// a normalized copy of the text and maps every finding back to the caller's
+// bytes.
+//
+// The transform is deliberately narrow, so it is safe for text in any
+// language. There is no Unicode compatibility (NFKC) normalization, which
+// would rewrite characters such as "①", "²" or half-width katakana.
+//
+//   - Removed: U+00AD SOFT HYPHEN, U+200B ZERO WIDTH SPACE, U+2060 WORD
+//     JOINER, U+2061..U+2064 (invisible math operators), U+FEFF ZERO WIDTH
+//     NO-BREAK SPACE (byte order mark).
+//   - Folded to ASCII, always: full-width digits and letters (U+FF10..U+FF19,
+//     U+FF21..U+FF3A, U+FF41..U+FF5A).
+//   - Folded to ASCII only between letters or digits: the other full-width
+//     ASCII forms in U+FF01..U+FF5E (＠ ． － …). A run of them is folded when
+//     the nearest visible character on each side is an ASCII or full-width
+//     letter or digit, as in an e-mail address or an ID. Full-width
+//     punctuation in running text ("，" after a Han character) is kept.
+//   - U+200C ZERO WIDTH NON-JOINER and U+200D ZERO WIDTH JOINER: removed only
+//     when the nearest visible character on each side is ASCII after folding.
+//     Next to non-ASCII they are kept, because Persian, Urdu, Indic scripts
+//     and emoji sequences need them for correct spelling.
+//
+// "Visible" in the neighbour tests means "not one of the removed characters
+// and not a joiner", so stacked invisibles ("4000\u200D\u200D0012") cannot
+// shield each other.
+//
+// The rules mirror Presidio's FullWidthAndInvisibleCharsNormalizer
+// (docs/analyzer/text_normalization.md, data-privacy-stack/presidio), with
+// one deliberate difference: Presidio keeps U+200C / U+200D everywhere, which
+// misses a card whose digits are joined by U+200D.
+
+// normRun maps a stretch of normalized bytes back to the source text. The
+// normalized bytes [norm, norm+n) come from the source bytes
+// [src, src+n*width): width 1 for copied bytes, width 3 for folded
+// full-width characters (every U+FF01..U+FF5E is three bytes in UTF-8 and
+// folds to one ASCII byte). Source bytes that fall between two runs were
+// removed.
+type normRun struct {
+	norm, src, n, width int
+}
+
+// normalizedText is a normalized text and its alignment with the source.
+type normalizedText struct {
+	src  string // text before normalization
+	text string // text the recognizers see
+	// changed reports text != src. When false, runs is nil and offsets are
+	// identical in both texts.
+	changed bool
+	// runs covers text contiguously, in order. Its size grows with the number
+	// of edits, not with the length of the text.
+	runs []normRun
+}
+
+// identityNormalization returns src unchanged.
+func identityNormalization(src string) normalizedText {
+	return normalizedText{src: src, text: src}
+}
+
+const (
+	fullWidthFirst  = 0xFF01 // full-width "!"
+	fullWidthLast   = 0xFF5E // full-width "~"
+	fullWidthOffset = 0xFEE0 // full-width rune - ASCII rune
+)
+
+type normClass uint8
+
+const (
+	ncOther      normClass = iota // copied as is
+	ncRemove                      // always removed
+	ncJoiner                      // U+200C / U+200D: removed between ASCII neighbours
+	ncFullAlnum                   // full-width letter or digit: always folded
+	ncFullSymbol                  // other full-width ASCII form: folded between letters or digits
+)
+
+func classifyNormRune(r rune) normClass {
+	switch {
+	case r == 0x00AD, r == 0x200B, r == 0x2060, r >= 0x2061 && r <= 0x2064, r == 0xFEFF:
+		return ncRemove
+	case r == 0x200C, r == 0x200D:
+		return ncJoiner
+	case r >= fullWidthFirst && r <= fullWidthLast:
+		if isASCIIAlnum(r - fullWidthOffset) {
+			return ncFullAlnum
+		}
+		return ncFullSymbol
+	}
+	return ncOther
+}
+
+func isASCIIAlnum(r rune) bool {
+	return r >= '0' && r <= '9' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z'
+}
+
+// isNormLeadByte reports whether b can start a rune that normalization may
+// change: U+00AD starts with 0xC2, U+200B..U+2064 with 0xE2, U+FEFF and
+// U+FF01..U+FF5E with 0xEF. UTF-8 continuation bytes are 0x80..0xBF, so a
+// byte scan for these never lands inside a rune.
+func isNormLeadByte(b byte) bool {
+	return b == 0xC2 || b == 0xE2 || b == 0xEF
+}
+
+// mayNeedNormalization is the fast path: false means src contains none of
+// the characters the normalizer touches. It is a single byte scan with no
+// allocation, so ASCII and most non-ASCII text pays almost nothing.
+func mayNeedNormalization(src string) bool {
+	for i := 0; i < len(src); i++ {
+		if !isNormLeadByte(src[i]) {
+			continue
+		}
+		r, _ := utf8.DecodeRuneInString(src[i:])
+		if classifyNormRune(r) != ncOther {
+			return true
+		}
+	}
+	return false
+}
+
+// normalizeText applies the transform described at the top of this file.
+func normalizeText(src string) normalizedText {
+	if !mayNeedNormalization(src) {
+		return identityNormalization(src)
+	}
+	// Characters that stay as they are need no call: the builder copies the
+	// source up to each edit, and allocates nothing before the first one.
+	nb := normBuilder{src: src}
+	i := 0
+	for i < len(src) {
+		if !isNormLeadByte(src[i]) {
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(src[i:])
+		class := classifyNormRune(r)
+		if class == ncOther {
+			i += size
+			continue
+		}
+
+		if class == ncFullAlnum {
+			nb.fold(i, r)
+			i += size
+			continue
+		}
+
+		// A cluster is a maximal stretch of removed characters, joiners and
+		// full-width symbols. Its full-width symbols form one run in the
+		// visible sequence (the invisibles between them do not count), so
+		// they all fold or none do, decided by the visible neighbours just
+		// outside the cluster. Clusters are maximal, so the rune before i,
+		// if any, is visible.
+		prev, prevSize := utf8.DecodeLastRuneInString(src[:i])
+		hasPrev := prevSize > 0
+		end, symbols := i, 0
+		for end < len(src) {
+			r2, s2 := utf8.DecodeRuneInString(src[end:])
+			c2 := classifyNormRune(r2)
+			if c2 != ncRemove && c2 != ncJoiner && c2 != ncFullSymbol {
+				break
+			}
+			if c2 == ncFullSymbol {
+				symbols++
+			}
+			end += s2
+		}
+		next, _ := utf8.DecodeRuneInString(src[end:])
+		hasNext := end < len(src)
+
+		foldSymbols := symbols > 0 &&
+			hasPrev && isAlnumAfterFold(prev) &&
+			hasNext && isAlnumAfterFold(next)
+		// A full-width symbol is ASCII after normalization only if it folds.
+		prevASCII := hasPrev && isASCIIAfterFold(prev)
+		nextASCII := hasNext && isASCIIAfterFold(next)
+
+		symbolsSeen := 0
+		for j := i; j < end; {
+			r2, s2 := utf8.DecodeRuneInString(src[j:])
+			switch classifyNormRune(r2) {
+			case ncRemove:
+				nb.remove(j, s2)
+			case ncFullSymbol:
+				if foldSymbols {
+					nb.fold(j, r2)
+				}
+				symbolsSeen++
+			case ncJoiner:
+				left := prevASCII
+				if symbolsSeen > 0 {
+					left = foldSymbols
+				}
+				right := nextASCII
+				if symbolsSeen < symbols {
+					right = foldSymbols
+				}
+				if left && right {
+					nb.remove(j, s2)
+				}
+			}
+			j += s2
+		}
+		i = end
+	}
+	return nb.finish()
+}
+
+// isAlnumAfterFold: ASCII letter or digit, or its full-width form.
+func isAlnumAfterFold(r rune) bool {
+	return isASCIIAlnum(r) || classifyNormRune(r) == ncFullAlnum
+}
+
+// isASCIIAfterFold: ASCII, or a full-width letter or digit (always folded).
+// Callers only pass visible characters outside a cluster, so a full-width
+// symbol never reaches this function.
+func isASCIIAfterFold(r rune) bool {
+	return r < utf8.RuneSelf || classifyNormRune(r) == ncFullAlnum
+}
+
+// normBuilder accumulates the normalized text and its runs. Edits arrive in
+// source order; the unchanged source between them is copied lazily.
+type normBuilder struct {
+	src     string
+	out     strings.Builder
+	runs    []normRun
+	flushed int // source bytes before this offset are accounted for
+	changed bool
+}
+
+// emit appends n normalized bytes that come from source bytes starting at
+// srcPos, width source bytes each, extending the last run when contiguous.
+func (b *normBuilder) emit(srcPos, n, width int) {
+	norm := b.out.Len() - n // bytes are already written
+	if k := len(b.runs) - 1; k >= 0 {
+		last := &b.runs[k]
+		if last.width == width && last.norm+last.n == norm && last.src+last.n*last.width == srcPos {
+			last.n += n
+			return
+		}
+	}
+	b.runs = append(b.runs, normRun{norm: norm, src: srcPos, n: n, width: width})
+}
+
+// copyTo copies the unchanged source from the last edit up to pos.
+func (b *normBuilder) copyTo(pos int) {
+	if !b.changed {
+		b.out.Grow(len(b.src)) // first edit: the output is needed after all
+		b.changed = true
+	}
+	if pos > b.flushed {
+		b.out.WriteString(b.src[b.flushed:pos])
+		b.emit(b.flushed, pos-b.flushed, 1)
+	}
+	b.flushed = pos
+}
+
+// fold replaces the full-width rune r at srcPos with its ASCII form.
+func (b *normBuilder) fold(srcPos int, r rune) {
+	b.copyTo(srcPos)
+	b.out.WriteByte(byte(r - fullWidthOffset))
+	size := utf8.RuneLen(r)
+	b.emit(srcPos, 1, size)
+	b.flushed = srcPos + size
+}
+
+// remove drops the size source bytes at srcPos.
+func (b *normBuilder) remove(srcPos, size int) {
+	b.copyTo(srcPos)
+	b.flushed = srcPos + size
+}
+
+func (b *normBuilder) finish() normalizedText {
+	if !b.changed {
+		return identityNormalization(b.src)
+	}
+	b.copyTo(len(b.src))
+	return normalizedText{src: b.src, text: b.out.String(), changed: true, runs: b.runs}
+}
+
+// runAt returns the run holding normalized byte j (0 <= j < len(text)).
+func (nt *normalizedText) runAt(j int) normRun {
+	k := sort.Search(len(nt.runs), func(k int) bool {
+		return nt.runs[k].norm+nt.runs[k].n > j
+	})
+	return nt.runs[k]
+}
+
+// srcStart and srcEnd give the source byte range of normalized byte j.
+func (nt *normalizedText) srcStart(j int) int {
+	r := nt.runAt(j)
+	return r.src + (j-r.norm)*r.width
+}
+
+func (nt *normalizedText) srcEnd(j int) int {
+	r := nt.runAt(j)
+	return r.src + (j-r.norm+1)*r.width
+}
+
+// toSource maps a normalized span [start, end) to the source span from the
+// first source byte of its first character to the last source byte of its
+// last character. Removed characters inside the span are covered, so
+// redaction removes them too. ok is false for an empty or out-of-range span.
+func (nt *normalizedText) toSource(start, end int) (int, int, bool) {
+	if !nt.changed {
+		return start, end, 0 <= start && start < end && end <= len(nt.text)
+	}
+	if start < 0 || start >= end || end > len(nt.text) {
+		return 0, 0, false
+	}
+	return nt.srcStart(start), nt.srcEnd(end - 1), true
+}
+
+// toNormalized maps a source span [start, end) to the normalized span
+// covering every normalized byte that comes from a source byte inside it.
+// ok is false when the span holds only removed characters.
+func (nt *normalizedText) toNormalized(start, end int) (int, int, bool) {
+	if !nt.changed {
+		return start, end, start < end
+	}
+	// srcStart and srcEnd never decrease with j, so both are binary searches.
+	ns := sort.Search(len(nt.text), func(j int) bool { return nt.srcEnd(j) > start })
+	ne := sort.Search(len(nt.text), func(j int) bool { return nt.srcStart(j) >= end })
+	if ns >= ne {
+		return 0, 0, false
+	}
+	return ns, ne, true
+}
+
+// findingsToSource rewrites findings from normalized offsets to source
+// offsets in place. An End past the normalized text is clamped (over-redact
+// rather than drop); an empty or negative span cannot be mapped and is
+// dropped with a log line. Mapped spans are widened to UTF-8 boundaries of
+// the source, so a recognizer that returns a mid-rune offset can never leave
+// part of a character behind.
+func (nt *normalizedText) findingsToSource(findings []RecognizerResult) []RecognizerResult {
+	if !nt.changed {
+		return findings
+	}
+	out := findings[:0]
+	for _, r := range findings {
+		if r.End > len(nt.text) {
+			r.End = len(nt.text)
+		}
+		s, e, ok := nt.toSource(r.Start, r.End)
+		if !ok {
+			log.Printf("analyzer: dropping %s finding with invalid span [%d,%d) for normalized text of %d bytes",
+				r.EntityType, r.Start, r.End, len(nt.text))
+			continue
+		}
+		for s > 0 && !utf8.RuneStart(nt.src[s]) {
+			s--
+		}
+		for e < len(nt.src) && !utf8.RuneStart(nt.src[e]) {
+			e++
+		}
+		r.Start, r.End = s, e
+		out = append(out, r)
+	}
+	return out
+}
+
+// findingsToNormalized maps findings from source offsets to normalized
+// offsets, dropping those that cover only removed characters.
+func (nt *normalizedText) findingsToNormalized(findings []RecognizerResult) []RecognizerResult {
+	if !nt.changed {
+		return findings
+	}
+	out := findings[:0]
+	for _, r := range findings {
+		s, e, ok := nt.toNormalized(r.Start, r.End)
+		if !ok {
+			continue
+		}
+		r.Start, r.End = s, e
+		out = append(out, r)
+	}
+	return out
+}
+
+// mergeSourcePass adds the findings a pattern recognizer produced on the
+// un-normalized text (already mapped to normalized offsets) to the ones it
+// produced on the normalized text. A finding with the same span and type as
+// one already present is folded into it, keeping the higher score.
+func mergeSourcePass(normalized, source []RecognizerResult) []RecognizerResult {
+	if len(source) == 0 {
+		return normalized
+	}
+	type key struct {
+		start, end int
+		entity     string
+	}
+	idx := make(map[key]int, len(normalized)+len(source))
+	for i, r := range normalized {
+		k := key{r.Start, r.End, r.EntityType}
+		if _, dup := idx[k]; !dup {
+			idx[k] = i
+		}
+	}
+	for _, r := range source {
+		k := key{r.Start, r.End, r.EntityType}
+		if i, dup := idx[k]; dup {
+			if r.Score > normalized[i].Score {
+				normalized[i].Score = r.Score
+			}
+			continue
+		}
+		idx[k] = len(normalized)
+		normalized = append(normalized, r)
+	}
+	return normalized
+}
+
+// normalizeTerms normalizes allow- and deny-list entries the same way as
+// the text, so an entry matches whichever form the text uses. Returns terms
+// itself when nothing changes.
+func normalizeTerms(terms []string) []string {
+	var out []string
+	for i, t := range terms {
+		n := normalizeText(t)
+		if !n.changed {
+			if out != nil {
+				out = append(out, t)
+			}
+			continue
+		}
+		if out == nil {
+			out = make([]string, i, len(terms))
+			copy(out, terms[:i])
+		}
+		out = append(out, n.text)
+	}
+	if out == nil {
+		return terms
+	}
+	return out
+}

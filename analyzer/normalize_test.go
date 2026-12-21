@@ -1,0 +1,632 @@
+package analyzer
+
+import (
+	"context"
+	"errors"
+	"math/rand"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"unicode/utf8"
+)
+
+func TestNormalizeText_Cases(t *testing.T) {
+	cases := []struct {
+		name, in, want string
+	}{
+		// Removed always.
+		{"zero-width space", "a\u200Bb", "ab"},
+		{"soft hyphen", "Tele\u00ADfon", "Telefon"},
+		{"word joiner", "12\u206034", "1234"},
+		{"invisible math operators", "1\u20612\u20623\u20634\u20645", "12345"},
+		{"byte order mark", "\uFEFFhello", "hello"},
+		{"only invisibles", "\u200B\u00AD\uFEFF", ""},
+		// Full-width letters and digits fold always.
+		{"full-width digits", "\uFF14\uFF10\uFF10\uFF10", "4000"},
+		{"full-width letters", "\uFF4A\uFF41\uFF4E\uFF45 \uFF24\uFF25", "jane DE"},
+		{"full-width digit next to Han", "\u7B2C\uFF13\u53F7", "\u7B2C3\u53F7"},
+		// Full-width symbols fold only between letters or digits.
+		{"at sign in e-mail", "jane\uFF20example\uFF0Ecom", "jane@example.com"},
+		{"symbol run", "a\uFF20\uFF20b", "a@@b"},
+		{"symbol between full-width alnum", "\uFF41\uFF20\uFF42", "a@b"},
+		{"label colon", "Tel\uFF1A030", "Tel:030"},
+		{"symbol at start", "\uFF20b", "\uFF20b"},
+		{"symbol at end", "b\uFF20", "b\uFF20"},
+		{"symbol before space", "b\uFF0C c", "b\uFF0C c"},
+		{"invisible inside symbol run", "a\uFF20\u200B\uFF0Eb", "a@.b"},
+		{"invisible before symbol", "a\u200B\uFF20b", "a@b"},
+		// Joiners: removed only between ASCII (after folding).
+		{"ZWJ between digits", "1\u200D2", "12"},
+		{"ZWNJ between letters", "a\u200Cb", "ab"},
+		{"stacked joiners", "1\u200D\u200D\u200C2", "12"},
+		{"joiner and ZWSP", "1\u200D\u200B2", "12"},
+		{"ZWJ between full-width digits", "\uFF11\u200D\uFF12", "12"},
+		{"ZWJ before folding symbol", "a\u200D\uFF20b", "a@b"},
+		{"ZWJ after folding symbol", "a\uFF20\u200Db", "a@b"},
+		{"ZWJ between ASCII and space", "1 \u200D2", "1 2"},
+		// Edge positions: joiner with a missing neighbour is kept, but a
+		// removed character next to it still goes.
+		{"joiner at start", "\u200D1\u200B", "\u200D1"},
+		{"joiner at end", "1\u200D", "1\u200D"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := normalizeText(tc.in)
+			if got.text != tc.want {
+				t.Fatalf("normalizeText(%+q) = %+q, want %+q", tc.in, got.text, tc.want)
+			}
+			if got.changed != (tc.in != tc.want) {
+				t.Fatalf("changed = %v for %+q -> %+q", got.changed, tc.in, got.text)
+			}
+			checkAlignment(t, tc.in, got)
+		})
+	}
+}
+
+// TestNormalizeText_Unchanged covers text the normalizer must leave alone,
+// byte for byte and without allocating a mapping.
+func TestNormalizeText_Unchanged(t *testing.T) {
+	cases := map[string]string{
+		"ascii":                  "Patient Herr Müller, Tel 030-1234567",
+		"persian ZWNJ":           "من می\u200Cخواهم کتاب\u200Cها",
+		"hindi ZWJ after virama": "क्\u200Dष और क्\u200Cष",
+		"emoji ZWJ sequence":     "👨\u200D👩\u200D👧",
+		"ZWJ ASCII to Arabic":    "a\u200Dب",
+		"ZWJ Arabic to ASCII":    "ب\u200Ca",
+		"full-width punctuation": "中文，测试。（注）",
+		"symbol after Han":       "中\uFF20b",
+		"joiner then symbol":     "中\u200D\uFF20b",
+		"no NFKC":                "①²ﬁ",
+		"half-width katakana":    "ｱｲｳ",
+		"beyond U+FF5E":          "｟｠",
+		"ideographic space":      "a\u3000b",
+		"lone joiner":            "\u200D",
+		"invalid utf-8":          "\xEF\xBC\xff\xE2\x80",
+		"empty":                  "",
+	}
+	for name, in := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := normalizeText(in)
+			if got.changed || got.text != in || got.runs != nil {
+				t.Fatalf("normalizeText(%+q) changed it: %+q (changed=%v, %d runs)", in, got.text, got.changed, len(got.runs))
+			}
+		})
+	}
+}
+
+func TestNormalizeText_InvalidUTF8NextToInvisible(t *testing.T) {
+	in := "\xff\u200B\xfe"
+	got := normalizeText(in)
+	if got.text != "\xff\xfe" {
+		t.Fatalf("got %+q", got.text)
+	}
+	checkAlignment(t, in, got)
+}
+
+// refNormalize is an independent, quadratic reference for normalizeText. It
+// works on a rune slice and looks up each character's neighbours directly,
+// instead of the single-pass cluster walk in normalize.go, and returns the
+// normalized text plus the source byte range of every normalized byte.
+func refNormalize(src string) (text string, starts, ends []int) {
+	type rr struct {
+		r         rune
+		pos, size int
+		class     normClass
+	}
+	var rs []rr
+	for i := 0; i < len(src); {
+		r, size := utf8.DecodeRuneInString(src[i:])
+		rs = append(rs, rr{r, i, size, classifyNormRune(r)})
+		i += size
+	}
+	visible := func(k int) bool { return rs[k].class != ncRemove && rs[k].class != ncJoiner }
+	alnum := func(k int) bool {
+		return rs[k].class == ncFullAlnum || rs[k].r < 0x80 && isASCIIAlnum(rs[k].r)
+	}
+	// symbolFolds: walk out of the run of full-width symbols (and the
+	// invisibles between them) to the visible character on each side.
+	symbolFolds := func(k int) bool {
+		l := k - 1
+		for l >= 0 && (!visible(l) || rs[l].class == ncFullSymbol) {
+			l--
+		}
+		r := k + 1
+		for r < len(rs) && (!visible(r) || rs[r].class == ncFullSymbol) {
+			r++
+		}
+		return l >= 0 && r < len(rs) && alnum(l) && alnum(r)
+	}
+	asciiAfter := func(k int) bool {
+		switch rs[k].class {
+		case ncFullAlnum:
+			return true
+		case ncFullSymbol:
+			return symbolFolds(k)
+		}
+		return rs[k].r < utf8.RuneSelf
+	}
+	var b strings.Builder
+	for k, x := range rs {
+		switch x.class {
+		case ncRemove:
+			continue
+		case ncJoiner:
+			l := k - 1
+			for l >= 0 && !visible(l) {
+				l--
+			}
+			r := k + 1
+			for r < len(rs) && !visible(r) {
+				r++
+			}
+			if l >= 0 && r < len(rs) && asciiAfter(l) && asciiAfter(r) {
+				continue
+			}
+		case ncFullAlnum:
+			b.WriteByte(byte(x.r - fullWidthOffset))
+			starts, ends = append(starts, x.pos), append(ends, x.pos+x.size)
+			continue
+		case ncFullSymbol:
+			if symbolFolds(k) {
+				b.WriteByte(byte(x.r - fullWidthOffset))
+				starts, ends = append(starts, x.pos), append(ends, x.pos+x.size)
+				continue
+			}
+		}
+		b.WriteString(src[x.pos : x.pos+x.size])
+		for i := 0; i < x.size; i++ {
+			starts, ends = append(starts, x.pos+i), append(ends, x.pos+i+1)
+		}
+	}
+	return b.String(), starts, ends
+}
+
+// checkAlignment verifies normalizeText(src) against refNormalize, byte by
+// byte, plus the structural invariants the mapping relies on.
+func checkAlignment(t *testing.T, src string, got normalizedText) {
+	t.Helper()
+	wantText, starts, ends := refNormalize(src)
+	if got.text != wantText {
+		t.Fatalf("text %+q, reference %+q (src %+q)", got.text, wantText, src)
+	}
+	if got.src != src {
+		t.Fatalf("src not retained")
+	}
+	if !got.changed {
+		if got.text != src {
+			t.Fatalf("changed=false but text differs")
+		}
+		return
+	}
+	for j := 0; j < len(got.text); j++ {
+		s, e := got.srcStart(j), got.srcEnd(j)
+		if s != starts[j] || e != ends[j] {
+			t.Fatalf("byte %d: source [%d,%d), reference [%d,%d) (src %+q)", j, s, e, starts[j], ends[j], src)
+		}
+		if s < 0 || s >= e || e > len(src) {
+			t.Fatalf("byte %d: bad range [%d,%d)", j, s, e)
+		}
+		if j > 0 && (s < got.srcEnd(j-1)) {
+			t.Fatalf("byte %d: ranges overlap or decrease", j)
+		}
+	}
+	// Runs tile the normalized text in order.
+	next := 0
+	for _, r := range got.runs {
+		if r.norm != next || r.n <= 0 || (r.width != 1 && r.width != 3) {
+			t.Fatalf("bad run %+v (expected norm=%d)", r, next)
+		}
+		next += r.n
+	}
+	if next != len(got.text) {
+		t.Fatalf("runs cover %d bytes, text has %d", next, len(got.text))
+	}
+}
+
+// TestNormalizeText_Differential compares normalizeText with refNormalize on
+// random strings drawn from the characters that matter, then checks the
+// span mappings on every rune-aligned span.
+func TestNormalizeText_Differential(t *testing.T) {
+	alphabet := []string{
+		"a", "Z", "4", "@", ".", " ", "-", "é", "中", "ب", "क्", "👩",
+		"\u200B", "\u00AD", "\u2060", "\u2062", "\uFEFF", "\u200C", "\u200D",
+		"\uFF14", "\uFF41", "\uFF3A", "\uFF20", "\uFF0E", "\uFF0C", "\uFF5E", "\uFF01",
+		"\uFF71", "\u3000", "\x1b", "\xff",
+	}
+	rng := rand.New(rand.NewSource(20261221))
+	for iter := 0; iter < 3000; iter++ {
+		var b strings.Builder
+		for n := rng.Intn(14); n >= 0; n-- {
+			b.WriteString(alphabet[rng.Intn(len(alphabet))])
+		}
+		src := b.String()
+		got := normalizeText(src)
+		checkAlignment(t, src, got)
+		checkSpanMapping(t, src, got)
+	}
+}
+
+// FuzzNormalizeText runs the same checks on fuzzer input. Seeds run as part
+// of go test.
+func FuzzNormalizeText(f *testing.F) {
+	for _, s := range []string{
+		"jane\u200B@example.com", "jane\uFF20example.com", "4000\u200D0012\u200D3456",
+		"\uFF14\uFF10\uFF10\uFF10", "DE12\u200B3456", "a\u200D\uFF20\u200Bb", "中\u200D\uFF20b",
+		"من می\u200Cخواهم", "\xEF\xBC\u200B",
+	} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, src string) {
+		got := normalizeText(src)
+		checkAlignment(t, src, got)
+		if len(got.text) <= 64 {
+			checkSpanMapping(t, src, got)
+		}
+	})
+}
+
+// checkSpanMapping checks toSource / toNormalized on every rune-aligned span
+// of the normalized text.
+func checkSpanMapping(t *testing.T, src string, got normalizedText) {
+	t.Helper()
+	var bounds []int // rune boundaries of the normalized text
+	for i := range got.text {
+		bounds = append(bounds, i)
+	}
+	bounds = append(bounds, len(got.text))
+	// Rune boundaries of the source as the decoder sees them (for invalid
+	// UTF-8 every stray byte is its own rune, so RuneStart is not enough).
+	srcBound := map[int]bool{len(src): true}
+	for i := range src {
+		srcBound[i] = true
+	}
+	for a := 0; a < len(bounds); a++ {
+		for b := a + 1; b < len(bounds); b++ {
+			s, e := bounds[a], bounds[b]
+			os, oe, ok := got.toSource(s, e)
+			if !ok {
+				t.Fatalf("toSource(%d,%d) not ok for %+q", s, e, src)
+			}
+			// UTF-8 boundaries in the source (the normalized span is rune
+			// aligned, so no widening should be needed).
+			if !srcBound[os] || !srcBound[oe] {
+				t.Fatalf("toSource(%d,%d) = [%d,%d) not on rune boundaries of %+q", s, e, os, oe, src)
+			}
+			// Normalizing the covered source and dropping what normalization
+			// removed must not lose any normalized byte: every normalized byte
+			// in [s,e) comes from inside [os,oe).
+			if got.changed && (got.srcStart(s) != os || got.srcEnd(e-1) != oe) {
+				t.Fatalf("toSource(%d,%d) = [%d,%d), want [%d,%d)", s, e, os, oe, got.srcStart(s), got.srcEnd(e-1))
+			}
+			// Round trip.
+			ns, ne, ok := got.toNormalized(os, oe)
+			if !ok || ns != s || ne != e {
+				t.Fatalf("toNormalized(toSource(%d,%d)) = (%d,%d,%v) for %+q", s, e, ns, ne, ok, src)
+			}
+		}
+	}
+	// toNormalized against a linear scan, for every source span.
+	if !got.changed {
+		return
+	}
+	_, starts, ends := refNormalize(src)
+	for a := 0; a <= len(src); a++ {
+		for b := a + 1; b <= len(src); b++ {
+			ns, ne, ok := got.toNormalized(a, b)
+			wantS, wantE := len(got.text), len(got.text)
+			for j := range starts {
+				if ends[j] > a {
+					wantS = j
+					break
+				}
+			}
+			for j := range starts {
+				if starts[j] >= b {
+					wantE = j
+					break
+				}
+			}
+			wantOK := wantS < wantE
+			if ok != wantOK || (ok && (ns != wantS || ne != wantE)) {
+				t.Fatalf("toNormalized(%d,%d) = (%d,%d,%v), want (%d,%d,%v) for %+q", a, b, ns, ne, ok, wantS, wantE, wantOK, src)
+			}
+		}
+	}
+}
+
+func TestFindingsToSource(t *testing.T) {
+	src := "IBAN: DE12\u200B3456 \uFF20x"
+	nt := normalizeText(src)
+	if nt.text != "IBAN: DE123456 \uFF20x" {
+		t.Fatalf("setup: %+q", nt.text)
+	}
+	findings := []RecognizerResult{
+		{Start: 6, End: 14, EntityType: "A"},   // DE123456 -> covers the ZWSP
+		{Start: 6, End: 99, EntityType: "B"},   // End past text: clamped, kept
+		{Start: 5, End: 5, EntityType: "C"},    // empty: dropped
+		{Start: -1, End: 3, EntityType: "D"},   // negative: dropped
+		{Start: 16, End: 17, EntityType: "E"},  // mid-rune inside the kept "＠": widened
+		{Start: 99, End: 100, EntityType: "F"}, // past the end: dropped
+	}
+	got := nt.findingsToSource(findings)
+	want := map[string]string{
+		"A": "DE12\u200B3456",
+		"B": "DE12\u200B3456 \uFF20x",
+		"E": "\uFF20",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d findings, want %d: %+v", len(got), len(want), got)
+	}
+	for _, r := range got {
+		if s := src[r.Start:r.End]; s != want[r.EntityType] {
+			t.Errorf("%s: %+q, want %+q", r.EntityType, s, want[r.EntityType])
+		}
+	}
+}
+
+func TestFindingsToSource_IdentityIsNoOp(t *testing.T) {
+	nt := normalizeText("plain text")
+	in := []RecognizerResult{{Start: 0, End: 5}, {Start: 3, End: 99}}
+	got := nt.findingsToSource(append([]RecognizerResult(nil), in...))
+	if !reflect.DeepEqual(got, in) {
+		t.Fatalf("identity normalization changed findings: %+v", got)
+	}
+}
+
+func TestFindingsToNormalized(t *testing.T) {
+	src := "x\u200B\u200By DE12\u200B34"
+	nt := normalizeText(src) // "xy DE1234"
+	idx := strings.Index(src, "DE12")
+	findings := []RecognizerResult{
+		{Start: 1, End: 7, EntityType: "only-removed"},             // the two ZWSPs
+		{Start: idx, End: len(src), EntityType: "id"},              // DE12\u200B34
+		{Start: idx + 4, End: idx + 7, EntityType: "only-removed"}, // the ZWSP inside the ID
+		{Start: 0, End: 8, EntityType: "word"},                     // x\u200B\u200By
+	}
+	got := nt.findingsToNormalized(findings)
+	want := map[string]string{"id": "DE1234", "word": "xy"}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v", got)
+	}
+	for _, r := range got {
+		if s := nt.text[r.Start:r.End]; s != want[r.EntityType] {
+			t.Errorf("%s: %+q, want %+q", r.EntityType, s, want[r.EntityType])
+		}
+	}
+}
+
+func TestMergeSourcePass(t *testing.T) {
+	norm := []RecognizerResult{
+		{Start: 0, End: 4, EntityType: "X", Score: 0.5},
+		{Start: 5, End: 9, EntityType: "Y", Score: 1.0},
+	}
+	src := []RecognizerResult{
+		{Start: 0, End: 4, EntityType: "X", Score: 0.9}, // duplicate, higher score
+		{Start: 5, End: 9, EntityType: "Y", Score: 0.3}, // duplicate, lower score
+		{Start: 0, End: 4, EntityType: "Z", Score: 0.4}, // same span, other type
+		{Start: 2, End: 9, EntityType: "Y", Score: 0.6}, // new span
+	}
+	got := mergeSourcePass(norm, src)
+	want := []RecognizerResult{
+		{Start: 0, End: 4, EntityType: "X", Score: 0.9},
+		{Start: 5, End: 9, EntityType: "Y", Score: 1.0},
+		{Start: 0, End: 4, EntityType: "Z", Score: 0.4},
+		{Start: 2, End: 9, EntityType: "Y", Score: 0.6},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestNormalizeTerms(t *testing.T) {
+	plain := []string{"a", "b"}
+	if got := normalizeTerms(plain); &got[0] != &plain[0] {
+		t.Fatalf("unchanged terms should be returned as is")
+	}
+	in := []string{"keep", "jane\uFF20example\uFF0Ecom", "x\u200By"}
+	got := normalizeTerms(in)
+	want := []string{"keep", "jane@example.com", "xy"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+q want %+q", got, want)
+	}
+	if in[1] != "jane\uFF20example\uFF0Ecom" {
+		t.Fatalf("input slice modified")
+	}
+	if normalizeTerms(nil) != nil {
+		t.Fatalf("nil in, non-nil out")
+	}
+}
+
+// benchText builds roughly n bytes of mixed EN/DE prose with PII. dirty
+// sprinkles zero-width spaces, a ZWJ-joined card and full-width e-mails, so
+// the slow path (mapping + second pattern pass) is exercised.
+func benchText(n int, dirty bool) string {
+	clean := "Patient Herr Müller, geboren 14.03.1962, Hauptstr. 8, 10115 Berlin, Tel 030-12345678. " +
+		"Please contact jane.roe@example.com about invoice 4711 before Friday; the account is DE12 3456 7898 7654 3210 00. " +
+		"中文测试，日本語のテキストも少し。 "
+	noisy := "Patient Herr Mül\u00ADler, geboren 14.03.1962, Haupt\u200Bstr. 8, 10115 Berlin, Tel 030\u200B-12345678. " +
+		"Please contact jane.roe\uFF20example\uFF0Ecom about invoice \uFF14\uFF17\uFF11\uFF11 before Friday; card 4000\u200D0012\u200D3456\u200D7899. " +
+		"中文测试，日本語のテキストも少し。 "
+	para := clean
+	if dirty {
+		para = noisy
+	}
+	var b strings.Builder
+	for b.Len() < n {
+		b.WriteString(para)
+	}
+	return b.String()
+}
+
+func BenchmarkNormalizeText(b *testing.B) {
+	for _, tc := range []struct {
+		name  string
+		dirty bool
+	}{{"clean-100KB", false}, {"dirty-100KB", true}} {
+		text := benchText(100<<10, tc.dirty)
+		b.Run(tc.name, func(b *testing.B) {
+			b.SetBytes(int64(len(text)))
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				_ = normalizeText(text)
+			}
+		})
+	}
+}
+
+// normFake is a scripted recognizer for engine-level normalization tests. It
+// records every text it is called with; fn decides the outcome per text.
+type normFake struct {
+	name string
+	fn   func(text string) ([]RecognizerResult, error)
+
+	mu    sync.Mutex
+	texts []string
+}
+
+func (f *normFake) Name() string                 { return f.name }
+func (f *normFake) SupportedEntities() []string  { return []string{"X"} }
+func (f *normFake) SupportedLanguages() []string { return []string{"*"} }
+func (f *normFake) Analyze(_ context.Context, text string, _ []string, _ string) ([]RecognizerResult, error) {
+	f.mu.Lock()
+	f.texts = append(f.texts, text)
+	f.mu.Unlock()
+	return f.fn(text)
+}
+
+// findAll returns an X finding for every occurrence of needle in text.
+func findAll(name, needle string) func(string) ([]RecognizerResult, error) {
+	return func(text string) ([]RecognizerResult, error) {
+		var out []RecognizerResult
+		for i := 0; ; {
+			k := strings.Index(text[i:], needle)
+			if k < 0 {
+				return out, nil
+			}
+			out = append(out, RecognizerResult{Start: i + k, End: i + k + len(needle), Score: 1, EntityType: "X", RecognizerName: name})
+			i += k + len(needle)
+		}
+	}
+}
+
+func analyzeWith(t *testing.T, text string, cfg AnalysisConfig, recs ...EntityRecognizer) []RecognizerResult {
+	t.Helper()
+	reg := NewRecognizerRegistry()
+	reg.Add(recs...)
+	res, err := NewAnalyzerEngine(reg).Analyze(context.Background(), text, cfg)
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	return res
+}
+
+func surfaces(text string, res []RecognizerResult) []string {
+	var out []string
+	for _, r := range res {
+		out = append(out, text[r.Start:r.End])
+	}
+	return out
+}
+
+func TestEngineNormalization_PassesPerRecognizerKind(t *testing.T) {
+	text := "id=AB\u200BCD"
+	pat := &normFake{name: "FakePatternRecognizer", fn: findAll("FakePatternRecognizer", "ABCD")}
+	ner := &normFake{name: "FakeNERRecognizer", fn: findAll("FakeNERRecognizer", "ABCD")}
+	res := analyzeWith(t, text, AnalysisConfig{}, pat, ner)
+
+	if !reflect.DeepEqual(pat.texts, []string{"id=ABCD", text}) {
+		t.Errorf("pattern recognizer saw %+q, want normalized then source text", pat.texts)
+	}
+	if !reflect.DeepEqual(ner.texts, []string{"id=ABCD"}) {
+		t.Errorf("model-backed recognizer saw %+q, want the normalized text only", ner.texts)
+	}
+	for _, s := range surfaces(text, res) {
+		if s != "AB\u200BCD" {
+			t.Errorf("finding surface %+q, want the full original surface", s)
+		}
+	}
+	if len(res) != 2 {
+		t.Errorf("want one finding per recognizer, got %+v", res)
+	}
+}
+
+func TestEngineNormalization_UnchangedTextRunsOnce(t *testing.T) {
+	text := "من می\u200Cخواهم ABCD"
+	pat := &normFake{name: "FakePatternRecognizer", fn: findAll("FakePatternRecognizer", "ABCD")}
+	res := analyzeWith(t, text, AnalysisConfig{}, pat)
+	if !reflect.DeepEqual(pat.texts, []string{text}) {
+		t.Errorf("recognizer saw %+q, want the original text once", pat.texts)
+	}
+	if got := surfaces(text, res); !reflect.DeepEqual(got, []string{"ABCD"}) {
+		t.Errorf("got %+q", got)
+	}
+}
+
+func TestEngineNormalization_DisabledRunsOnceOnOriginal(t *testing.T) {
+	text := "id=AB\u200BCD"
+	pat := &normFake{name: "FakePatternRecognizer", fn: findAll("FakePatternRecognizer", "ABCD")}
+	res := analyzeWith(t, text, AnalysisConfig{DisableTextNormalization: true}, pat)
+	if !reflect.DeepEqual(pat.texts, []string{text}) || len(res) != 0 {
+		t.Errorf("disabled: saw %+q, findings %+v", pat.texts, res)
+	}
+}
+
+func TestEngineNormalization_SourcePassFailureKeepsNormalizedFindings(t *testing.T) {
+	text := "id=AB\u200BCD"
+	for name, fail := range map[string]func(){
+		"error": nil,
+		"panic": func() { panic("boom") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			pat := &normFake{name: "FakePatternRecognizer"}
+			pat.fn = func(s string) ([]RecognizerResult, error) {
+				if s == text { // the un-normalized pass
+					if fail != nil {
+						fail()
+					}
+					return nil, errors.New("source pass failed")
+				}
+				return findAll(pat.name, "ABCD")(s)
+			}
+			res := analyzeWith(t, text, AnalysisConfig{}, pat)
+			if got := surfaces(text, res); !reflect.DeepEqual(got, []string{"AB\u200BCD"}) {
+				t.Errorf("got %+q", got)
+			}
+		})
+	}
+}
+
+func TestEngineNormalization_NormalizedPassFailureKeepsSourceFindings(t *testing.T) {
+	// Without normalization the recognizer would have run on the source text
+	// and found "IBAN"; an error on the normalized text must not lose it.
+	text := "IBAN\u200BDE12"
+	pat := &normFake{name: "FakePatternRecognizer"}
+	pat.fn = func(s string) ([]RecognizerResult, error) {
+		if s != text {
+			return nil, errors.New("normalized pass failed")
+		}
+		return findAll(pat.name, "IBAN")(s)
+	}
+	other := &normFake{name: "OtherPatternRecognizer", fn: findAll("OtherPatternRecognizer", "DE12")}
+	res := analyzeWith(t, text, AnalysisConfig{RemoveConflicts: true}, pat, other)
+	if got := surfaces(text, res); !reflect.DeepEqual(got, []string{"IBAN", "DE12"}) {
+		t.Errorf("got %+q", got)
+	}
+}
+
+func TestEngineNormalization_BadRecognizerOffsets(t *testing.T) {
+	// "Ａ" folds to "A"; a recognizer reporting a span that ends past the
+	// normalized text is clamped, never dropped.
+	text := "x \uFF21\u200B\uFF22"
+	pat := &normFake{name: "FakePatternRecognizer", fn: func(s string) ([]RecognizerResult, error) {
+		if s == text {
+			return nil, nil
+		}
+		return []RecognizerResult{{Start: 2, End: 50, Score: 1, EntityType: "X", RecognizerName: "FakePatternRecognizer"}}, nil
+	}}
+	res := analyzeWith(t, text, AnalysisConfig{}, pat)
+	if got := surfaces(text, res); !reflect.DeepEqual(got, []string{"\uFF21\u200B\uFF22"}) {
+		t.Errorf("got %+q", got)
+	}
+}
