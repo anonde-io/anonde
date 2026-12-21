@@ -28,7 +28,7 @@ type promRecorder struct {
 // MAX_CONTENT_BYTES cap (~1 MiB) so anomalies at both extremes are
 // visible without runtime overflow buckets dominating the series.
 var (
-	textLengthBuckets = []float64{64, 256, 1024, 4096, 16384, 65536, 262144, 1048576}
+	textLengthBuckets  = []float64{64, 256, 1024, 4096, 16384, 65536, 262144, 1048576}
 	entityScoreBuckets = []float64{0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0}
 )
 
@@ -123,19 +123,19 @@ func (r *promRecorder) ConflictResolved(winnerKind, loserKind string) {
 	r.conflicts.WithLabelValues(winnerKind, loserKind).Inc()
 }
 
-func (r *promRecorder) VaultOp(op string)            { r.vaultOps.WithLabelValues(op).Inc() }
-func (r *promRecorder) PolicyDenied(reason string)   { r.policyDenials.WithLabelValues(reason).Inc() }
+func (r *promRecorder) VaultOp(op string)          { r.vaultOps.WithLabelValues(op).Inc() }
+func (r *promRecorder) PolicyDenied(reason string) { r.policyDenials.WithLabelValues(reason).Inc() }
 
 // ─── RequestSpan ──────────────────────────────────────────────────
 
 type promSpan struct {
-	r          *promRecorder
-	op         string
-	start      time.Time
-	bytesIn    int
-	bytesOut   int
-	haveIn     bool
-	haveOut    bool
+	r        *promRecorder
+	op       string
+	start    time.Time
+	bytesIn  int
+	bytesOut int
+	haveIn   bool
+	haveOut  bool
 }
 
 func (s *promSpan) BytesIn(n int)  { s.bytesIn = n; s.haveIn = true }

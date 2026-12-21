@@ -41,12 +41,19 @@ type Recorder interface {
 	// Each Service entry-point should defer span.Done(status) so
 	// duration is captured even on early returns. The operation
 	// label is the method name in lowercase ("ingest", "reveal",
-	// "detokenize", "delete", "synthesize", "get_version").
+	// "detokenize", "delete", "synthesize", "analyze",
+	// "list_entities", "get_version"), or for the Presidio-compatible
+	// surface "presidio_analyze", "presidio_anonymize" and
+	// "presidio_deanonymize".
 	Request(op string) RequestSpan
 
 	// EntityDetected records one surviving finding emitted by the
 	// analyzer after RemoveConflicts. Called once per finding,
-	// cardinality is bounded by (entity types ~30) × (recognizers ~70).
+	// cardinality is bounded by the entity types and recognizer names
+	// the binary and its recognizer config file define. Findings of
+	// recognizers a request defines (Presidio ad-hoc recognizers) are
+	// recorded under CustomEntityType, so a request can never mint a
+	// new label value.
 	EntityDetected(entityType, recognizer string, score float64)
 
 	// ConflictResolved records one pair-wise conflict resolved
@@ -74,7 +81,8 @@ type RequestSpan interface {
 	BytesOut(n int)
 
 	// AnalyzeDuration records the analyzer.Analyze sub-span duration.
-	// Only Ingest / Synthesize call this; other ops are no-ops here.
+	// Only the ops that run the analyzer (ingest, synthesize, analyze,
+	// presidio_analyze) call this, once per analyzer call.
 	AnalyzeDuration(backend string, seconds float64)
 
 	// Done finalises the span: emits request_duration_seconds and
@@ -93,6 +101,13 @@ func New(reg *prometheus.Registry) Recorder {
 	return r
 }
 
+// CustomEntityType is the entity_type label value for findings whose
+// own type name is not anonde's to publish: findings of recognizers a
+// request defines (Presidio ad-hoc recognizers, on /metrics and in the
+// telemetry heartbeat) and of the operator's recognizer config file (in
+// the telemetry heartbeat only).
+const CustomEntityType = "CUSTOM"
+
 // NewNoop returns a Recorder that drops every call on the floor. Use
 // in tests, in library-mode embedding, or when METRICS_ENABLED=false.
 func NewNoop() Recorder { return noopRecorder{} }
@@ -101,18 +116,18 @@ func NewNoop() Recorder { return noopRecorder{} }
 
 type noopRecorder struct{}
 
-func (noopRecorder) Request(string) RequestSpan                 { return noopSpan{} }
-func (noopRecorder) EntityDetected(string, string, float64)     {}
-func (noopRecorder) ConflictResolved(string, string)            {}
-func (noopRecorder) VaultOp(string)                             {}
-func (noopRecorder) PolicyDenied(string)                        {}
+func (noopRecorder) Request(string) RequestSpan             { return noopSpan{} }
+func (noopRecorder) EntityDetected(string, string, float64) {}
+func (noopRecorder) ConflictResolved(string, string)        {}
+func (noopRecorder) VaultOp(string)                         {}
+func (noopRecorder) PolicyDenied(string)                    {}
 
 type noopSpan struct{}
 
-func (noopSpan) BytesIn(int)                       {}
-func (noopSpan) BytesOut(int)                      {}
-func (noopSpan) AnalyzeDuration(string, float64)   {}
-func (noopSpan) Done(string)                       {}
+func (noopSpan) BytesIn(int)                     {}
+func (noopSpan) BytesOut(int)                    {}
+func (noopSpan) AnalyzeDuration(string, float64) {}
+func (noopSpan) Done(string)                     {}
 
 // Compile-time interface assertions.
 var (
