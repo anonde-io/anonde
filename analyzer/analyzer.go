@@ -6,9 +6,12 @@ import (
 	"log"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/anonde-io/anonde/internal/metrics"
 )
@@ -639,38 +642,141 @@ func analyzeSourcePass(ctx context.Context, r EntityRecognizer, src string, cfg 
 	return res, true
 }
 
-// scanDenyList returns RecognizerResult for every case-insensitive occurrence
-// of any denylisted string in text. Each finding lands at score 1.0 and is
-// tagged DENY_LIST so callers can route it to a default operator.
+// scanDenyList returns a finding for every case-insensitive occurrence of
+// any denylisted string in text, overlapping occurrences included, at byte
+// offsets into text. Each finding lands at score 1.0 and is tagged
+// DENY_LIST so callers can route it to a default operator. Matching is the
+// same as internal/content's DenyListMatcher: terms are trimmed and
+// lower-cased, duplicates dropped, and each is searched for as a substring
+// of the lower-cased text.
+//
+// Lower-casing can change a rune's UTF-8 length ("ẞ" -> "ß", "İ" -> "i"),
+// so a hit's offsets in the lower-cased copy are mapped back to text through
+// lowerWithOffsets; used as they are, they drift after such a rune and the
+// finding covers the wrong bytes.
 func scanDenyList(text string, deny []string) []RecognizerResult {
-	if text == "" {
+	if text == "" || len(deny) == 0 {
 		return nil
 	}
-	lower := strings.ToLower(text)
+	lower, m := lowerWithOffsets(text)
+	seen := make(map[string]struct{}, len(deny))
 	var out []RecognizerResult
 	for _, raw := range deny {
 		needle := strings.ToLower(strings.TrimSpace(raw))
 		if needle == "" {
 			continue
 		}
-		idx := 0
-		for idx < len(lower) {
-			i := strings.Index(lower[idx:], needle)
+		if _, dup := seen[needle]; dup {
+			continue
+		}
+		seen[needle] = struct{}{}
+		for from := 0; from < len(lower); {
+			i := strings.Index(lower[from:], needle)
 			if i < 0 {
 				break
 			}
-			pos := idx + i
+			pos := from + i
+			start, end := m.span(pos, pos+len(needle))
 			out = append(out, RecognizerResult{
-				Start:          pos,
-				End:            pos + len(needle),
+				Start:          start,
+				End:            end,
 				Score:          1.0,
 				EntityType:     "DENY_LIST",
 				RecognizerName: "DenyListScanner",
 			})
-			idx = pos + len(needle)
+			// Advance one byte, not len(needle): "aa" occurs in "aaa" at 0
+			// and at 1, and skipping the second would leave the last "a" in
+			// clear text. lower and needle are valid UTF-8, so a match can
+			// only start on a rune boundary.
+			from = pos + 1
 		}
 	}
 	return out
+}
+
+// lowerEdit records that bytes [dst, dst+dstLen) of a lower-cased copy came
+// from bytes [src, src+srcLen) of its source, where the two lengths differ.
+type lowerEdit struct{ dst, dstLen, src, srcLen int }
+
+// lowerMap maps byte offsets in strings.ToLower(s) back to s. It lists only
+// the runes whose lower case has a different UTF-8 length, in order; a nil
+// map is the identity.
+type lowerMap []lowerEdit
+
+// lowerChangesLength reports whether strings.ToLower(s) moves any byte
+// offset: some rune lower-cases to a different UTF-8 length, or an invalid
+// byte, which strings.ToLower turns into the three-byte U+FFFD, is present.
+func lowerChangesLength(s string) bool {
+	for i := 0; i < len(s); {
+		if s[i] < utf8.RuneSelf {
+			i++
+			continue
+		}
+		r, w := utf8.DecodeRuneInString(s[i:])
+		if utf8.RuneLen(unicode.ToLower(r)) != w {
+			return true
+		}
+		i += w
+	}
+	return false
+}
+
+// lowerWithOffsets returns strings.ToLower(s) and the map from its byte
+// offsets back to s. Like strings.ToLower, it maps every rune through
+// unicode.ToLower and writes U+FFFD for an invalid byte.
+func lowerWithOffsets(s string) (string, lowerMap) {
+	if !lowerChangesLength(s) {
+		return strings.ToLower(s), nil
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 8)
+	var m lowerMap
+	for i := 0; i < len(s); {
+		if c := s[i]; c < utf8.RuneSelf {
+			if 'A' <= c && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			b.WriteByte(c)
+			i++
+			continue
+		}
+		r, w := utf8.DecodeRuneInString(s[i:])
+		d := b.Len()
+		b.WriteRune(unicode.ToLower(r))
+		if n := b.Len() - d; n != w {
+			m = append(m, lowerEdit{dst: d, dstLen: n, src: i, srcLen: w})
+		}
+		i += w
+	}
+	return b.String(), m
+}
+
+// span maps the non-empty span [start, end) of the lower-cased copy to the
+// source bytes it came from. A span edge inside a changed rune widens to
+// that whole rune.
+func (m lowerMap) span(start, end int) (int, int) {
+	return m.offset(start, false), m.offset(end-1, true)
+}
+
+// offset maps byte x of the lower-cased copy to the source: to the start of
+// the source rune it belongs to, or with past set, to the end of that rune.
+func (m lowerMap) offset(x int, past bool) int {
+	i := sort.Search(len(m), func(k int) bool { return m[k].dst > x }) - 1
+	src, dst := 0, 0 // the last position before x where both copies align
+	if i >= 0 {
+		e := m[i]
+		if x < e.dst+e.dstLen {
+			if past {
+				return e.src + e.srcLen
+			}
+			return e.src
+		}
+		src, dst = e.src+e.srcLen, e.dst+e.dstLen
+	}
+	if past {
+		return src + (x - dst) + 1
+	}
+	return src + (x - dst)
 }
 
 // applyAllowList drops findings whose matched substring (trimmed,
