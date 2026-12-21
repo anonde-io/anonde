@@ -1,5 +1,7 @@
 package recognizers
 
+import "github.com/anonde-io/anonde/analyzer"
+
 // Nigerian identifiers. Both are format-only, so both are context-gated.
 
 // NewNGNINRecognizer detects Nigerian National Identification Numbers
@@ -16,7 +18,7 @@ package recognizers
 // phone shape's 0.8 on a zero-led eleven-digit run, so a NIN printed next to
 // "NIN" keeps its label, and below the 1.0 of checksum-proven eleven-digit
 // IDs (AU_ABN, DE Steuer-ID, PL_PESEL) on the same digits.
-func NewNGNINRecognizer() *validatedRecognizer {
+func NewNGNINRecognizer() analyzer.EntityRecognizer {
 	r := NewValidatedRecognizer(
 		"NGNINRecognizer",
 		"NG_NIN",
@@ -29,7 +31,7 @@ func NewNGNINRecognizer() *validatedRecognizer {
 		},
 	)
 	r.RequireContext = true
-	return r
+	return intlbGuarded{r}
 }
 
 // NewNGVehicleRegistrationRecognizer detects Nigerian vehicle registration
@@ -45,7 +47,7 @@ func NewNGNINRecognizer() *validatedRecognizer {
 // African plate recognizer (0.85 boosted), which also matches "ABC123GP"-like
 // text whose suffix is a ZA province code. Generic words ("vehicle",
 // "registration") are not gate words on their own.
-func NewNGVehicleRegistrationRecognizer() *validatedRecognizer {
+func NewNGVehicleRegistrationRecognizer() analyzer.EntityRecognizer {
 	r := NewValidatedRecognizer(
 		"NGVehicleRegistrationRecognizer",
 		"NG_VEHICLE_REGISTRATION",
@@ -61,5 +63,5 @@ func NewNGVehicleRegistrationRecognizer() *validatedRecognizer {
 		},
 	)
 	r.RequireContext = true
-	return r
+	return intlbGuarded{r}
 }

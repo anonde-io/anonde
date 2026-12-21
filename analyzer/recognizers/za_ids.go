@@ -38,7 +38,7 @@ import (
 // picks the label; the span is identical either way, so nothing leaks. The
 // printed "YYMMDD SSSS CAZ" grouping is new coverage that CREDIT_CARD does
 // not match.
-func NewZAIDNumberRecognizer() *validatedRecognizer {
+func NewZAIDNumberRecognizer() analyzer.EntityRecognizer {
 	r := NewValidatedRecognizer(
 		"ZAIDNumberRecognizer",
 		"ZA_ID_NUMBER",
@@ -60,7 +60,7 @@ func NewZAIDNumberRecognizer() *validatedRecognizer {
 		}
 		return false, 0
 	}
-	return r
+	return intlbGuarded{r}
 }
 
 // intlbValidZAID validates a normalized 13-digit ZA identity number: date,
@@ -93,7 +93,7 @@ func intlbValidZAID(s string) bool {
 // Score 0.45 (0.8 boosted), below US_PASSPORT's boosted 0.85 on the shared
 // [A-Z]\d{8} surface (so an existing US passport finding keeps its label) and
 // above KR_PASSPORT's older form (0.75 boosted).
-func NewZAPassportRecognizer() *validatedRecognizer {
+func NewZAPassportRecognizer() analyzer.EntityRecognizer {
 	r := NewValidatedRecognizer(
 		"ZAPassportRecognizer",
 		"ZA_PASSPORT",
@@ -106,7 +106,7 @@ func NewZAPassportRecognizer() *validatedRecognizer {
 		},
 	)
 	r.RequireContext = true
-	return r
+	return intlbGuarded{r}
 }
 
 // NewZAIncomeTaxNumberRecognizer detects SARS income tax reference numbers
@@ -121,7 +121,7 @@ func NewZAPassportRecognizer() *validatedRecognizer {
 // The Luhn check drops failures, but one random ten-digit run in twenty still
 // passes the leading-digit and Luhn checks, so like US_NPI it also needs a
 // context word nearby. Score 0.6 (0.95 boosted).
-func NewZAIncomeTaxNumberRecognizer() *validatedRecognizer {
+func NewZAIncomeTaxNumberRecognizer() analyzer.EntityRecognizer {
 	r := NewValidatedRecognizer(
 		"ZAIncomeTaxNumberRecognizer",
 		"ZA_INCOME_TAX_NUMBER",
@@ -141,7 +141,7 @@ func NewZAIncomeTaxNumberRecognizer() *validatedRecognizer {
 		return false, 0
 	}
 	r.RequireContext = true
-	return r
+	return intlbGuarded{r}
 }
 
 // NewZAVATNumberRecognizer detects SARS VAT registration numbers
@@ -152,20 +152,25 @@ func NewZAIncomeTaxNumberRecognizer() *validatedRecognizer {
 // by SARS to a registered vendor." The leading 4 follows SARS's published
 // examples; a check digit is NOT confirmed by SARS, so none is applied and the
 // recognizer is context-gated. Score 0.5 (0.85 boosted).
-func NewZAVATNumberRecognizer() *validatedRecognizer {
+//
+// The gate words name the number ("VAT number", "VAT reg no", "SARS"); a bare
+// "VAT" is not one, because it is on nearly every invoice and ten-digit
+// numbers starting with 4 are common purchase-order numbers (SAP 45xxxxxxxx).
+func NewZAVATNumberRecognizer() analyzer.EntityRecognizer {
 	r := NewValidatedRecognizer(
 		"ZAVATNumberRecognizer",
 		"ZA_VAT_NUMBER",
 		[]string{"*"},
 		[][2]any{{`\b4\d{9}\b`, 0.5}},
 		[]string{
-			"vat", "vat number", "vat no", "vat reg", "vat registration",
-			"vat registration number", "value added tax", "tax invoice", "sars",
-			"btw", "btw-nommer", "btw nommer", "belasting op toegevoegde waarde",
+			"vat number", "vat no", "vat reg", "vat registration",
+			"vat registration number", "vat vendor", "sars",
+			"btw-nommer", "btw nommer", "btw-registrasienommer",
+			"btw registrasienommer",
 		},
 	)
 	r.RequireContext = true
-	return r
+	return intlbGuarded{r}
 }
 
 // NewZADriverLicenseRecognizer detects South African driving licence numbers
@@ -175,9 +180,10 @@ func NewZAVATNumberRecognizer() *validatedRecognizer {
 // publish it). The surface follows Presidio's recognizer, which cites the
 // community card-barcode specification (ugommirikwe/sa-license-decoder,
 // SPEC.md): six to ten digits followed by two to five letters or digits, ten
-// to fourteen characters, at least one letter. Context-gated; score 0.45
+// to fourteen characters, at least one letter. Context-gated on driving
+// words only (a bare "license number" is as often a software key); score 0.45
 // (0.8 boosted).
-func NewZADriverLicenseRecognizer() *validatedRecognizer {
+func NewZADriverLicenseRecognizer() analyzer.EntityRecognizer {
 	r := NewValidatedRecognizer(
 		"ZADriverLicenseRecognizer",
 		"ZA_DRIVER_LICENSE",
@@ -186,7 +192,7 @@ func NewZADriverLicenseRecognizer() *validatedRecognizer {
 		[]string{
 			"driving licence", "driving license", "driver's licence",
 			"driver's license", "drivers licence", "drivers license",
-			"licence number", "license number", "licence no", "license no",
+			"driving licence number", "driving license number",
 			"enatis", "natis",
 			"rybewys", "bestuurslisensie",
 		},
@@ -198,7 +204,7 @@ func NewZADriverLicenseRecognizer() *validatedRecognizer {
 		return strings.ContainsAny(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"), 0
 	}
 	r.RequireContext = true
-	return r
+	return intlbGuarded{r}
 }
 
 // NewZACompanyRegistrationRecognizer detects CIPC company registration
@@ -215,7 +221,7 @@ func NewZADriverLicenseRecognizer() *validatedRecognizer {
 // includes the company-form words a registration number is printed next to
 // ("(Pty) Ltd", "NPC", "CC"), because the YYYY/NNNNNN/NN surface itself is
 // distinctive.
-func NewZACompanyRegistrationRecognizer() *validatedRecognizer {
+func NewZACompanyRegistrationRecognizer() analyzer.EntityRecognizer {
 	r := NewValidatedRecognizer(
 		"ZACompanyRegistrationRecognizer",
 		"ZA_COMPANY_REGISTRATION",
@@ -235,7 +241,7 @@ func NewZACompanyRegistrationRecognizer() *validatedRecognizer {
 		},
 	)
 	r.RequireContext = true
-	return r
+	return intlbGuarded{r}
 }
 
 // NewZATrafficRegisterNumberRecognizer detects eNaTIS traffic register
@@ -252,7 +258,7 @@ func NewZACompanyRegistrationRecognizer() *validatedRecognizer {
 // shape recognizer's unvalidated 0.85 "ID" on a bare 13-digit run when the
 // text says "traffic register number"; a checksum-proven 1.0 finding
 // (KR_RRN, CREDIT_CARD) on the same digits still wins.
-func NewZATrafficRegisterNumberRecognizer() *validatedRecognizer {
+func NewZATrafficRegisterNumberRecognizer() analyzer.EntityRecognizer {
 	r := NewValidatedRecognizer(
 		"ZATrafficRegisterNumberRecognizer",
 		"ZA_TRAFFIC_REGISTER_NUMBER",
@@ -270,7 +276,7 @@ func NewZATrafficRegisterNumberRecognizer() *validatedRecognizer {
 		return false, 0
 	}
 	r.RequireContext = true
-	return r
+	return intlbGuarded{r}
 }
 
 // NewZALicensePlateRecognizer detects South African vehicle licence plates
@@ -284,7 +290,7 @@ func NewZATrafficRegisterNumberRecognizer() *validatedRecognizer {
 //	LL NN LL GP / LL NN LL ZN        Gauteng current, KZN from 2023
 //	LLL NNN GP|EC|MP|NC|FS|NW|L|LP   Gauteng legacy and the suffix provinces
 //	CA 123-456, CY 12345             Western Cape town codes (C + 1-2 letters)
-//	ND 123-456                       KwaZulu-Natal legacy town codes (N + 1-2)
+//	ND 123-456                       KwaZulu-Natal town codes (N + 1-2 letters)
 //	015 SBZ EC                       Eastern Cape numeric-prefix form
 //
 // Personalised plates (free text plus a province suffix) are not covered:
@@ -293,8 +299,10 @@ func NewZATrafficRegisterNumberRecognizer() *validatedRecognizer {
 // Format-only, context-gated; score 0.5 (0.85 boosted). That beats the
 // Nigerian plate recognizer (0.8 boosted) on "ABC 123 GP"-shaped text, which
 // both match. The town-code forms require at least three digits, and no
-// form may be followed by another digit group (so "NHS 123 456 7890" is not
-// read as plate "NHS 123 456").
+// form may be followed by another digit group (intlbGuarded: so
+// "NHS 123 456 7890" is not read as plate "NHS 123 456"). Town codes that are
+// also ISO 4217 currency codes are skipped, so a price such as "CAD 450" next
+// to "registration fee" is not a plate.
 func NewZALicensePlateRecognizer() analyzer.EntityRecognizer {
 	r := &intlbTieredRecognizer{
 		name:      "ZALicensePlateRecognizer",
@@ -306,7 +314,6 @@ func NewZALicensePlateRecognizer() analyzer.EntityRecognizer {
 			"reg no", "registration mark", "natis", "enatis",
 			"nommerplaat", "registrasienommer", "voertuig",
 		},
-		notFollowedByDigits: true,
 	}
 	const suffix = `(?:GP|ZN|WP|EC|MP|NC|FS|NW|LP|L)`
 	r.tiers = []*validatedRecognizer{
@@ -314,13 +321,27 @@ func NewZALicensePlateRecognizer() analyzer.EntityRecognizer {
 			{`\b[A-Z]{2,3} ?\d{2,3} ?(?:[A-Z]{2} ?)?` + suffix + `\b`, 0.5},
 			{`\b\d{2,3} ?[A-Z]{2,3} ?EC\b`, 0.5},
 		}, nil, nil, true),
-		// Town-code forms: at least three digits, so "CA 12" (or any
-		// two-letter word and a small number) is not a plate.
+		// Town-code forms: three to six digits, or two groups of three
+		// ("CA 123-456"). Not "CA 12" (any two-letter word and a small
+		// number), and not an ISO 4217 currency code and an amount
+		// ("CHF 1 250", "NGN 150 000", "CAD 450").
 		intlbTier(r, [][2]any{
-			{`\b[CN][A-Z]{1,2} ?\d{1,3}(?:[ \-]?\d{3})?\b`, 0.5},
+			{`\b[CN][A-Z]{1,2} ?(?:\d{3}[ \-]\d{3}|\d{3,6})\b`, 0.5},
 		}, nil, func(s string) (bool, float64) {
-			return len(intlbDigits(s)) >= 3, 0
+			return !intlbCurrencyCodes[strings.TrimRight(s[:3], " 0123456789")], 0
 		}, true),
 	}
-	return r
+	return intlbGuarded{r}
+}
+
+// intlbCurrencyCodes are the ISO 4217 alphabetic codes (current list, plus
+// the fund codes) that a C- or N-prefixed plate town code could collide
+// with. Source: ISO 4217 list one, as published by SIX (the maintenance
+// agency).
+var intlbCurrencyCodes = map[string]bool{
+	"CAD": true, "CDF": true, "CHE": true, "CHF": true, "CHW": true,
+	"CLF": true, "CLP": true, "CNY": true, "COP": true, "COU": true,
+	"CRC": true, "CUC": true, "CUP": true, "CVE": true, "CZK": true,
+	"NAD": true, "NGN": true, "NIO": true, "NOK": true, "NPR": true,
+	"NZD": true,
 }

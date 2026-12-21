@@ -28,7 +28,7 @@ func TestIntlbKRBRN(t *testing.T) {
 	}
 }
 
-func TestKRBRNRecognizer(t *testing.T) {
+func TestIntlbKRBRNRecognizer(t *testing.T) {
 	r := NewKRBRNRecognizer()
 	f := intlbWant(t, r, "사업자등록번호: 123-45-67891", "KR_BRN", "123-45-67891")
 	intlbScore(t, f, 0.55) // common check rule passes
@@ -44,7 +44,7 @@ func TestKRBRNRecognizer(t *testing.T) {
 	intlbNone(t, r, "BRN DE89370400440532013000") // IBAN
 }
 
-func TestKRFRNRecognizer(t *testing.T) {
+func TestIntlbKRFRNRecognizer(t *testing.T) {
 	r := NewKRFRNRecognizer()
 	f := intlbWant(t, r, "외국인등록번호 900101-5123467", "KR_FRN", "900101-5123467")
 	intlbScore(t, f, 0.55)
@@ -61,7 +61,7 @@ func TestKRFRNRecognizer(t *testing.T) {
 	}
 }
 
-func TestKRDriverLicenseRecognizer(t *testing.T) {
+func TestIntlbKRDriverLicenseRecognizer(t *testing.T) {
 	r := NewKRDriverLicenseRecognizer()
 	f := intlbWant(t, r, "운전면허번호 11-20-123456-01", "KR_DRIVER_LICENSE", "11-20-123456-01")
 	intlbScore(t, f, 0.4)
@@ -75,7 +75,7 @@ func TestKRDriverLicenseRecognizer(t *testing.T) {
 	intlbNone(t, r, "운전면허 도쿄 05-123456-78")   // not a Korean region
 }
 
-func TestKRPassportRecognizer(t *testing.T) {
+func TestIntlbKRPassportRecognizer(t *testing.T) {
 	r := NewKRPassportRecognizer()
 	f := intlbWant(t, r, "Korean passport M482K9031", "KR_PASSPORT", "M482K9031")
 	intlbScore(t, f, 0.5)

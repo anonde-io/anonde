@@ -8,7 +8,7 @@ import (
 
 // Synthetic South African numbers; 011 114 xxxx is an ICASA test range.
 
-func TestZAPhoneRecognizer_Gaps(t *testing.T) {
+func TestIntlbZAPhoneRecognizer_Gaps(t *testing.T) {
 	r := NewZAPhoneRecognizer()
 	// International forms: context-free, 0.8.
 	for _, c := range []struct{ text, want string }{
@@ -54,7 +54,7 @@ func TestZAPhoneRecognizer_Gaps(t *testing.T) {
 // TestZAPhoneRecognizer_NoSharedBoost pins that the ZA gate words are not
 // added to the engine-wide PHONE_NUMBER context boost, so existing phone
 // recognizers' scores do not change.
-func TestZAPhoneRecognizer_NoSharedBoost(t *testing.T) {
+func TestIntlbZAPhoneRecognizer_NoSharedBoost(t *testing.T) {
 	r := NewZAPhoneRecognizer()
 	cp, ok := r.(analyzer.ContextProvider)
 	if !ok {

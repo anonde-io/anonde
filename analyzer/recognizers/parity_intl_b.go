@@ -3,6 +3,7 @@ package recognizers
 import (
 	"context"
 	"sort"
+	"strings"
 
 	"github.com/anonde-io/anonde/analyzer"
 )
@@ -39,6 +40,10 @@ import (
 // below 0.6, so the +0.35 context boost lands at or below 0.95 and never ties
 // a checksum-proven 1.0 from another recognizer on the same span. The overlap
 // choices (who wins a shared surface) are pinned in parity_intl_b_test.go.
+//
+// Every recognizer is wrapped in intlbGuarded, which drops a finding that is
+// only part of a longer number, URL or e-mail address, so a lane finding never
+// evicts a wider finding from another recognizer and exposes its remainder.
 func ParityIntlB() []analyzer.EntityRecognizer {
 	return []analyzer.EntityRecognizer{
 		// South Korea (KR_RRN already ships in kr_rrn.go).
@@ -74,7 +79,7 @@ func ParityIntlB() []analyzer.EntityRecognizer {
 // differ in gating or validation. ZA phone numbers are the main case: the
 // unambiguous +27 / 0027 tier runs context-free while the national tier keeps
 // a match only next to a phone word. ZA plates use two tiers so that only the
-// town-code shapes carry the "at least three digits" validator.
+// town-code shapes carry the currency-code validator.
 //
 // Each tier is a plain validatedRecognizer, so the regex, Validate and
 // RequireContext semantics are exactly the shared ones in regional.go. The
@@ -86,12 +91,6 @@ type intlbTieredRecognizer struct {
 	languages []string
 	context   []string
 	tiers     []*validatedRecognizer
-
-	// notFollowedByDigits drops a finding that runs straight into another
-	// digit group (one optional space or hyphen, then a digit), so the head
-	// of a longer number is not reported as this entity. Only for shapes
-	// that never continue into more digits, such as licence plates.
-	notFollowedByDigits bool
 }
 
 // intlbTier builds one tier. The tier inherits the parent's name, entity,
@@ -138,9 +137,6 @@ func (r *intlbTieredRecognizer) Analyze(ctx context.Context, text string, entiti
 	}
 	out := make([]analyzer.RecognizerResult, 0, len(best))
 	for _, f := range best {
-		if r.notFollowedByDigits && intlbDigitsFollow(text, f.End) {
-			continue
-		}
 		f.RecognizerName = r.name
 		f.EntityType = r.entity
 		out = append(out, f)
@@ -154,13 +150,85 @@ func (r *intlbTieredRecognizer) Analyze(ctx context.Context, text string, entiti
 	return out, nil
 }
 
-// intlbDigitsFollow reports whether text continues at byte end with a digit,
-// directly or after one space or hyphen.
-func intlbDigitsFollow(text string, end int) bool {
-	if end < len(text) && (text[end] == ' ' || text[end] == '-') {
-		end++
+// intlbGuarded wraps every recognizer this lane registers and drops each of
+// its findings that is only part of a longer token. The engine's
+// RemoveConflicts keeps or drops a finding whole, so a lane finding that
+// outscores a longer, overlapping finding from another recognizer would evict
+// it and expose the rest of that span: "+234 " and " 4567" around a nine-digit
+// TIN read inside the phone number "+234 803 123 4567", or "https://…/" in
+// front of an ID at the end of a URL path. Only the wrapped recognizer's own
+// findings are dropped, so the guard can never remove coverage the engine had
+// without this lane.
+type intlbGuarded struct{ analyzer.EntityRecognizer }
+
+// ContextKeywords forwards the wrapped recognizer's keywords (nil when it
+// has none, or hides them on purpose like ZAPhoneRecognizer).
+func (g intlbGuarded) ContextKeywords() map[string][]string {
+	if cp, ok := g.EntityRecognizer.(analyzer.ContextProvider); ok {
+		return cp.ContextKeywords()
 	}
-	return end < len(text) && text[end] >= '0' && text[end] <= '9'
+	return nil
+}
+
+// Analyze runs the wrapped recognizer and filters its findings.
+func (g intlbGuarded) Analyze(ctx context.Context, text string, entities []string, language string) ([]analyzer.RecognizerResult, error) {
+	res, err := g.EntityRecognizer.Analyze(ctx, text, entities, language)
+	if err != nil || len(res) == 0 {
+		return res, err
+	}
+	out := make([]analyzer.RecognizerResult, 0, len(res))
+	for _, f := range res {
+		if !intlbEmbedded(text, f.Start, f.End) {
+			out = append(out, f)
+		}
+	}
+	return out, nil
+}
+
+// intlbEmbedded reports whether text[start:end] is only part of a longer
+// token:
+//   - another digit group or a "+" right before it, directly or across one
+//     separator (" ", "-", ".", "/"): the tail of a phone number such as
+//     "+27 4123456784" or "917 123 456 7890", or "234 803 123" read after
+//     the "+" of "+234 803 123 4567";
+//   - another digit group right after it, directly or across one separator:
+//     the head of a longer number;
+//   - a whitespace-delimited token that is a URL or an e-mail address
+//     ("://", "www." or "@" in it), which URLRecognizer or EmailRecognizer
+//     reports whole.
+//
+// The \b anchors in the lane's patterns already reject letters and digits
+// that touch the match directly; this catches what \b lets through.
+func intlbEmbedded(text string, start, end int) bool {
+	i := start
+	if i > 0 && intlbIsSep(text[i-1]) {
+		i--
+	}
+	if i > 0 && (intlbIsDigit(text[i-1]) || text[i-1] == '+') {
+		return true
+	}
+	j := end
+	if j < len(text) && intlbIsSep(text[j]) {
+		j++
+	}
+	if j < len(text) && intlbIsDigit(text[j]) {
+		return true
+	}
+	ts, te := start, end
+	for ts > 0 && !intlbIsSpace(text[ts-1]) {
+		ts--
+	}
+	for te < len(text) && !intlbIsSpace(text[te]) {
+		te++
+	}
+	tok := strings.ToLower(text[ts:te])
+	return strings.Contains(tok, "://") || strings.Contains(tok, "www.") || strings.Contains(tok, "@")
+}
+
+func intlbIsDigit(c byte) bool { return c >= '0' && c <= '9' }
+func intlbIsSep(c byte) bool   { return c == ' ' || c == '-' || c == '.' || c == '/' }
+func intlbIsSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'
 }
 
 // intlbDigits keeps only the ASCII digits of s. Used as a Normalize hook where
@@ -170,22 +238,6 @@ func intlbDigits(s string) string {
 	for i := 0; i < len(s); i++ {
 		if s[i] >= '0' && s[i] <= '9' {
 			b = append(b, s[i])
-		}
-	}
-	return string(b)
-}
-
-// intlbAlnumUpper keeps only ASCII letters and digits of s, upper-cased.
-// Used for plates and other mixed identifiers printed with separators.
-func intlbAlnumUpper(s string) string {
-	b := make([]byte, 0, len(s))
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case c >= '0' && c <= '9', c >= 'A' && c <= 'Z':
-			b = append(b, c)
-		case c >= 'a' && c <= 'z':
-			b = append(b, c-'a'+'A')
 		}
 	}
 	return string(b)

@@ -4,7 +4,7 @@ import "testing"
 
 // Synthetic Nigerian identifiers (helpers in za_ids_test.go).
 
-func TestNGNINRecognizer(t *testing.T) {
+func TestIntlbNGNINRecognizer(t *testing.T) {
 	r := NewNGNINRecognizer()
 	f := intlbWant(t, r, "NIN: 12345678901", "NG_NIN", "12345678901")
 	intlbScore(t, f, 0.5)
@@ -18,7 +18,7 @@ func TestNGNINRecognizer(t *testing.T) {
 	intlbNone(t, r, "NIN +234 803 123 4567") // phone
 }
 
-func TestNGVehicleRegistrationRecognizer(t *testing.T) {
+func TestIntlbNGVehicleRegistrationRecognizer(t *testing.T) {
 	r := NewNGVehicleRegistrationRecognizer()
 	f := intlbWant(t, r, "plate number KTU-482AB", "NG_VEHICLE_REGISTRATION", "KTU-482AB")
 	intlbScore(t, f, 0.45)

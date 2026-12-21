@@ -1,5 +1,7 @@
 package recognizers
 
+import "github.com/anonde-io/anonde/analyzer"
+
 // Philippine identifiers. None has a published check-digit algorithm, so all
 // three are format-only and context-gated. Context words are English plus the
 // Filipino/Spanish "pasaporte".
@@ -15,7 +17,7 @@ package recognizers
 // letters, six digits) have expired and are not covered.
 //
 // Context-gated; score 0.45 (0.8 boosted).
-func NewPHPassportRecognizer() *validatedRecognizer {
+func NewPHPassportRecognizer() analyzer.EntityRecognizer {
 	r := NewValidatedRecognizer(
 		"PHPassportRecognizer",
 		"PH_PASSPORT",
@@ -31,7 +33,7 @@ func NewPHPassportRecognizer() *validatedRecognizer {
 		},
 	)
 	r.RequireContext = true
-	return r
+	return intlbGuarded{r}
 }
 
 // NewPHTINRecognizer detects Philippine Taxpayer Identification Numbers
@@ -47,7 +49,8 @@ func NewPHPassportRecognizer() *validatedRecognizer {
 // Printed NNN-NNN-NNN, NNN-NNN-NNN-NNN or NNN-NNN-NNN-NNNNN (hyphens or
 // spaces), or bare 9, 12 or 14 digits. Context-gated; score 0.45 (0.8
 // boosted), below PH_UMID (0.85 boosted) on a shared bare 12-digit run.
-func NewPHTINRecognizer() *validatedRecognizer {
+// "BIR" gates only in a phrase: alone it is also the Turkish word for "one".
+func NewPHTINRecognizer() analyzer.EntityRecognizer {
 	r := NewValidatedRecognizer(
 		"PHTINRecognizer",
 		"PH_TIN",
@@ -58,12 +61,13 @@ func NewPHTINRecognizer() *validatedRecognizer {
 		},
 		[]string{
 			"tin", "tin number", "tin no", "taxpayer identification number",
-			"taxpayer id", "tax identification number", "tax id", "bir",
-			"rdo", "revenue district office",
+			"taxpayer id", "tax identification number", "tax id", "bir tin",
+			"bir registered", "bir-registered", "bir registration", "bir form",
+			"bureau of internal revenue", "rdo", "revenue district office",
 		},
 	)
 	r.RequireContext = true
-	return r
+	return intlbGuarded{r}
 }
 
 // NewPHUMIDRecognizer detects the Common Reference Number printed on the
@@ -74,7 +78,7 @@ func NewPHTINRecognizer() *validatedRecognizer {
 // UMID card is issued under Executive Order 420 (2005) by SSS and GSIS.
 // Microsoft Purview "Philippines unified multi-purpose ID number" states no
 // checksum. Context-gated; score 0.5 (0.85 boosted).
-func NewPHUMIDRecognizer() *validatedRecognizer {
+func NewPHUMIDRecognizer() analyzer.EntityRecognizer {
 	r := NewValidatedRecognizer(
 		"PHUMIDRecognizer",
 		"PH_UMID",
@@ -90,5 +94,5 @@ func NewPHUMIDRecognizer() *validatedRecognizer {
 		},
 	)
 	r.RequireContext = true
-	return r
+	return intlbGuarded{r}
 }

@@ -134,6 +134,38 @@ var intlbFPTexts = []string{
 	"Amount: 900101-5123467 units",
 	"Steuer-ID 12 345 678 903, Kundennummer 4512345678901",
 	"SSN 123-45-6789, NHS 943 476 5919",
+	// Prices next to plate gate words (ISO 4217 codes that look like town codes).
+	"Registration number pending. Fee: CHF 1 250",
+	"Vehicle registration fee NGN 150 000",
+	"plate fee CAD 450, number plate fee: CNY 300",
+	// Purchase orders next to a bare "VAT".
+	"Invoice incl. VAT 19%. Purchase order 4501234567.",
+	"PO 4500012345 (VAT included)",
+	// Generic licence words, Turkish "bir".
+	"Software license number 12345678AB activated",
+	"Bir musteri 123456789012 numarasi ile geldi",
+}
+
+// intlbEmbeddedTexts put lane context words next to phone numbers, URLs and
+// e-mail addresses whose digits a lane pattern can match in part. The base
+// engine reports each whole; a narrower lane finding must not evict it
+// (TestParityIntlB_NoLostCoverage), and no lane ID type may be reported.
+var intlbEmbeddedTexts = []string{
+	"Okafor Ltd, TIN 12345678-0001, +234 803 123 4567",
+	"TIN hotline 917 123 456 7890 open",
+	"BIR registered; +34 612 345 678",
+	"VAT reg +27 4123456784",
+	"Taxpayer +1 2025550126 reachable",
+	"NIN +86 13812345678 registered",
+	"business number +91 98765 43210",
+	"UMID holder +63 002848290315",
+	"Phone +27 800101 5009 087",
+	"Verify your NIN at https://portal.example.ng/verify/12345678901",
+	"VAT receipt: https://shop.example.com/orders/4501234567",
+	"SSS https://member.example.ph/u/002848290315",
+	"사업자등록 https://biz.example.kr/company/1234567891",
+	"see https://records.example.org/people/jane-doe/800101-5009-087",
+	"TIN 123456789@example.com",
 }
 
 // intlbPhoneTexts are real phone numbers from the lane's countries and
@@ -167,7 +199,7 @@ func TestParityIntlB_EngineNegatives(t *testing.T) {
 				}
 			}
 		}
-		for _, text := range intlbPhoneTexts {
+		for _, text := range append(intlbPhoneTexts, intlbEmbeddedTexts...) {
 			for _, f := range intlbAnalyze(t, eng, lang, text) {
 				if intlbLaneEntities[f.EntityType] {
 					t.Errorf("%s %q: phone number claimed as %s %q (%s)", lang, text, f.EntityType, text[f.Start:f.End], f.RecognizerName)
@@ -193,7 +225,7 @@ func TestParityIntlB_NoLostCoverage(t *testing.T) {
 		"passport M48290317, passport A01234567, number plate ABC123GP",
 		"registration number NHS 123 456 7890",
 		"SARS tax number 0123456782, VAT 4123456784",
-	}, append(intlbFPTexts, intlbPhoneTexts...)...)
+	}, append(append(intlbFPTexts, intlbPhoneTexts...), intlbEmbeddedTexts...)...)
 	for _, lang := range []string{"en", "de"} {
 		for _, text := range texts {
 			covered := make([]bool, len(text))

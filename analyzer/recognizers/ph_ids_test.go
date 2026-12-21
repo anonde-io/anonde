@@ -4,7 +4,7 @@ import "testing"
 
 // Synthetic Philippine identifiers (helpers in za_ids_test.go).
 
-func TestPHPassportRecognizer(t *testing.T) {
+func TestIntlbPHPassportRecognizer(t *testing.T) {
 	r := NewPHPassportRecognizer()
 	f := intlbWant(t, r, "Philippine passport P4829031B", "PH_PASSPORT", "P4829031B")
 	intlbScore(t, f, 0.45)
@@ -17,7 +17,7 @@ func TestPHPassportRecognizer(t *testing.T) {
 	intlbNone(t, r, "passport p4829031b")  // lower case
 }
 
-func TestPHTINRecognizer(t *testing.T) {
+func TestIntlbPHTINRecognizer(t *testing.T) {
 	r := NewPHTINRecognizer()
 	f := intlbWant(t, r, "TIN 123-456-789-000", "PH_TIN", "123-456-789-000")
 	intlbScore(t, f, 0.45)
@@ -29,9 +29,18 @@ func TestPHTINRecognizer(t *testing.T) {
 	intlbNone(t, r, "TIN 123-456-7890")    // phone grouping
 	intlbNone(t, r, "TIN 1234567890")      // ten digits
 	intlbNone(t, r, "TIN 123-45-6789")     // US SSN shape
+	intlbWant(t, r, "BIR-registered, 123-456-789-000", "PH_TIN", "123-456-789-000")
+	// Turkish "bir" (one) is not a gate word.
+	intlbNone(t, r, "Bir musteri 123456789012 numarasi ile geldi")
+	// Tail of a phone number with a country code; head of a longer number.
+	intlbNone(t, r, "TIN: call +234 803 123 4567")
+	intlbNone(t, r, "TIN hotline 917 123 456 7890")
+	// Inside a URL or an e-mail address.
+	intlbNone(t, r, "TIN profile https://social.example.com/users/123456789")
+	intlbNone(t, r, "TIN 123456789@example.com")
 }
 
-func TestPHUMIDRecognizer(t *testing.T) {
+func TestIntlbPHUMIDRecognizer(t *testing.T) {
 	r := NewPHUMIDRecognizer()
 	f := intlbWant(t, r, "UMID CRN 0028-4829031-5", "PH_UMID", "0028-4829031-5")
 	intlbScore(t, f, 0.5)

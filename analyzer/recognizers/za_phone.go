@@ -75,7 +75,7 @@ func NewZAPhoneRecognizer() analyzer.EntityRecognizer {
 			{`\b27[ .\-]?[1-8]\d` + tail, 0.6},
 		}, nil, nil, true),
 	}
-	return &intlbBoostlessRecognizer{r}
+	return intlbGuarded{&intlbBoostlessRecognizer{r}}
 }
 
 // intlbBoostlessRecognizer hides a recognizer's ContextKeywords from the

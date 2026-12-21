@@ -49,7 +49,7 @@ func NewKRBRNRecognizer() analyzer.EntityRecognizer {
 			return true, 0
 		}, true),
 	}
-	return r
+	return intlbGuarded{r}
 }
 
 // intlbKRBRNBlocks applies the NTS block ranges to a normalized ten-digit
@@ -115,7 +115,7 @@ func NewKRFRNRecognizer() analyzer.EntityRecognizer {
 			return intlbKRFRNShape(s), 0
 		}, true),
 	}
-	return r
+	return intlbGuarded{r}
 }
 
 // intlbKRFRNShape checks a normalized 13-digit FRN: a real YYMMDD date and a
@@ -180,7 +180,7 @@ func NewKRDriverLicenseRecognizer() analyzer.EntityRecognizer {
 			{`(?:` + strings.Join(names, "|") + `) ?\d{2}[ \-]?\d{6}[ \-]?\d{2}\b`, 0.4},
 		}, nil, nil, true),
 	}
-	return r
+	return intlbGuarded{r}
 }
 
 // NewKRPassportRecognizer detects Korean passport numbers (여권번호,
@@ -215,5 +215,5 @@ func NewKRPassportRecognizer() analyzer.EntityRecognizer {
 			{`\b[MSRODmsrod]\d{8}\b`, 0.4},
 		}, nil, nil, true),
 	}
-	return r
+	return intlbGuarded{r}
 }

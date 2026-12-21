@@ -3,6 +3,7 @@ package recognizers
 import (
 	"context"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/anonde-io/anonde/analyzer"
@@ -80,22 +81,44 @@ func TestIntlbValidDate(t *testing.T) {
 	}
 }
 
-func TestIntlbDigitsFollow(t *testing.T) {
+// TestIntlbEmbedded pins the guard every lane recognizer runs behind: a
+// match that is only part of a longer number, URL or e-mail address is
+// dropped (byte offsets; the multibyte prefix proves they are bytes).
+func TestIntlbEmbedded(t *testing.T) {
 	cases := []struct {
-		text string
-		end  int
-		want bool
+		text, match string
+		want        bool
 	}{
-		{"CA 123-456 ok", 10, false},
-		{"CA 123-456", 10, false},
-		{"NHS 123 456 7890", 11, true},
-		{"NHS 123 456-7890", 11, true},
-		{"CA 123-4567", 9, true},
-		{"CA 123  4", 6, false}, // two spaces: not a continuation
+		{"TIN 123-456-789 ok", "123-456-789", false},
+		{"TIN: 123-456-789", "123-456-789", false},
+		{"(123-456-789)", "123-456-789", false},
+		{"Müller, NIN 12345678901.", "12345678901", false},
+		{"NIN:12345678901", "12345678901", false},
+		{"CA 123-456 ok", "CA 123-456", false},
+		// Tail of a phone number with a country code.
+		{"call +234 803 123 4567", "234 803 123", true},
+		{"VAT reg +27 4123456784", "4123456784", true},
+		{"+1-2025550126", "2025550126", true},
+		// Head or tail of a longer digit run.
+		{"hotline 917 123 456 7890", "917 123 456", true},
+		{"NHS 123 456 7890", "NHS 123 456", true},
+		{"NHS 123 456-7890", "NHS 123 456", true},
+		{"a 12 3456789012 b", "3456789012", true},
+		{"K2015/123456/07", "K2015/123456", true},
+		{"ref 1234567891.5", "1234567891", true},
+		// Two spaces or a word between: not a continuation.
+		{"TIN 123456789  4", "123456789", false},
+		{"TIN 123456789 or 4", "123456789", false},
+		// Inside a URL or an e-mail address.
+		{"see https://example.ng/verify/12345678901 now", "12345678901", true},
+		{"(HTTPS://x.example/a?id=4501234567)", "4501234567", true},
+		{"www.example.ph/u/002848290315", "002848290315", true},
+		{"mail 123456789@example.com", "123456789", true},
 	}
 	for _, c := range cases {
-		if got := intlbDigitsFollow(c.text, c.end); got != c.want {
-			t.Errorf("intlbDigitsFollow(%q, %d) = %v, want %v", c.text, c.end, got, c.want)
+		i := strings.Index(c.text, c.match)
+		if got := intlbEmbedded(c.text, i, i+len(c.match)); got != c.want {
+			t.Errorf("intlbEmbedded(%q, %q) = %v, want %v", c.text, c.match, got, c.want)
 		}
 	}
 }
@@ -182,7 +205,7 @@ func TestIntlbValidZAID(t *testing.T) {
 	}
 }
 
-func TestZAIDNumberRecognizer(t *testing.T) {
+func TestIntlbZAIDNumberRecognizer(t *testing.T) {
 	r := NewZAIDNumberRecognizer()
 	// Always on: no context needed.
 	f := intlbWant(t, r, "ref 9501010147088 ok", "ZA_ID_NUMBER", "9501010147088")
@@ -208,7 +231,7 @@ func TestZAIDNumberRecognizer(t *testing.T) {
 
 // --- ZA passport -----------------------------------------------------------
 
-func TestZAPassportRecognizer(t *testing.T) {
+func TestIntlbZAPassportRecognizer(t *testing.T) {
 	r := NewZAPassportRecognizer()
 	intlbWant(t, r, "Passport number: A01234567", "ZA_PASSPORT", "A01234567")
 	intlbWant(t, r, "paspoort M00012345", "ZA_PASSPORT", "M00012345")
@@ -222,7 +245,7 @@ func TestZAPassportRecognizer(t *testing.T) {
 
 // --- ZA income tax ---------------------------------------------------------
 
-func TestZAIncomeTaxNumberRecognizer(t *testing.T) {
+func TestIntlbZAIncomeTaxNumberRecognizer(t *testing.T) {
 	r := NewZAIncomeTaxNumberRecognizer()
 	// Luhn check digits: 012345678? -> 0*2+1+2*2+3+4*2+5+(6*2->3)+7+(8*2->7)
 	// = 38, check 2. 123456789? -> 7; 934567890? -> 9.
@@ -240,31 +263,38 @@ func TestZAIncomeTaxNumberRecognizer(t *testing.T) {
 
 // --- ZA VAT ----------------------------------------------------------------
 
-func TestZAVATNumberRecognizer(t *testing.T) {
+func TestIntlbZAVATNumberRecognizer(t *testing.T) {
 	r := NewZAVATNumberRecognizer()
 	intlbWant(t, r, "VAT registration number 4123456784", "ZA_VAT_NUMBER", "4123456784")
 	intlbWant(t, r, "BTW-nommer: 4987654321", "ZA_VAT_NUMBER", "4987654321")
 	intlbNone(t, r, "invoice 4123456784")    // no context
 	intlbNone(t, r, "VAT number 3123456784") // must start with 4
 	intlbNone(t, r, "VAT DE123456789")       // German VAT ID
+	// A bare "VAT" is not a gate word: purchase orders on invoices.
+	intlbNone(t, r, "Invoice incl. VAT 19%. Purchase order 4501234567.")
+	intlbNone(t, r, "PO 4500012345 (VAT included)")
+	// Tail of a phone number with a country code.
+	intlbNone(t, r, "VAT reg +27 4123456784")
 }
 
 // --- ZA driver's licence ---------------------------------------------------
 
-func TestZADriverLicenseRecognizer(t *testing.T) {
+func TestIntlbZADriverLicenseRecognizer(t *testing.T) {
 	r := NewZADriverLicenseRecognizer()
 	intlbWant(t, r, "Driving licence number 70120045KLMN on file", "ZA_DRIVER_LICENSE", "70120045KLMN")
 	intlbWant(t, r, "rybewys 1234567A89", "ZA_DRIVER_LICENSE", "1234567A89")
-	intlbNone(t, r, "ref 70120045KLMN")                   // no context
-	intlbNone(t, r, "licence number 701200451234")        // no letter
-	intlbNone(t, r, "licence number 12345AB")             // too short
-	intlbNone(t, r, "licence number 1234567890ABCDE")     // too long
-	intlbNone(t, r, "driving licence 9501010147088 (ID)") // ZA ID shape, no letter
+	intlbNone(t, r, "ref 70120045KLMN")                     // no context
+	intlbNone(t, r, "driving licence 701200451234")         // no letter
+	intlbNone(t, r, "driving licence 12345AB")              // too short
+	intlbNone(t, r, "driving licence 1234567890ABCDE")      // too long
+	intlbNone(t, r, "driving licence 9501010147088 (ID)")   // ZA ID shape, no letter
+	intlbNone(t, r, "Software license number 12345678AB")   // not a driving word
+	intlbNone(t, r, "License no. 2026123456XY for Windows") // not a driving word
 }
 
 // --- ZA company registration -----------------------------------------------
 
-func TestZACompanyRegistrationRecognizer(t *testing.T) {
+func TestIntlbZACompanyRegistrationRecognizer(t *testing.T) {
 	r := NewZACompanyRegistrationRecognizer()
 	intlbWant(t, r, "Reg No: 2015/123456/07", "ZA_COMPANY_REGISTRATION", "2015/123456/07")
 	intlbWant(t, r, "Example (Pty) Ltd 2000/000001/07", "ZA_COMPANY_REGISTRATION", "2000/000001/07")
@@ -278,7 +308,7 @@ func TestZACompanyRegistrationRecognizer(t *testing.T) {
 
 // --- ZA traffic register number --------------------------------------------
 
-func TestZATrafficRegisterNumberRecognizer(t *testing.T) {
+func TestIntlbZATrafficRegisterNumberRecognizer(t *testing.T) {
 	r := NewZATrafficRegisterNumberRecognizer()
 	f := intlbWant(t, r, "traffic register number 4512345678901", "ZA_TRAFFIC_REGISTER_NUMBER", "4512345678901")
 	intlbScore(t, f, 0.6)
@@ -289,7 +319,7 @@ func TestZATrafficRegisterNumberRecognizer(t *testing.T) {
 
 // --- ZA licence plate ------------------------------------------------------
 
-func TestZALicensePlateRecognizer(t *testing.T) {
+func TestIntlbZALicensePlateRecognizer(t *testing.T) {
 	r := NewZALicensePlateRecognizer()
 	for _, c := range []struct{ text, want string }{
 		{"number plate XY 12 ZW GP", "XY 12 ZW GP"},
@@ -301,6 +331,8 @@ func TestZALicensePlateRecognizer(t *testing.T) {
 		{"number plate CAA 123-456", "CAA 123-456"},
 		{"number plate CY 12345", "CY 12345"},
 		{"number plate ND 123-456", "ND 123-456"},
+		{"number plate CA 123 456", "CA 123 456"},
+		{"number plate CJ 123", "CJ 123"},
 		{"number plate 015 SBZ EC", "015 SBZ EC"},
 	} {
 		intlbWant(t, r, c.text, "ZA_LICENSE_PLATE", c.want)
@@ -310,4 +342,11 @@ func TestZALicensePlateRecognizer(t *testing.T) {
 	intlbNone(t, r, "number plate NHS GP")                  // personalised shape, not covered
 	intlbNone(t, r, "number plate CA 12")                   // town code needs 3+ digits
 	intlbNone(t, r, "registration number 2015/123456/07")   // company number
+	// ISO 4217 currency codes with an amount are not town codes.
+	intlbNone(t, r, "Registration number pending. Fee: CHF 1 250")
+	intlbNone(t, r, "Vehicle registration fee NGN 150 000")
+	intlbNone(t, r, "plate fee CAD 450")
+	intlbNone(t, r, "number plate fee: CNY 300")
+	intlbNone(t, r, "Reg No: 12345, total NOK 1 200")
+	intlbNone(t, r, "number plate CA 1 250") // 1+3 grouping is an amount
 }
