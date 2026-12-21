@@ -66,6 +66,11 @@ type Deps struct {
 	// substitutes metrics.NewNoop() when it is nil.
 	Metrics metrics.Recorder
 
+	// AnalyzerBackend names the booted backend ("patterns", "gliner",
+	// "gliner-flat"), the label core.Service passes to
+	// RequestSpan.AnalyzeDuration. Empty when unknown.
+	AnalyzerBackend string
+
 	// Ready reports whether the server's boot gates have passed (the
 	// same signal as /healthz). api.HTTPServer fills it when unset; New
 	// substitutes a func returning true when it is still nil.
