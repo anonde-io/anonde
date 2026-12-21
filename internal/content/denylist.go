@@ -21,8 +21,11 @@ import (
 // ever widens coverage.
 
 const (
-	// MaxDenyListHits caps deny_list matches per request, so a one-letter
-	// term over a large body cannot allocate a finding per byte.
+	// MaxDenyListHits caps deny_list findings per request, so a one-letter
+	// term over a large body cannot allocate a finding per byte. Overlapping
+	// occurrences of a term count once (Find merges them), so a periodic
+	// term ("aa" in "aaaa…") does not reach it; separate occurrences each
+	// count. Past the cap the request fails rather than leave hits in clear.
 	MaxDenyListHits = 100_000
 	// maxANSIPasses bounds how deeply nested ANSI escape sequences are
 	// unwrapped before matching (each pass can expose a new sequence, as
@@ -35,7 +38,7 @@ const (
 
 var (
 	// ErrDenyListTooManyHits is returned once a request's deny_list has
-	// matched more than MaxDenyListHits times.
+	// produced more than MaxDenyListHits findings.
 	ErrDenyListTooManyHits = fmt.Errorf("deny_list matched more than %d times; use longer, more specific terms", MaxDenyListHits)
 	// ErrDenyListNestedEscapes is returned when text nests ANSI escape
 	// sequences too deeply to match deny_list terms through them.
@@ -85,12 +88,15 @@ func NewDenyListMatcher(deny, allow []string) *DenyListMatcher {
 	return m
 }
 
-// Find returns one DENY_LIST finding (score 1.0, recognizer
-// DenyListScanner) per occurrence of each term in text, byte offsets into
-// text. Matching is case-insensitive (strings.ToLower on both sides) and by
+// Find returns DENY_LIST findings (score 1.0, recognizer DenyListScanner)
+// for every occurrence of each term in text, byte offsets into text.
+// Matching is case-insensitive (strings.ToLower on both sides) and by
 // substring, overlapping occurrences included, on the text as a terminal
 // shows it: ANSI escape sequences, nested ones too, are skipped, and a hit
-// that spans one covers it.
+// that spans one covers it. Occurrences of one term that overlap become one
+// finding over their union, so memory follows the number of separate spans,
+// not of hits; MergeDenyListFindings would have joined them into one span
+// anyway. Occurrences that only touch stay separate findings.
 func (d *DenyListMatcher) Find(text string) ([]analyzer.RecognizerResult, error) {
 	if d == nil || text == "" {
 		return nil, nil
@@ -112,29 +118,48 @@ func (d *DenyListMatcher) Find(text string) ([]analyzer.RecognizerResult, error)
 	chain = append(OffsetChain{lm}, chain...)
 
 	var out []analyzer.RecognizerResult
+	emit := func(runStart, runEnd int) error {
+		d.hits++
+		if d.hits > MaxDenyListHits {
+			return ErrDenyListTooManyHits
+		}
+		start, end := chain.Span(runStart, runEnd)
+		out = append(out, analyzer.RecognizerResult{
+			Start:          start,
+			End:            end,
+			Score:          1.0,
+			EntityType:     denyListEntity,
+			RecognizerName: denyListRecognizer,
+		})
+		return nil
+	}
 	for _, needle := range d.needles {
+		runStart, runEnd := -1, -1 // overlapping occurrences so far, in lower
 		for from := 0; from < len(lower); {
 			i := strings.Index(lower[from:], needle)
 			if i < 0 {
 				break
 			}
 			pos := from + i
-			d.hits++
-			if d.hits > MaxDenyListHits {
-				return nil, ErrDenyListTooManyHits
+			if runEnd > pos {
+				runEnd = pos + len(needle) // overlaps the run: extend it
+			} else {
+				if runStart >= 0 {
+					if err := emit(runStart, runEnd); err != nil {
+						return nil, err
+					}
+				}
+				runStart, runEnd = pos, pos+len(needle)
 			}
-			start, end := chain.Span(pos, pos+len(needle))
-			out = append(out, analyzer.RecognizerResult{
-				Start:          start,
-				End:            end,
-				Score:          1.0,
-				EntityType:     denyListEntity,
-				RecognizerName: denyListRecognizer,
-			})
 			// Advance one byte, not len(needle): "aa" in "aaa" occurs at 0
 			// AND 1, and skipping the second would leave its last byte
 			// unredacted. A UTF-8 needle can only match at a rune start.
 			from = pos + 1
+		}
+		if runStart >= 0 {
+			if err := emit(runStart, runEnd); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return out, nil
