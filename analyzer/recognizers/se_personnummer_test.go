@@ -30,6 +30,7 @@ func TestSEPersonnummerRecognizer(t *testing.T) {
 		{"gated: Swedish mobile written bare", "Ring 0701234567", ""},
 		{"PNR in capitals is a booking number", "PNR " + d, ""},
 		{"inside a longer number", "Kund 1" + sep, ""},
+		{"behind a dialling prefix it is a phone number", "personnummer +46 " + sep, ""},
 		{"date-time", "2024-05-01 12:00", ""},
 		{"phone with extension", "Tel 08-123 456 78", ""},
 		{"IBAN", "SE45 5000 0000 0583 9825 7466", ""},

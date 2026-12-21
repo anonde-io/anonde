@@ -306,8 +306,10 @@ func intlaHasWord(hay, needle string) bool {
 
 // intlaIsolated rejects a span that is really a fragment of a longer token:
 // an ASCII letter, digit or underscore touching either edge, an "@" right
-// after it (an e-mail local part), or a separator that joins it to more
-// digits ("123-456-789-0", "1234567890.5", "+1.640823-3234").
+// after it (an e-mail local part), a separator that joins it to more digits
+// ("123-456-789-0", "1234567890.5"), or an international dialling prefix in
+// front ("+46 811228-9874"): that is a phone number, and PhoneRecognizer's
+// wider span must not be displaced by the ID-shaped tail.
 // Without this a fixed-length ID regex happily matches inside longer
 // numbers, and a fragment that outscores the wider finding would shrink the
 // redaction.
@@ -318,6 +320,9 @@ func intlaIsolated(text string, s, e int) bool {
 			return false
 		}
 		if intlaIsJoiner(b) && s > 1 && intlaIsDigit(text[s-2]) {
+			return false
+		}
+		if intlaAfterDialPrefix(text, s) {
 			return false
 		}
 	}
@@ -331,6 +336,21 @@ func intlaIsolated(text string, s, e int) bool {
 		}
 	}
 	return true
+}
+
+// intlaAfterDialPrefix reports whether text[:s] ends in "+", one to three
+// digits and an optional space or hyphen ("+46 ", "+1-", "+66").
+func intlaAfterDialPrefix(text string, s int) bool {
+	i := s
+	if i > 0 && (text[i-1] == ' ' || text[i-1] == '-') {
+		i--
+	}
+	n := 0
+	for i > 0 && n < 4 && intlaIsDigit(text[i-1]) {
+		i--
+		n++
+	}
+	return n >= 1 && n <= 3 && i > 0 && text[i-1] == '+'
 }
 
 func intlaIsJoiner(b byte) bool { return b == '-' || b == '.' || b == '/' || b == '+' }

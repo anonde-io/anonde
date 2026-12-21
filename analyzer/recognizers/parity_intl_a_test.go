@@ -249,6 +249,7 @@ func TestParityIntlA_EngineOverlaps(t *testing.T) {
 		{"SE personnummer beats DE clinical ID (0.85)", "Personnummer: " + pnr, pnr, "SE_PERSONNUMMER"},
 		{"ES passport beats US driver licence (0.60) on AA999999", "Pasaporte: XD123456", "XD123456", "ES_PASSPORT"},
 		{"TR plate tail never displaces an IN registration", "plate MH 12 AB 1234", "MH 12 AB 1234", "IN_VEHICLE_REGISTRATION"},
+		{"ID-shaped phone tail never displaces the phone", "personnummer +46 " + pnr[:6] + "-" + pnr[6:], "+46 " + pnr[:6] + "-" + pnr[6:], "PHONE_NUMBER"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

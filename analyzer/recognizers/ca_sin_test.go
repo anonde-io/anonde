@@ -28,6 +28,7 @@ func TestCASINRecognizer(t *testing.T) {
 		{"first group of a longer dashed number", "SIN " + hyphen + "-4", ""},
 		{"decimal", "SIN " + sin + ".25", ""},
 		{"phone +1 10 digits", "SIN line: +1 416 555 0199", ""},
+		{"behind a dialling prefix it is a phone number", "SIN: +1 " + grouped, ""},
 		{"date", "SIN issued 2024-05-01", ""},
 		{"IBAN", "SIN DE89 3704 0044 0532 0130 00", ""},
 		{"price", "SIN fee 123,456,789.00 CAD", ""},
