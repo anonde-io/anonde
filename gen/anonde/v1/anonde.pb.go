@@ -290,11 +290,18 @@ type AnalyzerOptions struct {
 	// At most 256 entries, each at most 256 bytes; a list or entry over
 	// either limit is rejected with InvalidArgument (HTTP 400).
 	AllowList []string `protobuf:"bytes,6,rep,name=allow_list,json=allowList,proto3" json:"allow_list,omitempty"`
-	// deny_list forces a finding for every case-insensitive occurrence of
-	// each value, even where no recognizer fires. Matches are reported as
-	// entity_type DENY_LIST, score 1.0, recognizer DenyListScanner, and
-	// are anonymized like any other finding. Blank entries are ignored.
-	// Same limits as allow_list.
+	// deny_list forces a finding for every occurrence of each value, even
+	// where no recognizer fires. Matching is case-insensitive and by
+	// substring (no word boundary: "ann" also hits "Hannover", so use
+	// distinctive terms), overlapping occurrences included, and sees
+	// through ANSI escape sequences. Blank and duplicate entries are
+	// ignored. A match is reported as entity_type DENY_LIST, score 1.0,
+	// recognizer DenyListScanner, unless it lies inside another finding,
+	// which then stays as detected; a match that partly overlaps other
+	// findings is merged with them into one DENY_LIST span covering all of
+	// them. Adding a term therefore never redacts less. Same limits as
+	// allow_list, plus at most 100000 matches per request; more is
+	// rejected with InvalidArgument (HTTP 400).
 	DenyList []string `protobuf:"bytes,7,rep,name=deny_list,json=denyList,proto3" json:"deny_list,omitempty"`
 }
 

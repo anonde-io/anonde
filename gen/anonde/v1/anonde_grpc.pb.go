@@ -97,11 +97,16 @@ type ServiceClient interface {
 	// AnalyzeContent runs detection only: it returns the PII findings for
 	// the submitted content and anonymizes nothing. It never reads or writes
 	// the vault or the anonymization store and never mints tokens, so it
-	// needs no tenant_id. Findings use the same document-relative byte
-	// offsets as CreateAnonymization (see Finding), and adjacent same-type
-	// spans are merged exactly as CreateAnonymization merges them, so the
-	// two endpoints report the same findings for the same input and
-	// options.
+	// needs no tenant_id. The analyzer runs exactly as it does for
+	// CreateAnonymization (same segmenting, sanitising, deny_list merge and
+	// adjacent same-type merge), so both endpoints detect the same spans.
+	//
+	// Offsets are byte offsets into the submitted content and, unlike the
+	// general caveat on Finding, they are EXACT: they are mapped back
+	// through JSON string escapes, ANSI escape sequences, UTF-8 repair and
+	// the per-line split. A span that starts or ends inside an escape is
+	// widened to cover the whole escape, so slicing the submitted content
+	// by [start, end) always covers the detected text.
 	//
 	// REST: POST /v1/analyses
 	AnalyzeContent(ctx context.Context, in *AnalyzeContentRequest, opts ...grpc.CallOption) (*AnalyzeContentResponse, error)
@@ -328,11 +333,16 @@ type ServiceServer interface {
 	// AnalyzeContent runs detection only: it returns the PII findings for
 	// the submitted content and anonymizes nothing. It never reads or writes
 	// the vault or the anonymization store and never mints tokens, so it
-	// needs no tenant_id. Findings use the same document-relative byte
-	// offsets as CreateAnonymization (see Finding), and adjacent same-type
-	// spans are merged exactly as CreateAnonymization merges them, so the
-	// two endpoints report the same findings for the same input and
-	// options.
+	// needs no tenant_id. The analyzer runs exactly as it does for
+	// CreateAnonymization (same segmenting, sanitising, deny_list merge and
+	// adjacent same-type merge), so both endpoints detect the same spans.
+	//
+	// Offsets are byte offsets into the submitted content and, unlike the
+	// general caveat on Finding, they are EXACT: they are mapped back
+	// through JSON string escapes, ANSI escape sequences, UTF-8 repair and
+	// the per-line split. A span that starts or ends inside an escape is
+	// widened to cover the whole escape, so slicing the submitted content
+	// by [start, end) always covers the detected text.
 	//
 	// REST: POST /v1/analyses
 	AnalyzeContent(context.Context, *AnalyzeContentRequest) (*AnalyzeContentResponse, error)

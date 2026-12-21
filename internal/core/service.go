@@ -271,7 +271,7 @@ func (s *Service) Synthesize(ctx context.Context, req SynthesizeRequest) (_ *Syn
 		return nil, err
 	}
 
-	analysisCfg := s.analysisConfigFor(analyzerOverrides{
+	analysisCfg, deny := s.analysisConfigFor(analyzerOverrides{
 		Language:       req.Language,
 		Entities:       req.Entities,
 		ScoreThreshold: req.ScoreThreshold,
@@ -298,11 +298,8 @@ func (s *Service) Synthesize(ctx context.Context, req SynthesizeRequest) (_ *Syn
 		if strings.TrimSpace(input) == "" {
 			return input, nil
 		}
-		if err := content.CheckDenyListPlacement(input, analysisCfg.DenyList); err != nil {
-			return "", err
-		}
 		anlStart := time.Now()
-		findings, err := s.analyzer.Analyze(ctx, input, analysisCfg)
+		findings, err := content.AnalyzeWithDenyList(ctx, s.analyzer, input, analysisCfg, deny)
 		span.AnalyzeDuration(s.versionInfo.AnalyzerBackend, time.Since(anlStart).Seconds())
 		if err != nil {
 			return "", fmt.Errorf("analyze: %w", err)
@@ -421,7 +418,7 @@ func (s *Service) Ingest(ctx context.Context, req IngestRequest) (_ *IngestRespo
 		}
 	}()
 
-	analysisCfg := s.analysisConfigFor(analyzerOverrides{
+	analysisCfg, deny := s.analysisConfigFor(analyzerOverrides{
 		Language:       req.Language,
 		Entities:       req.Entities,
 		ScoreThreshold: req.ScoreThreshold,
@@ -446,11 +443,8 @@ func (s *Service) Ingest(ctx context.Context, req IngestRequest) (_ *IngestRespo
 		if strings.TrimSpace(input) == "" {
 			return input, nil, nil
 		}
-		if err := content.CheckDenyListPlacement(input, analysisCfg.DenyList); err != nil {
-			return "", nil, err
-		}
 		anlStart := time.Now()
-		localFindings, err := s.analyzer.Analyze(ctx, input, analysisCfg)
+		localFindings, err := content.AnalyzeWithDenyList(ctx, s.analyzer, input, analysisCfg, deny)
 		span.AnalyzeDuration(s.versionInfo.AnalyzerBackend, time.Since(anlStart).Seconds())
 		if err != nil {
 			return "", nil, fmt.Errorf("analyze content: %w", err)

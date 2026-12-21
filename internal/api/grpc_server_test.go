@@ -25,6 +25,7 @@ import (
 	"github.com/anonde-io/anonde"
 	anondev1 "github.com/anonde-io/anonde/gen/anonde/v1"
 	"github.com/anonde-io/anonde/gen/anonde/v1/anondev1connect"
+	"github.com/anonde-io/anonde/internal/content"
 	"github.com/anonde-io/anonde/internal/core"
 	"github.com/anonde-io/anonde/internal/metrics"
 	"github.com/anonde-io/anonde/internal/store"
@@ -402,17 +403,112 @@ func TestAnalyzeContent_RejectsBadInput_AllTransports(t *testing.T) {
 		tooMany[i] = fmt.Sprintf("t%d", i)
 	}
 	cases := map[string]*anondev1.AnalyzeContentRequest{
-		"empty content":   {},
-		"pdf format":      {Content: "JVBERi0=", ContentFormat: "pdf"},
-		"allow too many":  {Content: "x", Options: &anondev1.AnalyzerOptions{AllowList: tooMany}},
-		"deny too long":   {Content: "x", Options: &anondev1.AnalyzerOptions{DenyList: []string{strings.Repeat("x", core.MaxListTermBytes+1)}}},
-		"deny case shift": {Content: "STRAẞE STARFLEET", Options: &anondev1.AnalyzerOptions{Language: "de", DenyList: []string{"starfleet"}}},
-		"zero threshold":  {Content: "x", Options: &anondev1.AnalyzerOptions{ScoreThresholdSet: true}},
+		"empty content":  {},
+		"pdf format":     {Content: "JVBERi0=", ContentFormat: "pdf"},
+		"allow too many": {Content: "x", Options: &anondev1.AnalyzerOptions{AllowList: tooMany}},
+		"deny too long":  {Content: "x", Options: &anondev1.AnalyzerOptions{DenyList: []string{strings.Repeat("x", core.MaxListTermBytes+1)}}},
+		"deny hit cap":   {Content: strings.Repeat("a ", content.MaxDenyListHits+1), Options: &anondev1.AnalyzerOptions{DenyList: []string{"a"}}},
+		"zero threshold": {Content: "x", Options: &anondev1.AnalyzerOptions{ScoreThresholdSet: true}},
 	}
 	for _, tr := range env.transports {
 		for name, req := range cases {
 			if _, code := tr.analyze(req); code != "invalid_argument" {
 				t.Fatalf("%s/%s: code %s, want invalid_argument", tr.name(), name, code)
+			}
+		}
+	}
+}
+
+// TestAnalyzeContent_OptionsReachAnalyzer_AllTransports: entities and
+// score_threshold are honoured on the new RPC, and deny hits (score 1.0)
+// are kept regardless of both.
+func TestAnalyzeContent_OptionsReachAnalyzer_AllTransports(t *testing.T) {
+	env := newTransportEnv(t)
+	const doc = "Mail bob@example.com, IBAN DE89 3704 0044 0532 0130 00, Projekt STARFLEET"
+	for _, tr := range env.transports {
+		resp, code := tr.analyze(&anondev1.AnalyzeContentRequest{
+			Content: doc,
+			Options: &anondev1.AnalyzerOptions{Language: "en", Entities: []string{"EMAIL_ADDRESS"}, DenyList: []string{"starfleet"}},
+		})
+		if code != "ok" {
+			t.Fatalf("%s: code %s", tr.name(), code)
+		}
+		got := findingTexts(doc, resp.GetFindings())
+		want := map[string]string{"bob@example.com": "EMAIL_ADDRESS", "STARFLEET": "DENY_LIST"}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: entities filter: findings = %v, want %v", tr.name(), got, want)
+		}
+
+		resp, code = tr.analyze(&anondev1.AnalyzeContentRequest{
+			Content: doc,
+			Options: &anondev1.AnalyzerOptions{Language: "en", ScoreThreshold: 0.9999, ScoreThresholdSet: true, DenyList: []string{"starfleet"}},
+		})
+		if code != "ok" {
+			t.Fatalf("%s: code %s", tr.name(), code)
+		}
+		for _, f := range resp.GetFindings() {
+			if f.GetScore() < 0.9999 {
+				t.Fatalf("%s: score_threshold ignored: %+v", tr.name(), f)
+			}
+		}
+		if findingTexts(doc, resp.GetFindings())["STARFLEET"] != "DENY_LIST" {
+			t.Fatalf("%s: deny hit dropped by score_threshold: %+v", tr.name(), resp.GetFindings())
+		}
+	}
+}
+
+// TestDenyList_NeverShrinksCoverage_AllTransports: a deny term inside a
+// PERSON / URL / postal-code span must not evict that span (it used to:
+// the score-1.0 hit beat the wider finding in conflict resolution).
+func TestDenyList_NeverShrinksCoverage_AllTransports(t *testing.T) {
+	env := newTransportEnv(t)
+	const doc = "Herr Thomas Becker, Hauptstraße 12, 10115 Berlin, https://intranet.example.org/u/tbecker"
+	opts := func(deny ...string) *anondev1.AnalyzerOptions {
+		return &anondev1.AnalyzerOptions{Language: "de", DenyList: deny}
+	}
+	covered := func(fs []*anondev1.Finding) map[int32]bool {
+		out := map[int32]bool{}
+		for _, f := range fs {
+			for i := f.GetStart(); i < f.GetEnd(); i++ {
+				out[i] = true
+			}
+		}
+		return out
+	}
+	for _, tr := range env.transports {
+		base, code := tr.analyze(&anondev1.AnalyzeContentRequest{Content: doc, Options: opts()})
+		if code != "ok" || len(base.GetFindings()) < 3 {
+			t.Fatalf("%s: baseline %v / %s", tr.name(), base.GetFindings(), code)
+		}
+		baseCov := covered(base.GetFindings())
+		for _, term := range []string{"Becker", "Berlin", "example.org", "Hauptstraße"} {
+			an, code := tr.analyze(&anondev1.AnalyzeContentRequest{Content: doc, Options: opts(term)})
+			if code != "ok" {
+				t.Fatalf("%s %q: code %s", tr.name(), term, code)
+			}
+			cov := covered(an.GetFindings())
+			for i := range baseCov {
+				if !cov[i] {
+					t.Fatalf("%s: deny %q lost coverage at byte %d: %v", tr.name(), term, i, an.GetFindings())
+				}
+			}
+			created, code := tr.create(&anondev1.CreateAnonymizationRequest{TenantId: "acme", Content: doc, Options: opts(term)})
+			if code != "ok" {
+				t.Fatalf("%s %q: create code %s", tr.name(), term, code)
+			}
+			for _, f := range base.GetFindings() {
+				if surface := doc[f.GetStart():f.GetEnd()]; strings.Contains(created.GetAnonymizedContent(), surface) {
+					t.Fatalf("%s: deny %q leaked %s %q: %q", tr.name(), term, f.GetEntityType(), surface, created.GetAnonymizedContent())
+				}
+			}
+			synth, code := tr.synthesize(&anondev1.SynthesizeContentRequest{Content: doc, Options: opts(term)})
+			if code != "ok" {
+				t.Fatalf("%s %q: synthesize code %s", tr.name(), term, code)
+			}
+			for _, f := range base.GetFindings() {
+				if surface := doc[f.GetStart():f.GetEnd()]; strings.Contains(synth.GetContent(), surface) {
+					t.Fatalf("%s: synthesize with deny %q leaked %s %q: %q", tr.name(), term, f.GetEntityType(), surface, synth.GetContent())
+				}
 			}
 		}
 	}

@@ -255,10 +255,7 @@ func (p *pdfRedactorImpl) redactText(ctx context.Context, raw []byte, req Redact
 	if cfg.Language == "" {
 		cfg.Language = content.DetectLanguage(extracted)
 	}
-	if err := content.CheckDenyListPlacement(extracted, cfg.DenyList); err != nil {
-		return nil, RedactStats{}, fmt.Errorf("text mode: %w", err)
-	}
-	findings, err := p.defaults.Engine.Analyze(ctx, extracted, cfg)
+	findings, err := content.AnalyzeWithDenyList(ctx, p.defaults.Engine, extracted, cfg, content.NewDenyListMatcher(cfg.DenyList, cfg.AllowList))
 	if err != nil {
 		return nil, RedactStats{}, fmt.Errorf("text mode: analyze: %w", err)
 	}

@@ -12,11 +12,11 @@ import (
 	"github.com/anonde-io/anonde/internal/content"
 )
 
-// Limits on the per-request allow_list / deny_list. The deny list costs
-// one case-insensitive scan of every analyzed segment per entry, so the
-// entry cap bounds that work; at 256 entries a 10 MiB body (the default
-// MAX_CONTENT_BYTES) costs well under a second of scanning. Both lists
-// share the limits so callers have one rule to remember.
+// Limits on the per-request allow_list / deny_list. Each deny entry costs
+// one case-insensitive scan of every analyzed segment, so the entry cap
+// bounds CPU; the number of hits, and with it memory, is capped
+// separately by content.MaxDenyListHits. Both lists share the limits so
+// callers have one rule to remember.
 const (
 	// MaxListEntries is the most entries one allow_list or deny_list may hold.
 	MaxListEntries = 256
@@ -59,13 +59,17 @@ type analyzerOverrides struct {
 	DenyList       []string
 }
 
-// analysisConfigFor builds the AnalysisConfig for one request.
+// analysisConfigFor builds the AnalysisConfig for one request, plus the
+// request's deny-list matcher (nil when it has no deny terms). Deny terms
+// are deliberately NOT put in cfg.DenyList: content.AnalyzeWithDenyList
+// matches them with exact offsets and merges them without shrinking any
+// finding (see internal/content/denylist.go).
 //
 // Language resolution: an explicit request value wins. Otherwise
 // auto-detect from the document's analyzable text, and fall back to the
 // configured default only when detection returns "" (very short or
 // stopword-free input). A zero ScoreThreshold means the service default.
-func (s *Service) analysisConfigFor(o analyzerOverrides, analyzable string) analyzer.AnalysisConfig {
+func (s *Service) analysisConfigFor(o analyzerOverrides, analyzable string) (analyzer.AnalysisConfig, *content.DenyListMatcher) {
 	lang := o.Language
 	if lang == "" {
 		lang = content.DetectLanguage(analyzable)
@@ -80,19 +84,26 @@ func (s *Service) analysisConfigFor(o analyzerOverrides, analyzable string) anal
 		Entities:        o.Entities,
 		DisableNER:      o.DisableNER,
 		AllowList:       o.AllowList,
-		DenyList:        o.DenyList,
 	}
 	if o.ScoreThreshold == 0 {
 		cfg.ScoreThreshold = s.defaultScore
 	}
-	return cfg
+	return cfg, content.NewDenyListMatcher(o.DenyList, o.AllowList)
 }
 
-// Analyze runs detection only. It returns the findings Ingest would
-// tokenize for the same content and options (same segmenting, same
-// sanitizing, same adjacent same-type merge, same document-relative
-// offsets) but never reads or writes the vault or the store and never
-// mints a token.
+// Analyze runs detection only. The analyzer sees exactly what Ingest
+// would hand it for the same content and options (same segmenting, same
+// ANSI strip and UTF-8 repair, same deny-list merge, same adjacent
+// same-type merge), so the spans are the ones Ingest tokenizes. It never
+// reads or writes the vault or the store and never mints a token.
+//
+// Unlike Ingest, whose offsets are approximate past a JSON escape or an
+// ANSI sequence (see the Finding message), Analyze maps every span back
+// to EXACT byte offsets in req.Content: through the ANSI strip, the UTF-8
+// repair, JSON string unescaping and the per-line split. A span that
+// starts or ends inside an escape is widened to cover all of it, never
+// narrowed, so slicing req.Content by the returned offsets always covers
+// the detected text.
 func (s *Service) Analyze(ctx context.Context, req AnalyzeRequest) (_ *AnalyzeResponse, err error) {
 	span := s.metrics.Request("analyze")
 	span.BytesIn(len(req.Content))
@@ -117,7 +128,7 @@ func (s *Service) Analyze(ctx context.Context, req AnalyzeRequest) (_ *AnalyzeRe
 		format = content.ResolveAutoFormat(req.Content)
 	}
 
-	cfg := s.analysisConfigFor(analyzerOverrides{
+	cfg, deny := s.analysisConfigFor(analyzerOverrides{
 		Language:       req.Language,
 		Entities:       req.Entities,
 		ScoreThreshold: req.ScoreThreshold,
@@ -127,51 +138,80 @@ func (s *Service) Analyze(ctx context.Context, req AnalyzeRequest) (_ *AnalyzeRe
 	}, req.Content)
 
 	findings := make([]analyzer.RecognizerResult, 0, 16)
-	// analyzeSegment mirrors Ingest's anonymizeText up to (and including)
-	// the adjacent same-type merge, then shifts the segment-local offsets
-	// by base so they are relative to the submitted document.
-	analyzeSegment := func(input string, base int) error {
-		input = content.SanitizeUTF8(content.StripANSI(input))
+	// analyzeValue analyzes one segment (the whole text, a decoded JSON
+	// leaf, or one cleaned log line) the way Ingest's anonymizeText does,
+	// then maps every span through toDoc (segment offsets → req.Content
+	// offsets).
+	analyzeValue := func(value string, toDoc content.OffsetChain) error {
+		stripped, stripMap := content.StripANSIMapped(value)
+		input, repairMap := content.SanitizeUTF8Mapped(stripped)
 		if strings.TrimSpace(input) == "" {
 			return nil
 		}
-		if err := content.CheckDenyListPlacement(input, cfg.DenyList); err != nil {
-			return err
-		}
 		anlStart := time.Now()
-		local, err := s.analyzer.Analyze(ctx, input, cfg)
+		local, err := content.AnalyzeWithDenyList(ctx, s.analyzer, input, cfg, deny)
 		span.AnalyzeDuration(s.versionInfo.AnalyzerBackend, time.Since(anlStart).Seconds())
 		if err != nil {
 			return fmt.Errorf("analyze content: %w", err)
 		}
 		local = anonymizer.MergeAdjacentSameType(local, input)
+		chain := append(content.OffsetChain{repairMap, stripMap}, toDoc...)
 		for _, f := range local {
-			f.Start += base
-			f.End += base
+			f.Start, f.End = chain.Span(f.Start, f.End)
 			findings = append(findings, f)
 		}
 		return nil
 	}
-	// The Transform* walkers are reused for their segmenting and offset
-	// bookkeeping; returning each segment unchanged keeps them read-only.
-	segmentFn := func(value string, base int) (string, error) {
-		return value, analyzeSegment(value, base)
-	}
-	jsonDocFn := func(line string, lineBase int) (string, error) {
-		return content.TransformJSONStringLeavesAt(line, func(value string, leafBase int) (string, error) {
-			return segmentFn(value, lineBase+leafBase)
+	// jsonLeaves analyzes every string leaf of doc, a JSON document whose
+	// own offsets map to req.Content through docChain.
+	jsonLeaves := func(doc string, docChain content.OffsetChain) error {
+		_, err := content.TransformJSONStringLeavesAt(doc, func(value string, leafBase int) (string, error) {
+			decoded, leafMap, err := content.DecodeJSONStringMapped(doc, leafBase)
+			if err != nil || decoded != value {
+				return "", fmt.Errorf("analyze content: cannot map offsets of JSON string at byte %d", leafBase)
+			}
+			return value, analyzeValue(value, append(content.OffsetChain{leafMap}, docChain...))
 		})
+		return err
+	}
+	// lineChain recovers the raw line TransformLinesAt cleaned and returns
+	// the map from the cleaned line back to req.Content.
+	lineChain := func(cleaned string, lineStart int) (content.OffsetChain, error) {
+		raw := req.Content[lineStart:]
+		if nl := strings.IndexByte(raw, '\n'); nl >= 0 {
+			raw = raw[:nl]
+		}
+		stripped, stripMap := content.StripANSIMapped(raw)
+		repaired, repairMap := content.SanitizeUTF8Mapped(stripped)
+		if repaired != cleaned {
+			return nil, fmt.Errorf("analyze content: cannot map offsets of the line at byte %d", lineStart)
+		}
+		return content.OffsetChain{repairMap, stripMap, content.ShiftMap(lineStart)}, nil
+	}
+	textLine := func(line string, lineStart int) (string, error) {
+		toDoc, err := lineChain(line, lineStart)
+		if err != nil {
+			return "", err
+		}
+		return line, analyzeValue(line, toDoc)
+	}
+	jsonLine := func(line string, lineStart int) (string, error) {
+		toDoc, err := lineChain(line, lineStart)
+		if err != nil {
+			return "", err
+		}
+		return line, jsonLeaves(line, toDoc)
 	}
 
 	switch format {
 	case content.FormatText:
-		err = analyzeSegment(req.Content, 0)
+		err = analyzeValue(req.Content, nil)
 	case content.FormatJSON:
-		_, err = content.TransformJSONStringLeavesAt(req.Content, segmentFn)
+		err = jsonLeaves(req.Content, nil)
 	case content.FormatNDJSON:
-		_, err = content.TransformLinesAt(req.Content, true, jsonDocFn, segmentFn)
+		_, err = content.TransformLinesAt(req.Content, true, jsonLine, textLine)
 	case content.FormatLogs:
-		_, err = content.TransformLinesAt(req.Content, false, jsonDocFn, segmentFn)
+		_, err = content.TransformLinesAt(req.Content, false, jsonLine, textLine)
 	default:
 		return nil, fmt.Errorf("unsupported content_format %q", req.ContentFormat)
 	}

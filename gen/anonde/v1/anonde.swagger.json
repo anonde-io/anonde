@@ -19,8 +19,8 @@
   "paths": {
     "/v1/analyses": {
       "post": {
-        "summary": "AnalyzeContent runs detection only: it returns the PII findings for\nthe submitted content and anonymizes nothing. It never reads or writes\nthe vault or the anonymization store and never mints tokens, so it\nneeds no tenant_id. Findings use the same document-relative byte\noffsets as CreateAnonymization (see Finding), and adjacent same-type\nspans are merged exactly as CreateAnonymization merges them, so the\ntwo endpoints report the same findings for the same input and\noptions.",
-        "description": "REST: POST /v1/analyses",
+        "summary": "AnalyzeContent runs detection only: it returns the PII findings for\nthe submitted content and anonymizes nothing. It never reads or writes\nthe vault or the anonymization store and never mints tokens, so it\nneeds no tenant_id. The analyzer runs exactly as it does for\nCreateAnonymization (same segmenting, sanitising, deny_list merge and\nadjacent same-type merge), so both endpoints detect the same spans.",
+        "description": "Offsets are byte offsets into the submitted content and, unlike the\ngeneral caveat on Finding, they are EXACT: they are mapped back\nthrough JSON string escapes, ANSI escape sequences, UTF-8 repair and\nthe per-line split. A span that starts or ends inside an escape is\nwidened to cover the whole escape, so slicing the submitted content\nby [start, end) always covers the detected text.\n\nREST: POST /v1/analyses",
         "operationId": "Service_AnalyzeContent",
         "responses": {
           "200": {
@@ -654,7 +654,7 @@
           "items": {
             "type": "string"
           },
-          "description": "deny_list forces a finding for every case-insensitive occurrence of\neach value, even where no recognizer fires. Matches are reported as\nentity_type DENY_LIST, score 1.0, recognizer DenyListScanner, and\nare anonymized like any other finding. Blank entries are ignored.\nSame limits as allow_list."
+          "description": "deny_list forces a finding for every occurrence of each value, even\nwhere no recognizer fires. Matching is case-insensitive and by\nsubstring (no word boundary: \"ann\" also hits \"Hannover\", so use\ndistinctive terms), overlapping occurrences included, and sees\nthrough ANSI escape sequences. Blank and duplicate entries are\nignored. A match is reported as entity_type DENY_LIST, score 1.0,\nrecognizer DenyListScanner, unless it lies inside another finding,\nwhich then stays as detected; a match that partly overlaps other\nfindings is merged with them into one DENY_LIST span covering all of\nthem. Adding a term therefore never redacts less. Same limits as\nallow_list, plus at most 100000 matches per request; more is\nrejected with InvalidArgument (HTTP 400)."
         }
       },
       "description": "AnalyzerOptions are optional overrides for the analyzer pipeline.\nEmpty values fall back to service defaults."

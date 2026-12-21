@@ -2,9 +2,9 @@ package core
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -306,48 +306,179 @@ func TestTermListLimits(t *testing.T) {
 	}
 }
 
-// TestDenyList_FailsClosedOnCaseFoldShift is the leak guard: the analyzer's
-// deny_list offsets shift after "ẞ" / "İ", which would redact " STARFLEE"
-// and leak the final "T". Every text path must refuse instead, and Ingest
-// must leave nothing behind in the vault.
-func TestDenyList_FailsClosedOnCaseFoldShift(t *testing.T) {
+// TestDenyList_ExactAfterCaseFoldShiftAndANSI: the analyzer's own deny
+// scan reports " STARFLEE" after "ẞ" (leaking the final "T") and misses a
+// term split by a nested ANSI escape. The request deny_list must cover the
+// exact term on every path.
+func TestDenyList_ExactAfterCaseFoldShiftAndANSI(t *testing.T) {
 	ctx := context.Background()
-	const doc = "STRAẞE: Projekt STARFLEET startet"
+	svc := newListsTestService()
 	deny := []string{"starfleet"}
+	tokenRE := regexp.MustCompile(`<DENY_LIST_[^>]+>`)
 
+	const doc = "STRAẞE: Projekt STARFLEET startet"
+	ing, err := svc.Ingest(ctx, IngestRequest{TenantID: "t", ID: "sharp", Content: doc, Language: "de", DenyList: deny})
+	if err != nil {
+		t.Fatalf("Ingest: %v", err)
+	}
+	if got := tokenRE.ReplaceAllString(ing.AnonymizedContent, "<X>"); got != "STRAẞE: Projekt <X> startet" {
+		t.Fatalf("Ingest anonymized = %q", ing.AnonymizedContent)
+	}
+	rev, err := svc.Reveal(ctx, RevealRequest{TenantID: "t", ID: "sharp", Actor: "a", Purpose: "p", Content: ing.AnonymizedContent})
+	if err != nil || rev.DeanonymizedContent != doc {
+		t.Fatalf("Reveal = %q, %v", rev.DeanonymizedContent, err)
+	}
+	syn, err := svc.Synthesize(ctx, SynthesizeRequest{Content: doc, Language: "de", DenyList: deny})
+	if err != nil {
+		t.Fatalf("Synthesize: %v", err)
+	}
+	if !strings.HasPrefix(syn.Content, "STRAẞE: Projekt ") || !strings.HasSuffix(syn.Content, " startet") || strings.Contains(syn.Content, "STARFLEET") {
+		t.Fatalf("Synthesize = %q", syn.Content)
+	}
+	an, err := svc.Analyze(ctx, AnalyzeRequest{Content: doc, Language: "de", DenyList: deny})
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	if !hasSpan(doc, an.Findings, "DENY_LIST", "STARFLEET") {
+		t.Fatalf("Analyze findings = %+v", an.Findings)
+	}
+
+	const nested = "STRAẞE STAR\x1b[\x1b[1m1mFLEET end"
+	ing, err = svc.Ingest(ctx, IngestRequest{TenantID: "t", Content: nested, Language: "de", DenyList: deny})
+	if err != nil {
+		t.Fatalf("Ingest(nested ansi): %v", err)
+	}
+	if out := ing.AnonymizedContent; strings.Contains(out, "STAR") || strings.Contains(out, "FLEET") || !strings.HasSuffix(out, " end") {
+		t.Fatalf("Ingest(nested ansi) anonymized = %q", out)
+	}
+	an, err = svc.Analyze(ctx, AnalyzeRequest{Content: nested, Language: "de", DenyList: deny})
+	if err != nil {
+		t.Fatalf("Analyze(nested ansi): %v", err)
+	}
+	if !hasSpan(nested, an.Findings, "DENY_LIST", "STAR\x1b[\x1b[1m1mFLEET") {
+		t.Fatalf("Analyze(nested ansi) findings = %+v", an.Findings)
+	}
+}
+
+func hasSpan(doc string, fs []analyzer.RecognizerResult, typ, surface string) bool {
+	for _, f := range fs {
+		if f.EntityType == typ && f.Start >= 0 && f.End <= len(doc) && doc[f.Start:f.End] == surface {
+			return true
+		}
+	}
+	return false
+}
+
+func coveredBytes(fs []analyzer.RecognizerResult) map[int]bool {
+	out := map[int]bool{}
+	for _, f := range fs {
+		for i := f.Start; i < f.End; i++ {
+			out[i] = true
+		}
+	}
+	return out
+}
+
+// TestDenyList_NeverShrinksCoverage is the regression for deny terms
+// evicting wider findings: the analyzer's RemoveConflicts drops a
+// lower-scored PERSON / URL / address span whole when a score-1.0 deny hit
+// sits inside it. Adding any deny term must only ever ADD coverage.
+func TestDenyList_NeverShrinksCoverage(t *testing.T) {
+	ctx := context.Background()
+	svc := newListsTestService()
+	const doc = "Herr Thomas Becker, Hauptstraße 12, 10115 Berlin, https://intranet.example.org/u/tbecker"
+	base, err := svc.Analyze(ctx, AnalyzeRequest{Content: doc, Language: "de"})
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	if len(base.Findings) < 3 {
+		t.Fatalf("baseline found too little to test eviction: %+v", base.Findings)
+	}
+	baseCov := coveredBytes(base.Findings)
+	for _, term := range []string{"Becker", "Berlin", "example.org", "Hauptstraße", "Thomas Becker, Haupt", "12, 10115"} {
+		an, err := svc.Analyze(ctx, AnalyzeRequest{Content: doc, Language: "de", DenyList: []string{term}})
+		if err != nil {
+			t.Fatalf("%q: Analyze: %v", term, err)
+		}
+		cov := coveredBytes(an.Findings)
+		for i := range baseCov {
+			if !cov[i] {
+				t.Fatalf("deny %q lost coverage of byte %d (%q); findings %+v", term, i, doc[i:], an.Findings)
+			}
+		}
+		at := strings.Index(doc, term)
+		for i := at; i < at+len(term); i++ {
+			if !cov[i] {
+				t.Fatalf("deny %q does not cover its own term at byte %d", term, i)
+			}
+		}
+		ing, err := svc.Ingest(ctx, IngestRequest{TenantID: "t", Content: doc, Language: "de", DenyList: []string{term}})
+		if err != nil {
+			t.Fatalf("%q: Ingest: %v", term, err)
+		}
+		for _, f := range base.Findings {
+			if surface := doc[f.Start:f.End]; strings.Contains(ing.AnonymizedContent, surface) {
+				t.Fatalf("deny %q: %s %q leaked: %q", term, f.EntityType, surface, ing.AnonymizedContent)
+			}
+		}
+	}
+}
+
+// TestIngest_DenyHitCapRollsBack: a request whose deny_list matches more
+// than content.MaxDenyListHits times fails, and the tokens its earlier JSON
+// leaves minted are rolled back.
+func TestIngest_DenyHitCapRollsBack(t *testing.T) {
 	vault := newTestVault()
 	svc := NewService(anonde.DefaultAnalyzerEngine(), anonde.DefaultAnonymizerEngine(), vault, newTestStore(), allowAllPolicy{}, metrics.NewNoop())
-
-	_, err := svc.Ingest(ctx, IngestRequest{TenantID: "t", Content: doc, Language: "de", DenyList: deny})
-	if !errors.Is(err, content.ErrDenyListUnplaceable) {
-		t.Fatalf("Ingest err = %v, want ErrDenyListUnplaceable", err)
-	}
-	// A JSON doc whose first leaf mints a token before the second leaf
-	// trips the guard: the rollback must delete that token.
-	_, err = svc.Ingest(ctx, IngestRequest{
-		TenantID: "t", ContentFormat: "json", Language: "de", DenyList: deny,
-		Content: `{"a":"alice@example.com","b":"` + doc + `"}`,
-	})
-	if !errors.Is(err, content.ErrDenyListUnplaceable) {
-		t.Fatalf("Ingest(json) err = %v, want ErrDenyListUnplaceable", err)
+	doc := `{"a":"alice@example.com","b":"` + strings.Repeat("a", content.MaxDenyListHits+1) + `"}`
+	_, err := svc.Ingest(context.Background(), IngestRequest{TenantID: "t", ContentFormat: "json", Language: "en", Content: doc, DenyList: []string{"a"}})
+	if !errors.Is(err, content.ErrDenyListTooManyHits) {
+		t.Fatalf("err = %v, want ErrDenyListTooManyHits", err)
 	}
 	if left := vaultKeySet(vault); len(left) != 0 {
 		t.Fatalf("failed ingest left %d vault entries behind: %v", len(left), left)
 	}
-	if _, err := svc.Synthesize(ctx, SynthesizeRequest{Content: doc, Language: "de", DenyList: deny}); !errors.Is(err, content.ErrDenyListUnplaceable) {
-		t.Fatalf("Synthesize err = %v, want ErrDenyListUnplaceable", err)
+	if _, err := svc.Analyze(context.Background(), AnalyzeRequest{Content: strings.Repeat("a ", content.MaxDenyListHits+1), DenyList: []string{"a", "A"}}); !errors.Is(err, content.ErrDenyListTooManyHits) {
+		t.Fatalf("Analyze err = %v, want ErrDenyListTooManyHits", err)
 	}
-	if _, err := svc.Analyze(ctx, AnalyzeRequest{Content: doc, Language: "de", DenyList: deny}); !errors.Is(err, content.ErrDenyListUnplaceable) {
-		t.Fatalf("Analyze err = %v, want ErrDenyListUnplaceable", err)
-	}
+}
 
-	// The same text without a deny_list hit is unaffected.
-	resp, err := svc.Ingest(ctx, IngestRequest{TenantID: "t", Content: doc, Language: "de", DenyList: []string{"enterprise"}})
-	if err != nil {
-		t.Fatalf("Ingest without a deny_list hit: %v", err)
+// TestAnalyze_ExactOffsets: every span Analyze returns slices the
+// SUBMITTED content exactly, through JSON escapes, surrogate pairs, ANSI
+// sequences, multibyte text and per-line splitting. A span covering an
+// escape covers the whole escape.
+func TestAnalyze_ExactOffsets(t *testing.T) {
+	svc := newListsTestService()
+	cases := []struct {
+		format, doc string
+		want        []string
+	}{
+		{"json", `{"msg":"caf\u00e9 \"x\" contact alice@example.com now"}`, []string{"alice@example.com"}},
+		{"json", `{"m":"alice\u0040example.com"}`, []string{`alice\u0040example.com`}},
+		{"json", `{"m":"\ud83d\ude00 \ud800 alice@example.com","n":["\t bob@example.com"]}`, []string{"alice@example.com", "bob@example.com"}},
+		{"text", "\x1b[31mERROR\x1b[0m contact alice@example.com now", []string{"alice@example.com"}},
+		{"text", "Müller 漢字 😀 alice@example.com", []string{"alice@example.com"}},
+		{"text", "mail ali\x1b[1mce@example.com", []string{"ali\x1b[1mce@example.com"}},
+		{"logs", "\x1b[32mINFO\x1b[0m mail alice@example.com\n" + `{"m":"\u00e9 bob@example.com"}` + "\n", []string{"alice@example.com", "bob@example.com"}},
+		{"ndjson", `{"a":"\u00e9\u00e9 x"}` + "\n" + `{"b":"\"q\" bob@example.com"}` + "\n", []string{"bob@example.com"}},
 	}
-	if resp.AnonymizedContent == "" {
-		t.Fatal("empty anonymized content")
+	for _, tc := range cases {
+		resp, err := svc.Analyze(context.Background(), AnalyzeRequest{Content: tc.doc, ContentFormat: tc.format, Language: "en"})
+		if err != nil {
+			t.Fatalf("%s %q: %v", tc.format, tc.doc, err)
+		}
+		var got []string
+		for _, f := range resp.Findings {
+			if f.Start < 0 || f.End > len(tc.doc) || f.Start >= f.End {
+				t.Fatalf("%s %q: span [%d,%d) out of bounds", tc.format, tc.doc, f.Start, f.End)
+			}
+			if f.EntityType == "EMAIL_ADDRESS" {
+				got = append(got, tc.doc[f.Start:f.End])
+			}
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("%s %q: email spans = %q, want %q", tc.format, tc.doc, got, tc.want)
+		}
 	}
 }
 
@@ -409,24 +540,18 @@ func TestPDFTextMode_AllowAndDenyLists(t *testing.T) {
 		t.Fatalf("EMAIL_ADDRESS count = %d, want 1: only bob@, fixture@ is allow-listed (stats %+v)", stats.ByType["EMAIL_ADDRESS"], stats.ByType)
 	}
 
-	// The guard must also sit on the text-mode path. Whether "ẞ" survives
-	// depends on the PDF font (the Latin-1 fallback transliterates it), so
-	// assert on what extraction actually yields.
-	shifted, err := content.RenderTextAsPDF("STRAẞE STARFLEET")
+	// A deny term inside a wider finding must not evict it in text mode
+	// either: "example" sits inside both e-mails, which stay EMAIL_ADDRESS.
+	_, stats, err = red.Redact(context.Background(), pdf, RedactOptions{
+		Mode:       "text",
+		DisableNER: true,
+		DenyList:   []string{"example"},
+	})
 	if err != nil {
-		t.Fatalf("render pdf: %v", err)
+		t.Fatalf("Redact: %v", err)
 	}
-	extracted, err := content.ExtractAnalyzable(context.Background(), base64.StdEncoding.EncodeToString(shifted), content.FormatPDF)
-	if err != nil {
-		t.Fatalf("extract: %v", err)
-	}
-	_, _, err = red.Redact(context.Background(), shifted, RedactOptions{Mode: "text", DisableNER: true, DenyList: []string{"starfleet"}})
-	if strings.Contains(extracted, "ẞ") {
-		if !errors.Is(err, content.ErrDenyListUnplaceable) {
-			t.Fatalf("text mode with ẞ: err = %v, want ErrDenyListUnplaceable", err)
-		}
-	} else if err != nil {
-		t.Fatalf("text mode without ẞ in the extracted text (%q): %v", extracted, err)
+	if stats.ByType["EMAIL_ADDRESS"] != 2 || stats.ByType["DENY_LIST"] != 0 {
+		t.Fatalf("deny term inside e-mails: stats %+v, want 2 EMAIL_ADDRESS and no DENY_LIST", stats.ByType)
 	}
 }
 
