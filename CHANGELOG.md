@@ -55,6 +55,17 @@ community-maintained project at `data-privacy-stack/presidio`.
   `==`.** The new `Salt []byte` field makes the struct incomparable, so
   code that compares two `Hash` values (or uses one as a map key) no
   longer compiles. Compare pointers or fields instead.
+- **Go library: `recognizers.NewEmailRecognizer()` returns
+  `*recognizers.EmailRecognizer`**, not `*recognizers.PatternRecognizer`.
+  The new type embeds `*PatternRecognizer` and has the same methods, so
+  code that only calls them, or adds the recognizer to a registry, is
+  unaffected; code that declares a `*PatternRecognizer` variable or
+  field for it no longer compiles.
+- **Go library: `DefaultAnalyzerEngine()` now reports `UUID` and
+  `GEO_COORDINATES` findings,** and the anonymizer applies whatever
+  operator your map gives them. The server keeps UUIDs in the text by
+  default; to do the same, see
+  [`docs/OPERATORS.md`](docs/OPERATORS.md#uuids-are-detect-only-on-the-server).
 - **Go library: `gopkg.in/yaml.v3` is now a direct dependency** of the
   module, through the new `config` package.
 
@@ -90,7 +101,8 @@ community-maintained project at `data-privacy-stack/presidio`.
   term on both lists is not redacted. On `/v1/anonymizations`,
   `/v1/synthesize` and `/v1/analyses`, and as repeated query parameters
   on `POST /v1/anonymizations/pdf`. At most 256 entries of at most 256
-  bytes per list and 100,000 deny matches per request; more is a 400.
+  bytes per list and 100,000 deny-list findings per request
+  (overlapping occurrences of a term count once); more is a 400.
 - **Recognizer config file: `ANONDE_RECOGNIZERS_CONFIG`.** A YAML file
   (`version: 1`) adds custom regex and deny-list recognizers, with
   context words and per-language scope, and turns built-in recognizers
@@ -131,17 +143,30 @@ community-maintained project at `data-privacy-stack/presidio`.
   `GEO_COORDINATES` (decimal, hemisphere, degrees-minutes-seconds,
   `geo:` URIs and keyed lat/lon; a bare decimal pair needs a context
   word). Both score `0.30`, the server's default threshold, and never
-  displace another finding. The server reports UUIDs but keeps them in
-  the text by default (`Keep`), so logs full of request IDs do not fill
-  the vault.
+  displace another finding. UUIDs are detect-only on
+  `POST /v1/anonymizations`, `POST /v1/synthesize` and the
+  OpenAI-compatible proxy (`POST /v1/chat/completions`): they are found
+  but stay in the text, with no token and no vault entry, so logs full
+  of request IDs do not fill the vault. On the first two, naming `UUID`
+  in the request's `entities`, next to the other types to redact,
+  tokenizes them (on `/v1/synthesize`, replaces them with fakes), and a
+  request `deny_list` term inside a UUID redacts that UUID only; the
+  proxy has no such option and forwards UUIDs verbatim. The PDF endpoint
+  redacts UUIDs, `/presidio/anonymize` applies the operators the caller
+  sends, and `/v1/analyses` and `/presidio/analyze` report them. See
+  `docs/OPERATORS.md`.
 - **Text normalization before detection.** Zero-width characters
   (U+200B, U+2060, U+FEFF, the soft hyphen, …) are removed and full-width
   letters, digits and identifier symbols folded to ASCII, so an e-mail
   split by an invisible character or an IBAN typed with a full-width
   input method is detected. Findings keep offsets into the original
   text, and a second pass on the original text guarantees normalization
-  only adds coverage. Turn it off with `ANONDE_TEXT_NORMALIZATION=off`
-  (server) or `AnalysisConfig.DisableTextNormalization` (Go).
+  only adds coverage. On the server it covers `/v1/anonymizations`,
+  `/v1/synthesize`, `/v1/analyses`, the PDF endpoint, the
+  OpenAI-compatible proxy and `/presidio/analyze`; `ANONDE_TEXT_NORMALIZATION=off` turns it off for
+  all of them at once (there is no per-request switch). In Go, set
+  `AnalysisConfig.DisableTextNormalization`. `anonde-scan` always
+  normalizes.
 - **Salted hash operator.** `operators.Hash` gains `Salt`: the digest is
   `hex(H(text || salt))`, the same as Presidio's hash operator with a
   caller-supplied salt. A nil salt keeps the old output byte for byte; a
@@ -152,13 +177,28 @@ community-maintained project at `data-privacy-stack/presidio`.
 - **`anonde-scan`, a PII scanner for files and CI.** Scans files,
   directories or standard input offline with the patterns engine and
   fails the run on findings. Output as text, JSON, GitHub annotations or
-  SARIF; exit codes `0` clean, `1` findings, `2` bad arguments, `3`
-  incomplete scan. `--config` loads a recognizer config file. Build with
-  `make build-scan`. See `docs/CLI.md`.
+  SARIF; exit codes `0` clean, `1` findings, `2` bad arguments or a
+  missing or invalid `--config` file, `3` incomplete scan. `--config` loads a
+  recognizer config file in the server's format, and its custom entity
+  types work with `--entities` and `--list-entities`.
+  `make build-scan` builds it to `bin/anonde-scan` with
+  `CGO_ENABLED=0`. See `docs/CLI.md`.
 - **Helm chart** in `deploy/helm/anonde` for either image, with a
   memory plan derived from the concurrency cap, body cap and pool size,
   probes, optional bbolt persistence, a metrics Service and
-  `recognizersConfig`. `make helm-lint` lints and renders it.
+  `recognizersConfig`. `make helm-lint` lints and renders it with its
+  defaults and every `ci/*.yaml` values file, and checks that four value
+  sets the chart must refuse fail with their own error; without `helm`
+  installed it prints that it skipped and exits 0.
+- **Metrics.** The gauge `anonde_config_recognizers` reports how many
+  recognizers the `ANONDE_RECOGNIZERS_CONFIG` file added (0 without
+  one); `anonde_custom_recognizers` still reports the size of the whole
+  recognizer registry. The `operation` label gains `analyze`,
+  `list_entities`, `presidio_analyze`, `presidio_anonymize` and
+  `presidio_deanonymize`. Findings of `/presidio/analyze` ad-hoc
+  recognizers are recorded as entity type `CUSTOM`, recognizer
+  `PresidioAdHocRecognizer`, so a request cannot create new label
+  values.
 
 ### Changed
 
@@ -168,26 +208,73 @@ community-maintained project at `data-privacy-stack/presidio`.
   the loser's type and score, instead of being dropped with it. A custom
   or high-scoring finding inside a URL, a name or an address no longer
   leaves the rest of that span in clear. Results can therefore hold
-  several findings where one wider finding used to be. Ties between
-  overlapping findings are now broken by a fixed order (start, score,
-  length, validated recognizer, entity type, recognizer name), so the
-  same input always gives the same labels.
+  several findings where one wider finding used to be. A leftover part
+  with no letter or digit (a lone space, line break or `.`) is not
+  reported, so it is not replaced by a token of its own, and a line
+  break left between two findings of different types stays in the
+  text. (Two findings of the same type that only white space separates,
+  line breaks included, are still joined into one token, as before.)
+  Ties between overlapping findings are now broken by
+  a fixed order (start, score, length, validated recognizer, entity
+  type, recognizer name), so the same input always gives the same
+  labels. The engine, `anonymizer.Anonymize`, `anonde-scan` and
+  `/presidio/analyze` all resolve overlaps this way; where
+  `/presidio/analyze` merges a request's ad-hoc results with the
+  engine's, or after its second run without conflict resolution, only a
+  leftover part that is all white space is dropped. Go library:
+  `analyzer.SortResults` is now a stable sort with that order;
+  `RemoveConflicts` has no text, so it returns every leftover part,
+  and the new `RemoveConflictsInText` /
+  `RemoveConflictsInTextWithCallback(text, …)` drop the parts with no
+  letter or digit.
+- **Go library: `AnalysisConfig.DenyList` reports overlapping
+  occurrences and joins them.** Every case-insensitive occurrence of a
+  term is covered, overlapping ones included (`aa` in `aaa` used to
+  leave the last `a` in clear), and hits that overlap or touch, of one
+  term or of several, come back as one `DENY_LIST` finding over their
+  union. The hits of one term are joined while the text is scanned, so
+  a periodic term (`aa` in a long run of `a`) takes one entry, not one
+  per hit. There is no hit limit,
+  since a limit would leave the hits past it in clear. The allow list
+  now runs before the deny-list scan: a term that is also on
+  `AnalysisConfig.AllowList` is not searched, so a term on both lists is
+  not redacted, as with the server's request lists, and a deny-list
+  finding is never dropped by the allow list. The server's request
+  `deny_list` keeps its limit: past 100,000 findings, where overlapping
+  occurrences of a term count once, the request is rejected.
 
 ### Fixed
 
 - **Offsets no longer drift after letters whose case forms differ in
-  length.** Text such as `KİMLİK NUMARASI: 12345678950` (Turkish dotted
-  capital `İ`) made the US bank number recognizer panic. A Go-library
+  length.** Some code lower-cased the whole text and then cut it with
+  offsets from the original, which go wrong after a letter such as the
+  Turkish dotted capital `İ` or the capital `ẞ`. Such text could make
+  the US bank number recognizer (`KİMLİK NUMARASI: 12345678950`), the
+  German bare postal code recognizer and the German year and partial
+  date recognizer panic; the engine caught the panic, so that
+  recognizer found nothing in the whole text. A Go-library
   `AnalysisConfig.DenyList` match after a `ẞ` landed a byte early, so the
-  term's last letter stayed in clear. The context-word window was
-  misaligned in such text.
-- **E-mail addresses with non-ASCII letters in the local part are
-  redacted whole.** For `aurélien@…` the finding started after the
-  accented letter, so `auré` stayed in clear.
+  term's last letter stayed in clear. The context-word window around a
+  finding was misaligned in such text, so a context word next to the
+  finding could be missed.
+- **E-mail addresses with non-ASCII letters are redacted whole.** For
+  `aurélien@…` the finding started after the accented letter, so `auré`
+  stayed in clear, and an address with a non-ASCII domain label
+  (`jan@müller.de`) was not found. The e-mail recognizer now also
+  matches internationalised addresses: an RFC 6531 local part of
+  letters, marks and digits of any script (except scripts written
+  without spaces between words, such as Chinese, Japanese kana or Thai,
+  where the letters before an address are the sentence in front of it),
+  a domain of IDNA U-labels,
+  and an ASCII top-level domain. ASCII addresses give the same spans as
+  before.
 - **Labelled German practice and insurance numbers that fail their
-  checksum are still redacted.** A number after `LANR`, `KVNR`, `BSNR`,
-  `RVNR`, `Arztnummer` or `Betriebsstättennummer` is redacted as `ID`
+  checksum are still redacted.** A number of at least seven digits
+  after `LANR`, `KVNR`, `BSNR`, `RVNR`, `Arztnummer` / `Arzt-Nr.` or
+  `Betriebsstättennummer` / `Betriebsstätten-Nr.` is redacted as `ID`
   even when its check digit is wrong.
+- **`make proto` finds `buf` in `$(go env GOPATH)/bin`** without adding
+  that directory to `PATH`, also with the `make` 3.81 that macOS ships.
 - **IBANs written in groups of four are detected.** The IBAN recognizer
   only matched the unspaced form, so the usual printed form
   `DE89 3704 0044 0532 0130 00` was never seen as an IBAN. Other

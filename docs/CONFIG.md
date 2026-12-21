@@ -219,17 +219,18 @@ contains it. The full rules are in
 
 Losing a conflict never un-redacts text. The part of the losing finding
 that the winner does not cover stays a finding, with the loser's type
-and score; only parts without a letter or digit (a lone separator or
-space) are dropped. Two examples:
+and score; only parts without a letter or digit (a lone separator,
+space or line break) are dropped. Two examples:
 
 - `deny_list: [Bluebird]` at the default score `1.0` on the URL
   `https://bluebird.example.org/patients/4711` (a URL finding, score
   `0.6`): `bluebird` is reported under your type, and the rest of the
-  URL stays redacted as `URL`.
+  URL stays redacted as `URL`, in two pieces (`https://` and
+  `.example.org/patients/4711`).
 - A deny list of first names with `supported_entity: PERSON` at `1.0`:
   in "Die Patientin Anna Schulz wurde aufgenommen." `Anna` comes back as
-  your finding and `Schulz` as the rest of the built-in `PERSON`
-  finding.
+  your finding and ` Schulz` (with its leading space) as the rest of the
+  built-in `PERSON` finding.
 
 What a high custom score can change is the label: the shared text is
 reported, and tokenized, under the winner's type, so one wider finding
@@ -244,9 +245,12 @@ Custom recognizers are pattern recognizers: the per-request
 ### Metrics and telemetry
 
 The local Prometheus metrics (`METRICS_BIND`) label custom findings with
-your entity type and recognizer name. The anonymous telemetry heartbeat
-(see [`TELEMETRY.md`](TELEMETRY.md)) counts them under the single type
-`CUSTOM`: your type and recognizer names never leave the host.
+your entity type and recognizer name, and the gauge
+`anonde_config_recognizers` reports how many recognizers the file added
+(0 without a file). The anonymous telemetry heartbeat (see
+[`TELEMETRY.md`](TELEMETRY.md)) counts custom findings under the single
+type `CUSTOM`, even when a custom recognizer emits a built-in type such
+as `PHONE_NUMBER`: your type and recognizer names never leave the host.
 
 ## Turning built-in recognizers off
 

@@ -22,9 +22,10 @@ German is first-class; English / multilingual is second-class but
 supported through the same recognizers + GLiNER NER. Runtime is Go-only
 by constraint — Python is acceptable for benchmarks and dev tooling but
 not in the production hot path. The repo ships two image variants —
-patterns-only (~12 MB) and NER (~770 MB, GLiNER FP32 + libonnxruntime
-baked in; ~530 MB with `GLINER_QUANT=int8`) — that run anywhere Docker
-does.
+patterns-only (~12 MB compressed) and NER (1.19 GB compressed: GLiNER
+FP32, libonnxruntime, tesseract, poppler and the YOLOS signature model
+baked in; measured on the published 0.2.0 linux/arm64 image, see
+`docs/DEPLOYMENT.md`) — that run anywhere Docker does.
 
 ## Persistent memory
 
@@ -45,8 +46,8 @@ state.
 ## Production deployment shape
 
 - Two image variants ship from the repo:
-  - `Dockerfile.anonde` → patterns-only (~12 MB image)
-  - `Dockerfile.anonde-ner` → GLiNER PII baked in (~770 MB image,
+  - `Dockerfile.anonde` → patterns-only (12.4 MB compressed, published 0.2.0)
+  - `Dockerfile.anonde-ner` → GLiNER PII baked in (1.19 GB compressed,
     CGO_ENABLED=1, debian:bookworm-slim runtime, libonnxruntime 1.26.0
     from NuGet with a pinned SHA256 at `/lib/libonnxruntime.so.1`)
 - The NER variant runs `ANALYZER_BACKEND=gliner` with the English-base
@@ -54,8 +55,8 @@ state.
   from the **FP32** ONNX (`onnx/model.onnx`) by default — the bench
   matrix proved INT8 leaks ~6pp more PII overall (Σ ALL 20.7% FP32 vs
   26.6% INT8). Memory-constrained deployments can flip back with
-  `GLINER_QUANT=int8` (saves ~240 MB image at the cost of recall on
-  multilingual legal / clinical text). See
+  `GLINER_QUANT=int8` (at the cost of recall on multilingual legal /
+  clinical text). See
   [`bench_findings_2026_05_13.md`](.claude/memory/bench_findings_2026_05_13.md)
   for the model-selection reasoning (multilingual variant rejected for
   score-calibration brittleness).
@@ -82,7 +83,14 @@ Day-to-day dev targets live in the top-level [`Makefile`](Makefile);
 - `make ci` — what CI runs (`go vet ./...` + `go test ./...`).
 - `make proto` — regenerate `gen/` after editing anything under `proto/`.
   `proto/anonde/v1/anonde.proto` is the single source of truth; never
-  edit `gen/` by hand. `make tools` installs the protoc-gen-* plugins.
+  edit `gen/` by hand. `make tools` installs the protoc-gen-* plugins;
+  `make proto` runs the `buf` in `$(go env GOPATH)/bin`, else the one on
+  `PATH`.
+- `make build-scan` — build `anonde-scan` to `bin/anonde-scan`
+  (`CGO_ENABLED=0`).
+- `make helm-lint` — `helm lint` + `helm template` on the chart (defaults,
+  every `ci/*.yaml`, four must-fail value sets); prints SKIPPED and exits
+  0 when `helm` is not installed.
 - `make run` / `make run-ner` — start the server on `:8081` locally.
 - `make docker-build` / `make docker-run` + `make smoke` — round-trip
   ingest → reveal → delete against the running container.
@@ -91,17 +99,21 @@ The bench harness is a separate world; see "Bench harness" below.
 
 ## Code layout
 
-The full pipeline diagram + the non-obvious conflict-resolution rule
-(NER beats patterns for PERSON/ORG/LOC/AGE/PROFESSION/NRP regardless of
-score) is in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Key entry
-points:
+The full pipeline diagram + the non-obvious conflict-resolution rules
+(a same-type NER finding beats a pattern for
+PERSON/ORG/LOC/AGE/PROFESSION/NRP regardless of score, unless the
+pattern span strictly contains it; the loser's
+uncovered stretches are kept, so coverage never shrinks) are in
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Key entry points:
 
 - [`cmd/anonde/main.go`](cmd/anonde/main.go) — server bootstrap: wires
   analyzer + anonymizer + vault + store via env (`ANALYZER_BACKEND`,
   `WARMUP_ON_START`, `DOWNLOAD_MODELS_ONLY`, TTLs).
 - [`internal/core/service.go`](internal/core/service.go) — transport-agnostic
   orchestration of analyze → anonymize → store. Both the gRPC and REST
-  handlers call into this one service.
+  handlers call into this one service. It holds the server-wide
+  `DefaultScoreThreshold` (0.3) and the detect-only rule for UUIDs
+  (`detectOnlyEntityTypes`, `detectOnlyPolicy`).
 - [`internal/api/`](internal/api/) — three transports on one port: REST
   (grpc-gateway), Connect (Connect/JSON, Connect/Proto, gRPC-Web), and
   native gRPC. Wire JSON is snake_case but camelCase inputs are also

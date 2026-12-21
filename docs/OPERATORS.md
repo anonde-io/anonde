@@ -130,21 +130,62 @@ The request lists match a finding whose text, trimmed of surrounding white
 space, equals a term, ignoring case. A request `deny_list` is the opposite:
 every occurrence of a term becomes a finding of type `DENY_LIST`, matched as
 a case-insensitive substring. A term in both lists is not redacted. Each
-list takes at most 256 entries of at most 256 bytes; a request whose deny
-terms match more than 100,000 times is rejected. Examples are in
+list takes at most 256 entries of at most 256 bytes. A request whose deny
+terms produce more than 100,000 findings is rejected, so no match is ever
+left in clear; overlapping occurrences of a term count once (`aa` in a long
+run of `a` is one finding), occurrences that only touch count separately. Examples are in
 [QUICKSTART.md](QUICKSTART.md#8-allow-and-deny-lists).
+
+The Go library's `analyzer.AnalysisConfig.DenyList` matches the same way
+(every case-insensitive occurrence, overlapping ones included) and reports
+`DENY_LIST` findings at score 1.0. Hits that overlap or touch, of one
+term or of several, come back as one finding over their union, so the
+covered bytes are the same. The hits of one term are joined while the
+text is scanned, so a term's memory grows with its separate spans, not
+with its hits (`aa` in a long run of `a` takes one entry); the spans of
+different terms are joined after every term is scanned. It has no hit limit,
+because a limit would leave the hits past it in clear. The allow list runs
+first: a term that is also on `AnalysisConfig.AllowList` is not searched
+(a term in both lists is not redacted, as on the server), and a deny-list
+finding is never dropped by the allow list.
 
 ## UUIDs are detect-only on the server
 
-The server's default operator for `UUID` findings is `Keep`: a UUID is
-listed in `findings`, but stays in the text verbatim, with no token and no
-vault entry. Logs and JSON payloads often carry thousands of request and
-object IDs, and tokenizing each one would fill the vault with low-value
-entries. To redact UUIDs, call the Go library with your own operator map.
-In the Go library, `DefaultAnalyzerEngine()` now detects UUIDs too, and
-they get whatever operator the map assigns (with `"*": &operators.Replace{}`,
-a UUID becomes `<UUID>`). `DetectOnlyTypes: map[string]bool{"UUID": true}`
-reproduces the server's behaviour.
+On `POST /v1/anonymizations` and `POST /v1/synthesize`, a `UUID` finding
+is listed in `findings` but its text stays verbatim: no token, no fake,
+no vault entry. The OpenAI-compatible proxy, `POST /v1/chat/completions`,
+anonymizes prompts the same way, so it forwards UUIDs to the provider
+verbatim, and it has no request option to change that. Logs and JSON payloads often carry thousands of request
+and object IDs, and tokenizing each one would fill the vault with
+low-value entries.
+
+Two request options of `/v1/anonymizations` and `/v1/synthesize` redact
+UUIDs after all:
+
+- **`entities` names `UUID`** (in any case): every UUID in the request is
+  tokenized on `/v1/anonymizations` and replaced on `/v1/synthesize`, like
+  any other finding. `entities` limits detection to the types it lists,
+  so list every type you want redacted, e.g.
+  `"entities": ["PERSON", "EMAIL_ADDRESS", "UUID"]`; with
+  `"entities": ["UUID"]` alone, a name or an e-mail address stays in
+  clear.
+- **A `deny_list` term lies inside a UUID**: that UUID is redacted. Other
+  UUIDs in the same document stay verbatim, and a deny term outside every
+  UUID leaves them all detect-only.
+
+The rule belongs to `/v1/anonymizations`, `/v1/synthesize` and the proxy
+only:
+
+- `POST /v1/anonymizations/pdf` redacts UUIDs like any other finding.
+- `POST /presidio/anonymize` applies the operators the caller sends, as
+  Presidio does; it is stateless, so there is no vault to protect.
+- `POST /v1/analyses` and `POST /presidio/analyze` report UUIDs.
+
+In the Go library, `DefaultAnalyzerEngine()` detects UUIDs and the
+anonymizer gives them whatever operator the map assigns (with
+`"*": &operators.Replace{}`, a UUID becomes `<UUID>`); the detect-only rule
+lives in the server, not in the library. `DetectOnlyTypes:
+map[string]bool{"UUID": true}` keeps UUIDs verbatim in your own code.
 
 ## Reversibility
 

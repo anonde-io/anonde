@@ -244,8 +244,9 @@ curl -s -X POST http://localhost:8081/v1/anonymizations \
   keeps that finding's type.
 - A term on both lists is not redacted.
 - Each list takes at most 256 entries of at most 256 bytes, and deny terms
-  may match at most 100,000 times per request; over a limit, the request
-  fails with HTTP 400.
+  may produce at most 100,000 findings per request, where overlapping
+  occurrences of a term count once; over a limit, the request fails with
+  HTTP 400.
 
 The same `options` work on `/v1/synthesize` and `/v1/analyses`. The PDF
 endpoint takes them as repeated query parameters
@@ -314,8 +315,8 @@ Two Dockerfiles ship with the repo, pick per workload:
 
 | Image | Built via | Size | Backend | Use when |
 |---|---|---|---|---|
-| `anonde-smoke:patterns` | `make docker-build` | ~12 MB | patterns-only | German clinical text, structured English fields, no narrative names |
-| `anonde-smoke:ner` | `make docker-build-ner` | ~1.13 GB | GLiNER base + patterns + OCR + YOLOS sig | production default; Σ ALL ≈ 12.9% leak across 30 corpora; PDF endpoint enabled |
+| `anonde-smoke:patterns` | `make docker-build` | the published 0.2.0 image is 12.4 MB compressed ([DEPLOYMENT.md](DEPLOYMENT.md)) | patterns-only | German clinical text, structured English fields, no narrative names |
+| `anonde-smoke:ner` | `make docker-build-ner` | the published 0.2.0 image is 1.19 GB compressed ([DEPLOYMENT.md](DEPLOYMENT.md)) | GLiNER base + patterns + OCR + YOLOS sig | production default; Σ ALL ≈ 12.9% leak across 30 corpora; PDF endpoint enabled |
 
 `make docker-run` and `make docker-run-ner` build the image (if needed)
 and start the container. The NER container exposes
@@ -347,3 +348,9 @@ other.
   cleartext across docs does NOT, because `mintToken` is per-(tenant, entity)
   with a monotonic counter, not content-addressable.
 - Body size cap: `MAX_CONTENT_BYTES` env var, default 10 MiB.
+- UUIDs (request and object IDs) are listed in `findings` but left in
+  the text, with no token, on `/v1/anonymizations` and `/v1/synthesize`.
+  To tokenize them, name `UUID` in `options.entities` together with
+  every other type you want redacted: `entities` limits detection to the
+  types it lists. See
+  [OPERATORS.md](OPERATORS.md#uuids-are-detect-only-on-the-server).

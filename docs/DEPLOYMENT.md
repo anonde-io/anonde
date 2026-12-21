@@ -2,10 +2,17 @@
 
 anonde ships two Docker variants of the same `cmd/anonde` HTTP service. Pick per workload.
 
-| File | What it ships | Image size | When to use |
+| File | What it ships | Image size (compressed) | When to use |
 |---|---|---:|---|
 | `Dockerfile.anonde` | Pure Go binary, no NER, no CGO | ~12 MB | patterns-only deployments; max throughput |
-| `Dockerfile.anonde-ner` | Same binary + libonnxruntime + baked GLiNER BASE model | ~770 MB | production: detects PERSON/ORG/etc. via GLiNER. Bench Σ ALL ≈ 12.9% leak rate across 30 corpora. |
+| `Dockerfile.anonde-ner` | Same binary + libonnxruntime + baked GLiNER BASE model, plus tesseract, poppler and the signature model for the PDF endpoint | 1.19 GB | production: detects PERSON/ORG/etc. via GLiNER. Bench Σ ALL ≈ 12.9% leak rate across 30 corpora. |
+
+Image sizes are those of the published 0.2.0 linux/arm64 images
+(`ghcr.io/anonde-io/anonde:0.2.0` and `ghcr.io/anonde-io/anonde-ner:0.2.0`)
+as Docker 29 reports them: the compressed size is what `docker pull`
+downloads (12.4 MB and 1.19 GB). With Docker's containerd image store,
+the NER image then takes 2.66 GB of disk. No build instruction in either
+Dockerfile has changed since 0.2.0; the amd64 images were not measured.
 
 ## Running a variant
 
@@ -143,12 +150,22 @@ These knobs change detection behaviour and output, not just performance. Default
 
 | Var | Default | What |
 |---|---|---|
-| `ANONDE_RECOGNIZERS_CONFIG` | unset | Path to a YAML file that adds custom recognizers (regex or deny list) and turns built-in ones off, without a rebuild. Read once at boot; the server exits with `file:line` errors if anything in it is invalid. Schema and examples: [CONFIG.md](CONFIG.md). |
-| `ANONDE_TEXT_NORMALIZATION` | on | Before detection, zero-width characters are removed and full-width letters, digits and symbols are folded, so an e-mail split by a zero-width space or an IBAN typed in full-width digits is still found; findings keep offsets into the original text. `off`, `0` or `false` turns this off for anonymization, synthesis, analysis and PDF requests. |
+| `ANONDE_RECOGNIZERS_CONFIG` | unset | Path to a YAML file that adds custom recognizers (regex or deny list) and turns built-in ones off, without a rebuild. Read once at boot; the server exits with `file:line` errors if anything in it is invalid. The boot log lists what it added and disabled, and the `anonde_config_recognizers` gauge reports how many recognizers it added. Schema and examples: [CONFIG.md](CONFIG.md). |
+| `ANONDE_TEXT_NORMALIZATION` | on | Before detection, zero-width characters are removed and full-width letters, digits and symbols are folded, so an e-mail split by a zero-width space or an IBAN typed in full-width digits is still found; findings keep offsets into the original text. `off`, `0`, `false` or `no` turns it off, `on`, `1`, `true` or `yes` keeps it on (case-insensitive); any other value is logged and ignored, and normalization stays on. It is set for the whole server, never per request, and covers every surface that analyzes text: `/v1/anonymizations`, `/v1/synthesize`, `/v1/analyses`, `POST /v1/anonymizations/pdf`, `POST /v1/chat/completions` and `/presidio/analyze`. Turning it off is logged at boot. (`anonde-scan` always normalizes.) |
 
 The Presidio-compatible API under `/presidio/` is always mounted, on the
 same port, body cap and concurrency limit as `/v1/`, and with no
 authentication of its own: see [PRESIDIO_COMPAT.md](PRESIDIO_COMPAT.md).
+The boot log says so:
+
+```text
+presidio-compatible REST enabled at /presidio/ (stateless: no vault or store writes, no tokens)
+```
+
+Every surface shares one default score threshold, `0.3`, used when a
+request sends none: `/v1/`, `/presidio/analyze`, the PDF endpoint, and the
+boot warnings for low-scoring custom recognizers. `anonde-scan` uses the
+same default for `--threshold`.
 
 ### Vault + request limits (both variants)
 
@@ -205,9 +222,12 @@ Each pod has its own vault, so a reveal has to reach the pod that minted
 the token; with more than one replica the Service defaults to
 `sessionAffinity: ClientIP`.
 
-`make helm-lint` runs `helm lint` and `helm template` over the chart's
-`ci/*.yaml` values files; it skips with a message when `helm` is not
-installed.
+`make helm-lint` runs `helm lint` and `helm template` on the chart with
+its defaults and with each `ci/*.yaml` values file, then renders four
+value sets the chart must refuse and checks that each fails with its own
+error message. Without `helm` it prints
+`helm-lint: SKIPPED: 'helm' is not installed ...` and exits 0; it never
+installs helm. `HELM=/path/to/helm make helm-lint` picks another binary.
 
 ## PDF + OCR
 
@@ -271,7 +291,7 @@ non-zero TTL is set) or deleted.
 |---|---|---|
 | `ANONDE_PDF_ENABLED` | unset | Set to `1` to mount the PDF endpoint pair AND eagerly load the YOLOS signature detector (~500 MB resident). When unset the routes return `501` with a hint pointing at this var. The signature model is always loaded when PDF is enabled; there is no per-deploy way to skip it. |
 | `ANONDE_SIGNATURE_MODEL_PATH` | _(baked path in NER image)_ | Override path to the signature ONNX. The `anonde-ner` image bakes one at `/models/signature/yolos-base-signature-${SIGNATURE_QUANT}.onnx`. |
-| `SIGNATURE_QUANT` | `fp32` | Build arg for `Dockerfile.anonde-ner` selecting the signature ONNX precision baked into the image. `fp32` (~1.13 GB image, recommended), `fp16` (~960 MB), `int8` (~870 MB; measurably worse signature recall, more missed signatures). |
+| `SIGNATURE_QUANT` | `fp32` | Build arg for `Dockerfile.anonde-ner` selecting the signature ONNX precision baked into the image. `fp32` (the default and the published image, recommended), `fp16` or `int8` (a smaller model file and image; `int8` has measurably worse signature recall, more missed signatures). |
 | `SIGNATURE_THRESHOLD` | `0.20` | YOLOS confidence floor. Lower = more aggressive coverage (catches faint logos / stamps the default would miss), higher = fewer false positives. `0.18` is the lowest safe value before the model starts firing on dense text blocks. The default was lowered from the model-published `0.25` to `0.20` after a live test against scanned poprire / real-estate / insurance forms surfaced missed heraldic logos. |
 | `ANONDE_OCR_ENABLED` | _(unset → on if both binaries present)_ | Set to `false` / `0` / `off` to disable the OCR fallback even when the binaries are installed. |
 | `ANONDE_OCR_LANGS` | `eng+deu+fra+spa+ita+ron` | Tesseract language string. Restrict to known-corpus languages (e.g. `eng` alone) for faster OCR; each loaded model costs ~30–50 MB RAM. |

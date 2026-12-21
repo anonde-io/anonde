@@ -47,6 +47,11 @@ rejected with a clear error until Anthropic routing lands in v0.2.
 | `ANONDE_PROXY_TIMEOUT` | `120s` | Upstream request timeout (shared across all proxied providers). |
 | `ANONDE_PROXY_MAX_RESPONSE_BYTES` | `33554432` (32 MiB) | Cap on the upstream response body the proxy buffers before reveal, as a plain byte count. A larger response fails with `502` rather than being truncated. `0` keeps the default. |
 
+UUIDs in a prompt are detected but forwarded to the provider verbatim,
+as `/v1/anonymizations` does by default
+([OPERATORS.md](OPERATORS.md#uuids-are-detect-only-on-the-server)); the
+proxy has no request option to tokenize them.
+
 **Known limitation (v0.1):** non-streaming only. A `stream: true` request
 is rejected with a clear error rather than silently downgraded.
 Streaming SSE de-anonymization lands in v0.1.1. Anthropic and Gemini

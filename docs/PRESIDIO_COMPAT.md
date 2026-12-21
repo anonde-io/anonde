@@ -91,6 +91,12 @@ points (the emoji and its skin-tone modifier), exactly as in Python.
 | `correlation_id` | logged | Written to the server log next to anonde's request id when a request fails. Not echoed in the response. |
 | `trace`, any other key | ignored | As in Presidio. |
 
+Detection runs as on `/v1/`: zero-width characters are removed and
+full-width forms folded before the recognizers run, unless the server
+sets `ANONDE_TEXT_NORMALIZATION=off`
+([DEPLOYMENT.md](DEPLOYMENT.md#detection-both-variants)); offsets always
+point into the text you sent.
+
 ### Response
 
 Each result is
@@ -115,11 +121,18 @@ Each result is
   shared text. Presidio's analyzer only removes duplicates of the same
   type, so it can return two results for one span. The part of a losing
   finding outside the winner is still returned, as a result of the
-  loser's type and score; when an ad-hoc finding is involved and
-  `return_decision_process` is true, its explanation says so. Resolving
-  a conflict never leaves text uncovered that either finding covered
-  (white space at the edge of such a part, and parts with no letter or
-  digit, aside).
+  loser's type and score (a `UUID` or `GEO_COORDINATES` result only
+  keeps text no other result covers). When such a part comes from an
+  overlap with an ad-hoc result, or from the second run described below,
+  and `return_decision_process` is true, its `textual_explanation` ends
+  with `the part not covered by an overlapping result that took
+  precedence`. Resolving a conflict
+  never leaves text uncovered that either finding covered, except a
+  leftover part with nothing to hide: among anonde's own findings, as on
+  `/v1/`, a part with no letter or digit (a lone space, line break or
+  punctuation mark); where an ad-hoc result overlaps another result, or
+  after the second run described below, only a part that is all white
+  space, so a part of punctuation is kept.
 - `entity_type` is the name the request asked for in `entities` (an
   alias such as `DE_TAX_ID` or `UK_POSTCODE`, see
   [Entity names](#entity-names)), otherwise anonde's name.
@@ -271,6 +284,12 @@ Operators:
 operator is `422`. All operator configs are validated before any text
 is touched, including configs no result uses.
 
+A `UUID` result gets its operator like any other result. The native
+`/v1/anonymizations` keeps UUIDs in the text by default
+([OPERATORS.md](OPERATORS.md#uuids-are-detect-only-on-the-server)); here
+the caller's `anonymizers` decide, as in Presidio (use `keep` for the
+same effect).
+
 Overlapping results are handled with Presidio's default strategy: same
 type overlaps are merged, results inside a larger one are dropped, two
 results of the same type separated only by spaces are joined, and
@@ -350,7 +369,8 @@ deliberate differences:
   Presidio's is `0`.
 - **Conflict resolution on `/analyze`**: one result labels each
   overlapping stretch, and the parts of a loser outside the winner are
-  kept under the loser's type (see [Response](#response)).
+  kept under the loser's type, by the same rules as on `/v1/` (see
+  [Response](#response) for the leftover parts that are dropped).
 - **Exact allow list** ignores case and surrounding white space;
   Presidio's is case-sensitive, so anonde drops a few findings Presidio
   would keep (`JANE@EXAMPLE.COM` when `jane@example.com` is allowed).
