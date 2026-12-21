@@ -30,10 +30,10 @@ it to `bin/anonde-scan` ([CLI.md](CLI.md)).
 ### Docker (one container, everything wired)
 
 ```bash
-make docker-build       # patterns image (anonde-smoke:patterns, ~12 MB, text/JSON only)
+make docker-build       # patterns image (anonde-smoke:patterns, text/JSON only)
 make docker-run         # patterns container on :8081
 
-make docker-build-ner   # NER image (anonde-smoke:ner, 1.19 GB compressed, GLiNER + YOLOS sig + OCR baked in)
+make docker-build-ner   # NER image (anonde-smoke:ner, GLiNER + YOLOS sig + OCR baked in)
 make docker-run-ner     # NER container on :8081, PDF endpoint + metrics on :9090
 
 make smoke              # round-trips ingest, reveal, delete against :8081

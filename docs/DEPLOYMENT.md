@@ -11,8 +11,8 @@ Image sizes are those of the published 0.2.0 linux/arm64 images
 (`ghcr.io/anonde-io/anonde:0.2.0` and `ghcr.io/anonde-io/anonde-ner:0.2.0`)
 as Docker 29 reports them: the compressed size is what `docker pull`
 downloads (12.4 MB and 1.19 GB). With Docker's containerd image store,
-the NER image then takes 2.66 GB of disk. Neither Dockerfile has changed
-since 0.2.0; the amd64 images were not measured.
+the NER image then takes 2.66 GB of disk. No build instruction in either
+Dockerfile has changed since 0.2.0; the amd64 images were not measured.
 
 ## Running a variant
 
@@ -151,7 +151,7 @@ These knobs change detection behaviour and output, not just performance. Default
 | Var | Default | What |
 |---|---|---|
 | `ANONDE_RECOGNIZERS_CONFIG` | unset | Path to a YAML file that adds custom recognizers (regex or deny list) and turns built-in ones off, without a rebuild. Read once at boot; the server exits with `file:line` errors if anything in it is invalid. The boot log lists what it added and disabled, and the `anonde_config_recognizers` gauge reports how many recognizers it added. Schema and examples: [CONFIG.md](CONFIG.md). |
-| `ANONDE_TEXT_NORMALIZATION` | on | Before detection, zero-width characters are removed and full-width letters, digits and symbols are folded, so an e-mail split by a zero-width space or an IBAN typed in full-width digits is still found; findings keep offsets into the original text. `off`, `0`, `false` or `no` turns it off, `on`, `1`, `true` or `yes` keeps it on (case-insensitive); any other value is logged and ignored, and normalization stays on. It is set for the whole server, never per request, and covers every surface that analyzes text: `/v1/anonymizations`, `/v1/synthesize`, `/v1/analyses`, `POST /v1/anonymizations/pdf` and `/presidio/analyze`. Turning it off is logged at boot. (`anonde-scan` always normalizes.) |
+| `ANONDE_TEXT_NORMALIZATION` | on | Before detection, zero-width characters are removed and full-width letters, digits and symbols are folded, so an e-mail split by a zero-width space or an IBAN typed in full-width digits is still found; findings keep offsets into the original text. `off`, `0`, `false` or `no` turns it off, `on`, `1`, `true` or `yes` keeps it on (case-insensitive); any other value is logged and ignored, and normalization stays on. It is set for the whole server, never per request, and covers every surface that analyzes text: `/v1/anonymizations`, `/v1/synthesize`, `/v1/analyses`, `POST /v1/anonymizations/pdf`, `POST /v1/chat/completions` and `/presidio/analyze`. Turning it off is logged at boot. (`anonde-scan` always normalizes.) |
 
 The Presidio-compatible API under `/presidio/` is always mounted, on the
 same port, body cap and concurrency limit as `/v1/`, and with no

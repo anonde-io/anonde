@@ -46,7 +46,7 @@ state.
 ## Production deployment shape
 
 - Two image variants ship from the repo:
-  - `Dockerfile.anonde` → patterns-only (~12 MB image)
+  - `Dockerfile.anonde` → patterns-only (~12 MB compressed)
   - `Dockerfile.anonde-ner` → GLiNER PII baked in (1.19 GB compressed,
     CGO_ENABLED=1, debian:bookworm-slim runtime, libonnxruntime 1.26.0
     from NuGet with a pinned SHA256 at `/lib/libonnxruntime.so.1`)
@@ -101,7 +101,8 @@ The bench harness is a separate world; see "Bench harness" below.
 
 The full pipeline diagram + the non-obvious conflict-resolution rules
 (a same-type NER finding beats a pattern for
-PERSON/ORG/LOC/AGE/PROFESSION/NRP regardless of score; the loser's
+PERSON/ORG/LOC/AGE/PROFESSION/NRP regardless of score, unless the
+pattern span strictly contains it; the loser's
 uncovered stretches are kept, so coverage never shrinks) are in
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Key entry points:
 

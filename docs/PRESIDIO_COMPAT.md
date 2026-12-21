@@ -122,9 +122,11 @@ Each result is
   type, so it can return two results for one span. The part of a losing
   finding outside the winner is still returned, as a result of the
   loser's type and score (a `UUID` or `GEO_COORDINATES` result only
-  keeps text no other result covers). With `return_decision_process`,
-  such a part's `textual_explanation` ends with `the part not covered by
-  an overlapping result that took precedence`. Resolving a conflict
+  keeps text no other result covers). When such a part comes from an
+  overlap with an ad-hoc result, or from the second run described below,
+  and `return_decision_process` is true, its `textual_explanation` ends
+  with `the part not covered by an overlapping result that took
+  precedence`. Resolving a conflict
   never leaves text uncovered that either finding covered, except a
   leftover part with nothing to hide: among anonde's own findings, as on
   `/v1/`, a part with no letter or digit (a lone space, line break or

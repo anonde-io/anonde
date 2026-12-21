@@ -144,14 +144,16 @@ community-maintained project at `data-privacy-stack/presidio`.
   `geo:` URIs and keyed lat/lon; a bare decimal pair needs a context
   word). Both score `0.30`, the server's default threshold, and never
   displace another finding. UUIDs are detect-only on
-  `POST /v1/anonymizations` and `POST /v1/synthesize`: they are listed
-  in `findings` but stay in the text, with no token and no vault entry,
-  so logs full of request IDs do not fill the vault. Naming `UUID` in
-  the request's `entities` tokenizes them (on `/v1/synthesize`,
-  replaces them with fakes), and a request `deny_list` term inside a
-  UUID redacts that UUID only. The PDF endpoint still redacts UUIDs,
-  `/presidio/anonymize` applies the operators the caller sends, and
-  `/v1/analyses` and `/presidio/analyze` report them. See
+  `POST /v1/anonymizations`, `POST /v1/synthesize` and the
+  OpenAI-compatible proxy (`POST /v1/chat/completions`): they are found
+  but stay in the text, with no token and no vault entry, so logs full
+  of request IDs do not fill the vault. On the first two, naming `UUID`
+  in the request's `entities`, next to the other types to redact,
+  tokenizes them (on `/v1/synthesize`, replaces them with fakes), and a
+  request `deny_list` term inside a UUID redacts that UUID only; the
+  proxy has no such option and forwards UUIDs verbatim. The PDF endpoint
+  redacts UUIDs, `/presidio/anonymize` applies the operators the caller
+  sends, and `/v1/analyses` and `/presidio/analyze` report them. See
   `docs/OPERATORS.md`.
 - **Text normalization before detection.** Zero-width characters
   (U+200B, U+2060, U+FEFF, the soft hyphen, …) are removed and full-width
@@ -160,8 +162,8 @@ community-maintained project at `data-privacy-stack/presidio`.
   input method is detected. Findings keep offsets into the original
   text, and a second pass on the original text guarantees normalization
   only adds coverage. On the server it covers `/v1/anonymizations`,
-  `/v1/synthesize`, `/v1/analyses`, the PDF endpoint and
-  `/presidio/analyze`; `ANONDE_TEXT_NORMALIZATION=off` turns it off for
+  `/v1/synthesize`, `/v1/analyses`, the PDF endpoint, the
+  OpenAI-compatible proxy and `/presidio/analyze`; `ANONDE_TEXT_NORMALIZATION=off` turns it off for
   all of them at once (there is no per-request switch). In Go, set
   `AnalysisConfig.DisableTextNormalization`. `anonde-scan` always
   normalizes.
@@ -208,15 +210,15 @@ community-maintained project at `data-privacy-stack/presidio`.
   leaves the rest of that span in clear. Results can therefore hold
   several findings where one wider finding used to be. A leftover part
   with no letter or digit (a lone space, line break or `.`) is not
-  reported, so the line breaks between two findings stay in the
-  anonymized text. Ties between overlapping findings are now broken by
+  reported, so it is not replaced by a token of its own and a line
+  break left between two findings stays in the text. Ties between overlapping findings are now broken by
   a fixed order (start, score, length, validated recognizer, entity
   type, recognizer name), so the same input always gives the same
   labels. The engine, `anonymizer.Anonymize`, `anonde-scan` and
   `/presidio/analyze` all resolve overlaps this way; where
   `/presidio/analyze` merges a request's ad-hoc results with the
-  engine's, only a leftover part that is all white space is dropped.
-  Go library:
+  engine's, or after its second run without conflict resolution, only a
+  leftover part that is all white space is dropped. Go library:
   `analyzer.SortResults` is now a stable sort with that order;
   `RemoveConflicts` has no text, so it returns every leftover part,
   and the new `RemoveConflictsInText` /
@@ -226,9 +228,10 @@ community-maintained project at `data-privacy-stack/presidio`.
   occurrences and joins them.** Every case-insensitive occurrence of a
   term is covered, overlapping ones included (`aa` in `aaa` used to
   leave the last `a` in clear), and hits that overlap or touch, of one
-  term or of several, are joined into one `DENY_LIST` finding over their
-  union while the text is scanned, so memory grows with the number of
-  separate spans, not with the number of hits. There is no hit limit,
+  term or of several, come back as one `DENY_LIST` finding over their
+  union. The hits of one term are joined while the text is scanned, so
+  a periodic term (`aa` in a long run of `a`) takes one entry, not one
+  per hit. There is no hit limit,
   since a limit would leave the hits past it in clear. The allow list
   now runs before the deny-list scan: a term that is also on
   `AnalysisConfig.AllowList` is not searched, so a term on both lists is
@@ -265,8 +268,8 @@ community-maintained project at `data-privacy-stack/presidio`.
 - **Labelled German practice and insurance numbers that fail their
   checksum are still redacted.** A number of at least seven digits
   after `LANR`, `KVNR`, `BSNR`, `RVNR`, `Arztnummer` / `Arzt-Nr.` or
-  `Betriebsstättennummer` is redacted as `ID` even when its check digit
-  is wrong.
+  `Betriebsstättennummer` / `Betriebsstätten-Nr.` is redacted as `ID`
+  even when its check digit is wrong.
 - **`make proto` finds `buf` in `$(go env GOPATH)/bin`** without adding
   that directory to `PATH`, also with the `make` 3.81 that macOS ships.
 - **IBANs written in groups of four are detected.** The IBAN recognizer

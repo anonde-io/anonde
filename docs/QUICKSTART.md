@@ -315,8 +315,8 @@ Two Dockerfiles ship with the repo, pick per workload:
 
 | Image | Built via | Size | Backend | Use when |
 |---|---|---|---|---|
-| `anonde-smoke:patterns` | `make docker-build` | ~12 MB | patterns-only | German clinical text, structured English fields, no narrative names |
-| `anonde-smoke:ner` | `make docker-build-ner` | 1.19 GB compressed ([measured on 0.2.0](DEPLOYMENT.md)) | GLiNER base + patterns + OCR + YOLOS sig | production default; Σ ALL ≈ 12.9% leak across 30 corpora; PDF endpoint enabled |
+| `anonde-smoke:patterns` | `make docker-build` | ~12 MB compressed | patterns-only | German clinical text, structured English fields, no narrative names |
+| `anonde-smoke:ner` | `make docker-build-ner` | the published 0.2.0 image is 1.19 GB compressed ([DEPLOYMENT.md](DEPLOYMENT.md)) | GLiNER base + patterns + OCR + YOLOS sig | production default; Σ ALL ≈ 12.9% leak across 30 corpora; PDF endpoint enabled |
 
 `make docker-run` and `make docker-run-ner` build the image (if needed)
 and start the container. The NER container exposes
@@ -350,5 +350,7 @@ other.
 - Body size cap: `MAX_CONTENT_BYTES` env var, default 10 MiB.
 - UUIDs (request and object IDs) are listed in `findings` but left in
   the text, with no token, on `/v1/anonymizations` and `/v1/synthesize`.
-  Name `UUID` in `options.entities` to tokenize them; see
+  To tokenize them, name `UUID` in `options.entities` together with
+  every other type you want redacted: `entities` limits detection to the
+  types it lists. See
   [OPERATORS.md](OPERATORS.md#uuids-are-detect-only-on-the-server).
