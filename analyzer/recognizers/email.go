@@ -18,8 +18,8 @@ const emailASCIIPattern = `\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b`
 // RFC 5890 U-labels in the domain). The local part is a dot-atom of letters,
 // combining marks and digits of any script plus "_ % + -", starting with a
 // letter, digit or "_"; a dot-atom has no empty part, so the local part never
-// crosses "..". The domain takes the same letters, and the top-level domain
-// stays ASCII.
+// crosses "..". The domain is a dot-atom of labels of letters, marks, digits
+// and "-" of any script, and the top-level domain stays ASCII.
 //
 // The local part takes no letter, mark or digit of a script written without
 // spaces between words (Han, Hiragana, Katakana, Thai, Lao, Khmer, Myanmar):
@@ -32,7 +32,8 @@ var emailIntlPattern = func() string {
 	digit := `[^\P{N}` + noSpace + `]`
 	first := `(?:` + letter + `|` + digit + `|_)`
 	atom := `(?:` + letter + `|` + mark + `|` + digit + `|[_%+\-])`
-	return first + atom + `*(?:\.` + atom + `+)*@[\p{L}\p{M}\p{N}.\-]+\.[a-zA-Z]{2,}\b`
+	label := `[\p{L}\p{M}\p{N}\-]+`
+	return first + atom + `*(?:\.` + atom + `+)*@` + label + `(?:\.` + label + `)*\.[a-zA-Z]{2,}\b`
 }()
 
 var (

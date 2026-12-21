@@ -246,12 +246,12 @@ func (r *DEClinicalIDRecognizer) Analyze(_ context.Context, text string, _ []str
 	// shorter than the nine digits of a LANR or BSNR that is followed by
 	// another digit group, also across ")" or "/", is skipped, as in step 6:
 	// it is the first group of a longer number (a phone number after the
-	// label, "BSNR (030) 1234567"). A value with a
-	// letter (KVNR, RVNR) or of full length is a number on its own and is
-	// kept ("KVNR: Q482073155 2 Kinder"). A value inside a URL ("?kvnr=…",
-	// "#…") is skipped as the L5 recognizers skip it (deIDsURLs):
-	// URLRecognizer covers the whole URL, and a higher-scored ID inside it
-	// would make the conflict resolver drop the URL.
+	// label, "BSNR (030) 1234567"). A value with a letter (KVNR, RVNR) or of
+	// full length is a number on its own and is kept ("KVNR: Q482073155 2
+	// Kinder"). A value inside a URL ("?kvnr=…", "#…") is skipped as the L5
+	// recognizers skip it (deIDsURLs): URLRecognizer covers the whole URL,
+	// and a higher-scored ID inside it would make the conflict resolver drop
+	// the URL.
 	var labelURLs deIDsURLIndex
 	labelURLsDone := false
 	for _, m := range deClinicalIDNumberLabelRE.FindAllStringSubmatchIndex(text, -1) {

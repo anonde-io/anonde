@@ -280,7 +280,26 @@ func TestEmailRecognizer_NoSpaceScriptsStayOutOfTheLocalPart(t *testing.T) {
 		{"ติดต่อสมชายที่somchai@example.co.th", "somchai@example.co.th"},
 		{"联系人：李雷 léi.li@exemple.fr", "léi.li@exemple.fr"},
 	}
+
 	for _, tc := range cases {
+		got := casemapSurfaces(tc.text, casemapRun(t, rec, tc.text, "en"), "EMAIL_ADDRESS")
+		if len(got) != 1 || got[0] != tc.want {
+			t.Errorf("EmailRecognizer(%q) = %q, want [%q]", tc.text, got, tc.want)
+		}
+	}
+}
+
+// A domain has no empty label either: "..." after an internationalised
+// address ends it, instead of the domain running on over the tokens that
+// follow up to the next ASCII "top-level domain".
+func TestEmailRecognizer_DomainIsADotAtom(t *testing.T) {
+	t.Parallel()
+	rec := recognizers.NewEmailRecognizer()
+	for _, tc := range []struct{ text, want string }{
+		{"jürgen@müller.de...Gastón...759...peus", "jürgen@müller.de"},
+		{"élodie@exemple.fr..Réné..dupont.org", "élodie@exemple.fr"},
+		{"zoë@mail.example.co.uk", "zoë@mail.example.co.uk"},
+	} {
 		got := casemapSurfaces(tc.text, casemapRun(t, rec, tc.text, "en"), "EMAIL_ADDRESS")
 		if len(got) != 1 || got[0] != tc.want {
 			t.Errorf("EmailRecognizer(%q) = %q, want [%q]", tc.text, got, tc.want)
