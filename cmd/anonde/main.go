@@ -47,7 +47,7 @@ func main() {
 	// Custom recognizers and disabled built-ins from the YAML file in
 	// ANONDE_RECOGNIZERS_CONFIG. Applied to the engine's registry, so it
 	// holds for every ANALYZER_BACKEND, and before anything serves.
-	applyRecognizersConfigFromEnv(analyzerEngine)
+	customRecognizers := applyRecognizersConfigFromEnv(analyzerEngine)
 
 	vaultTTL := durationFromEnv("ANONDE_VAULT_TTL", 0)
 	storeTTL := durationFromEnv("ANONDE_STORE_TTL", 0)
@@ -81,7 +81,7 @@ func main() {
 	// is resolved here so the Service layer never sees telemetry.
 	telemetryCfg, telemetryCollector := buildTelemetryConfig(backendName)
 	if telemetryCollector != nil {
-		recorder = telemetry.WrapRecorder(recorder, telemetryCollector)
+		recorder = wrapTelemetry(recorder, telemetryCollector, customRecognizers)
 	}
 	analyzerEngine.SetMetrics(recorder)
 
@@ -255,47 +255,144 @@ func main() {
 }
 
 // applyRecognizersConfigFromEnv applies the recognizer config file named
-// by ANONDE_RECOGNIZERS_CONFIG to engine's registry. Unset or empty is a
-// no-op. Any problem (unreadable file, unknown key, invalid regex,
-// out-of-range score, unknown or NER name under disable, a name clash)
-// exits the process with every problem listed by file:line: a config the
-// server cannot honour must never boot as if it applied.
-func applyRecognizersConfigFromEnv(engine *analyzer.AnalyzerEngine) {
+// by ANONDE_RECOGNIZERS_CONFIG to engine's registry and returns the names
+// of the custom recognizers it added. Unset or empty is a no-op. Any
+// problem (unreadable file, unknown key, invalid regex, out-of-range
+// score, unknown or NER name under disable, a name clash) exits the
+// process with every problem listed by file:line: a config the server
+// cannot honour must never boot as if it applied.
+func applyRecognizersConfigFromEnv(engine *analyzer.AnalyzerEngine) map[string]bool {
 	path := strings.TrimSpace(os.Getenv(config.RecognizersConfigEnv))
 	if path == "" {
-		return
+		return nil
 	}
-	lines, err := applyRecognizersConfig(engine, path)
+	custom, lines, err := applyRecognizersConfig(engine, path)
 	if err != nil {
 		log.Fatalf("%s: %v", config.RecognizersConfigEnv, err)
 	}
 	for _, l := range lines {
 		log.Print(l)
 	}
+	return custom
 }
 
 // applyRecognizersConfig loads the file at path, applies it to engine's
-// registry and returns the boot log lines: what changed, then warnings
-// for custom scores the default request threshold drops. Never logs
-// regexes or deny-list terms, which may themselves be PII.
-func applyRecognizersConfig(engine *analyzer.AnalyzerEngine, path string) ([]string, error) {
+// registry and returns the custom recognizer names plus the boot log
+// lines: what changed, then warnings for custom scores the default
+// request threshold drops. Never logs regexes or deny-list terms, which
+// may themselves be PII.
+func applyRecognizersConfig(engine *analyzer.AnalyzerEngine, path string) (map[string]bool, []string, error) {
 	cfg, err := config.LoadRecognizers(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := cfg.Apply(engine.Registry); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	custom := map[string]bool{}
 	var added []string
 	for _, r := range cfg.Recognizers() {
+		custom[r.Name()] = true
 		added = append(added, r.Name())
 	}
-	lines := []string{fmt.Sprintf("recognizers config %s: added %d custom recognizer(s) %v, disabled %d built-in(s) %v",
-		path, len(added), added, len(cfg.Disabled()), cfg.Disabled())}
+	lines := []string{fmt.Sprintf("recognizers config %s: added %d custom recognizer(s) %s, disabled %d built-in(s) %s",
+		path, len(added), quotedList(added), len(cfg.Disabled()), quotedList(cfg.Disabled()))}
 	for _, w := range cfg.Warnings(presidioCompatDefaultScoreThreshold) {
 		lines = append(lines, fmt.Sprintf("recognizers config: WARNING: %s:%s", path, w))
 	}
-	return lines, nil
+	return custom, lines, nil
+}
+
+// quotedList renders names as ["a", "b c"], unambiguous when a name
+// contains spaces.
+func quotedList(names []string) string {
+	q := make([]string, len(names))
+	for i, n := range names {
+		q[i] = strconv.Quote(n)
+	}
+	return "[" + strings.Join(q, ", ") + "]"
+}
+
+// customTelemetryEntity is the entity type the telemetry heartbeat counts
+// a custom recognizer's findings under.
+const customTelemetryEntity = "CUSTOM"
+
+// wrapTelemetry tees recorder observations into the telemetry collector.
+// Findings from the custom recognizers of the recognizer config file are
+// counted under customTelemetryEntity in the heartbeat: the operator's
+// own type names (EMPLOYEE_ID, ACME_PROJECT_...) never leave the host.
+// The local recorder (Prometheus /metrics, or no-op) still sees the real
+// type and recognizer names. Without custom recognizers this is exactly
+// telemetry.WrapRecorder.
+func wrapTelemetry(local metrics.Recorder, c *telemetry.Collector, custom map[string]bool) metrics.Recorder {
+	if len(custom) == 0 {
+		return telemetry.WrapRecorder(local, c)
+	}
+	if local == nil {
+		local = metrics.NewNoop()
+	}
+	return &customTelemetryRecorder{
+		local:  local,
+		remote: telemetry.WrapRecorder(metrics.NewNoop(), c),
+		custom: custom,
+	}
+}
+
+// customTelemetryRecorder sends every observation to local unchanged and
+// to remote (the telemetry tee) with custom entity types collapsed.
+type customTelemetryRecorder struct {
+	local, remote metrics.Recorder
+	custom        map[string]bool
+}
+
+func (r *customTelemetryRecorder) Request(op string) metrics.RequestSpan {
+	return splitSpan{r.local.Request(op), r.remote.Request(op)}
+}
+
+func (r *customTelemetryRecorder) EntityDetected(entityType, recognizer string, score float64) {
+	r.local.EntityDetected(entityType, recognizer, score)
+	if r.custom[recognizer] {
+		entityType, recognizer = customTelemetryEntity, customTelemetryEntity
+	}
+	r.remote.EntityDetected(entityType, recognizer, score)
+}
+
+func (r *customTelemetryRecorder) ConflictResolved(winnerKind, loserKind string) {
+	r.local.ConflictResolved(winnerKind, loserKind)
+	r.remote.ConflictResolved(winnerKind, loserKind)
+}
+
+func (r *customTelemetryRecorder) VaultOp(op string) {
+	r.local.VaultOp(op)
+	r.remote.VaultOp(op)
+}
+
+func (r *customTelemetryRecorder) PolicyDenied(reason string) {
+	r.local.PolicyDenied(reason)
+	r.remote.PolicyDenied(reason)
+}
+
+// splitSpan forwards one request span to two recorders.
+type splitSpan [2]metrics.RequestSpan
+
+func (s splitSpan) BytesIn(n int) {
+	s[0].BytesIn(n)
+	s[1].BytesIn(n)
+}
+
+func (s splitSpan) BytesOut(n int) {
+	s[0].BytesOut(n)
+	s[1].BytesOut(n)
+}
+
+func (s splitSpan) AnalyzeDuration(backend string, seconds float64) {
+	s[0].AnalyzeDuration(backend, seconds)
+	s[1].AnalyzeDuration(backend, seconds)
+}
+
+func (s splitSpan) Done(status string) {
+	s[0].Done(status)
+	s[1].Done(status)
 }
 
 // presidioCompatDefaultScoreThreshold is the minimum score the

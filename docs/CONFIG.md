@@ -103,8 +103,9 @@ recognizers:
     supported_entity: PROJECT_CODENAME
     supported_languages: [en, de]
     deny_list: [Bluebird, Nordlicht]
-    deny_list_score: 0.95
+    deny_list_score: 0.6
 
+# Turns username detection off. Delete this if you want to keep it.
 disable:
   - UsernameRecognizer
 ```
@@ -126,7 +127,7 @@ A file with only `version: 1` is valid and changes nothing.
 | `name` | yes | Unique name. It appears as `recognizer_name` on every finding. It may not be the name of a built-in recognizer, and may not end in `NERRecognizer` or start with `GLiNER` (the engine treats those names as NER models). |
 | `type` | no | Only `custom` is accepted (Presidio files sometimes carry it). |
 | `supported_entity` | yes | The entity type the recognizer emits, e.g. `EMPLOYEE_ID`. Upper-case letters, digits and underscores, starting with a letter, at most 64 characters. It becomes part of the token: `<EMPLOYEE_ID_DEMO_000001>`. You can also emit a built-in type such as `PHONE_NUMBER`. |
-| `supported_language` | one of the two | The language code the recognizer runs for: a lower-case ISO 639 code (`en`, `de`, ...) as requests send it, or `"*"` for every language. Quote the star: a bare `*` is YAML alias syntax. |
+| `supported_language` | one of the two | The language the recognizer runs for: a two-letter lower-case ISO 639-1 code (`en`, `de`, ...), or `"*"` for every language. Quote the star: a bare `*` is YAML alias syntax. See [Languages](#languages). |
 | `supported_languages` | one of the two | A list of language codes instead, e.g. `[en, de]`. Plain codes only. |
 | `patterns` | one of `patterns` / `deny_list` | Regex patterns (below). |
 | `deny_list` | one of `patterns` / `deny_list` | Terms that are always flagged, e.g. internal codenames. |
@@ -157,6 +158,15 @@ A file with only `version: 1` is valid and changes nothing.
 - Write regexes in single quotes in YAML (`'\bEMP-\d{6}\b'`), so
   backslashes are kept as written. In double quotes, every backslash has
   to be doubled (`"\\bEMP-\\d{6}\\b"`).
+
+### Languages
+
+A recognizer runs for a request whose language is one of its
+`supported_language(s)`, or for every request with `"*"`. A request sets
+its language with `"options": {"language": "fr"}`. A request without one
+is auto-detected as `de` or `en` only, so a recognizer for any other
+language runs only for requests that send that code. Use `"*"` when the
+recognizer should run whatever the language.
 
 ### Scores, threshold and context
 
@@ -191,19 +201,43 @@ every request.
 When a custom finding overlaps another finding, the higher score wins.
 For `PERSON`, `ORGANIZATION`, `LOCATION`, `AGE`, `PROFESSION` and `NRP`,
 an NER finding of the same type wins over a pattern finding, unless the
-pattern span strictly contains it. Give exact-format patterns a high
-score (`0.85` to `1.0`) so they win over looser built-in matches on the
-same text.
+pattern span strictly contains it.
+
+The winner replaces the loser entirely; the two spans are not merged.
+So if your finding sits inside a wider finding and scores higher, the
+rest of the wider span is no longer redacted. Example: with
+`deny_list: [Bluebird]` at the default score `1.0`,
+
+```text
+https://bluebird.example.org/patients/4711
+```
+
+was redacted as one URL finding (score `0.6`), and now comes out as
+`https://<PROJECT_CODENAME_...>.example.org/patients/4711`. The same holds
+for a pattern that matches inside a URL, a file path or a longer ID, and
+for a finding that only partly overlaps a lower-scoring one.
+
+Before you rely on a custom recognizer, run sample text from your own
+traffic through `POST /v1/anonymizations` and check `findings`. If your
+values occur inside URLs, give them a score of `0.6` or lower (the URL
+recognizer's score), so the URL finding keeps covering the whole URL.
 
 Custom recognizers are pattern recognizers: the per-request
 `disable_ner` option does not skip them.
 
+### Metrics and telemetry
+
+The local Prometheus metrics (`METRICS_BIND`) label custom findings with
+your entity type and recognizer name. The anonymous telemetry heartbeat
+(see [`TELEMETRY.md`](TELEMETRY.md)) counts them under the single type
+`CUSTOM`: your type and recognizer names never leave the host.
+
 ## Turning built-in recognizers off
 
-List built-in names under `disable`. The names are in
-[`RECOGNIZERS.md`](RECOGNIZERS.md); they are case-sensitive. If a name is
-wrong, the boot error suggests the closest one and lists every
-recognizer the server runs.
+List built-in names under `disable`; they are case-sensitive. Most are
+in [`RECOGNIZERS.md`](RECOGNIZERS.md). The complete list for your server
+is in the boot error for a name it does not know, which also suggests
+the closest name.
 
 ```yaml
 disable:
@@ -236,14 +270,16 @@ rejects:
   recognizer, or a reserved name;
 - a `type` other than `custom`;
 - a missing or malformed `supported_entity`;
-- a missing language, both language keys at once, a malformed language
-  code, a duplicate code, or `"*"` next to other codes;
+- a missing language, both language keys at once, a language code that
+  is not two lower-case letters, a duplicate code, or `"*"` next to other
+  codes;
 - a recognizer with neither `patterns` nor `deny_list`;
 - a pattern without a name, regex or score; a regex RE2 cannot compile
   or one that matches the empty string;
 - a score outside (0, 1];
 - an empty context word or deny-list term; `deny_list_score` without a
   `deny_list`;
+- an empty list item (`- ` or `- null`) anywhere;
 - an empty or duplicate `disable` entry, a name no recognizer has, or an
   NER recognizer;
 - a missing, unreadable or over-16-MiB file.

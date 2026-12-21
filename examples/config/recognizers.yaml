@@ -31,17 +31,21 @@ recognizers:
     context: [contract, vertrag, vertragsnummer]
 
   # A deny list: every occurrence of these terms is flagged,
-  # case-insensitive, as a whole word.
+  # case-insensitive, as a whole word. The score stays at 0.6 (the URL
+  # recognizer's score) so a codename inside a URL does not take over
+  # the URL finding and leave the rest of the URL in clear; see
+  # "Overlapping findings" in docs/CONFIG.md.
   - name: Project codenames
     supported_entity: PROJECT_CODENAME
     supported_language: "*"
     deny_list:
       - Bluebird
       - Nordlicht
-    deny_list_score: 1.0
+    deny_list_score: 0.6
 
-# Built-in recognizers to turn off, by name (see docs/RECOGNIZERS.md).
-# A disabled recognizer no longer detects anything: only turn one off for
-# a type you do not treat as PII, or one that misfires on your traffic.
-disable:
-  - UsernameRecognizer
+# Built-in recognizers to turn off, by name (see docs/CONFIG.md). A
+# disabled recognizer no longer detects anything: only turn one off for a
+# type you do not treat as PII, or one that misfires on your traffic.
+# Uncomment to turn username detection off:
+# disable:
+#   - UsernameRecognizer

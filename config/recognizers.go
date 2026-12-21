@@ -65,7 +65,7 @@ const regexFlags = "(?ims)"
 
 var (
 	entityTypeRE = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
-	languageRE   = regexp.MustCompile(`^[a-z]{2,3}$`)
+	languageRE   = regexp.MustCompile(`^[a-z]{2}$`)
 )
 
 const (
@@ -257,6 +257,14 @@ func ParseRecognizers(source string, data []byte) (*RecognizerConfig, error) {
 		return nil, is.err(source)
 	case !errors.Is(err, io.EOF):
 		is = append(is, decodeIssues(err)...)
+		return nil, is.err(source)
+	}
+
+	// yaml.v3 drops null list items ("- " or "- null") while decoding, so
+	// "recognizers: [null]" would load as an empty, silently inert file.
+	// Reject them from the node tree instead.
+	nullListItems(&is, &doc)
+	if len(is) > 0 {
 		return nil, is.err(source)
 	}
 
@@ -478,7 +486,7 @@ func validateLanguages(is *issues, node *yaml.Node, path string, rs recognizerSp
 func validLanguage(l string) bool { return l == "*" || languageRE.MatchString(l) }
 
 func languageMessage(l string) string {
-	return fmt.Sprintf("%q is not a valid language code: use the lower-case ISO 639 code requests send "+
+	return fmt.Sprintf("%q is not a valid language code: use a two-letter lower-case ISO 639-1 code "+
 		"(e.g. \"en\", \"de\"), or \"*\" (quoted) for every language", l)
 }
 
@@ -567,6 +575,21 @@ func modelBacked(name string) bool {
 	reg := analyzer.NewRecognizerRegistry()
 	reg.Add(namedOnly(name))
 	return analyzer.HasNERRecognizer(analyzer.NewAnalyzerEngine(reg))
+}
+
+// nullListItems records an issue for every null item of every list in
+// the tree. No list in the schema has a meaningful null item.
+func nullListItems(is *issues, n *yaml.Node) {
+	if n == nil {
+		return
+	}
+	for _, c := range n.Content {
+		if n.Kind == yaml.SequenceNode && c.Kind == yaml.ScalarNode && c.Tag == "!!null" {
+			is.add(c, "", "empty list item; remove the dash or give the item a value")
+			continue
+		}
+		nullListItems(is, c)
+	}
 }
 
 // lookup walks a node tree by mapping keys (string) and sequence indexes

@@ -327,3 +327,25 @@ func TestDocsExample(t *testing.T) {
 		t.Fatal("docs/CONFIG.md has no complete yaml example (a block starting with \"version: 1\")")
 	}
 }
+
+// TestExample_DenyTermInsideURL: the example deny list scores 0.6, the
+// URL recognizer's score, so a codename inside a URL leaves the whole URL
+// redacted instead of evicting the URL finding (docs/CONFIG.md,
+// "Overlapping findings"). A standalone codename is still found.
+func TestExample_DenyTermInsideURL(t *testing.T) {
+	cfg, err := config.LoadRecognizers(filepath.Join("..", "examples", "config", "recognizers.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := anonde.DefaultAnalyzerEngine()
+	if err := cfg.Apply(engine.Registry); err != nil {
+		t.Fatal(err)
+	}
+	const url = "https://bluebird.example.org/patients/4711"
+	if got := entityFindings(t, engine, "Open "+url+" now.", "en", "URL"); !reflect.DeepEqual(got, []string{url}) {
+		t.Fatalf("URL findings = %q, want the whole URL", got)
+	}
+	if got := entityFindings(t, engine, "Bluebird ships today.", "en", "PROJECT_CODENAME"); !reflect.DeepEqual(got, []string{"Bluebird"}) {
+		t.Fatalf("PROJECT_CODENAME findings = %q", got)
+	}
+}

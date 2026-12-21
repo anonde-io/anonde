@@ -106,9 +106,12 @@ func (is issues) err(source string) error {
 }
 
 var (
-	yamlLineRE     = regexp.MustCompile(`^(?:yaml: )?line (\d+): (.*)$`)
+	// (?s): a quoted YAML value may span lines, and the rewrite below
+	// must still apply so the value is not echoed.
+	yamlLineRE     = regexp.MustCompile(`(?s)^(?:yaml: )?line (\d+): (.*)$`)
 	unknownFieldRE = regexp.MustCompile(`^field (.+) not found in type config\.(\w+)$`)
-	unmarshalRE    = regexp.MustCompile("^cannot unmarshal (!!\\w+)(?: `.*`)? into (\\S+)$")
+	unmarshalRE    = regexp.MustCompile("(?s)^cannot unmarshal (!!\\w+)(?: `.*`)? into (\\S+)$")
+	unknownAliasRE = regexp.MustCompile(`(?s)^unknown anchor .* referenced$`)
 )
 
 // yamlKindWords names YAML node tags. Type errors are rendered with these
@@ -219,6 +222,10 @@ func decodeIssues(err error) issues {
 				want = um[2]
 			}
 			is.Message = fmt.Sprintf("got %s, want %s", got, want)
+		} else if unknownAliasRE.MatchString(is.Message) {
+			// Do not echo the alias name: it is usually a value that
+			// starts with *, e.g. a deny-list term.
+			is.Message = "a value starts with * and YAML reads it as an alias; quote values that start with *, e.g. \"*\""
 		} else if strings.Contains(is.Message, "did not find expected alphabetic or numeric character") {
 			is.Message += " (a bare * starts a YAML alias; write \"*\" with quotes)"
 		}

@@ -294,6 +294,7 @@ var rejections = []rejection{
 	{"missing language", recognizer("    supported_entity: CODE\n" + okPattern), 3, "supported_language: missing"},
 	{"both language keys", recognizer(okBody + "    supported_languages: [de]\n" + okPattern), 6, "not both"},
 	{"upper-case language", recognizer("    supported_entity: CODE\n    supported_language: EN\n" + okPattern), 5, `"EN" is not a valid language code`},
+	{"three-letter language", recognizer("    supported_entity: CODE\n    supported_language: deu\n" + okPattern), 5, `"deu" is not a valid language code`},
 	{"region language", recognizer("    supported_entity: CODE\n    supported_language: en-US\n" + okPattern), 5, `"en-US" is not a valid language code`},
 	{"bad language in list", recognizer("    supported_entity: CODE\n    supported_languages: [en, German]\n" + okPattern), 5, `"German" is not a valid language code`},
 	{"duplicate language", recognizer("    supported_entity: CODE\n    supported_languages: [en, en]\n" + okPattern), 5, `"en" is listed twice`},
@@ -321,6 +322,13 @@ var rejections = []rejection{
 	{"empty deny term", recognizer(okBody + "    deny_list: [Acme, ' ']\n"), 6, "empty deny-list term"},
 	{"deny score without deny list", recognizer(okBody + okPattern + "    deny_list_score: 0.5\n"), 8, "set without a deny_list"},
 	{"deny score out of range", recognizer(okBody + "    deny_list: [Acme]\n    deny_list_score: 2\n"), 7, "2 is out of range"},
+
+	// Null list items, which yaml.v3 would otherwise drop silently.
+	{"null recognizer item", header("recognizers:\n  - null\n"), 3, "empty list item"},
+	{"bare dash recognizer item", header("recognizers:\n  -\n"), 3, "empty list item"},
+	{"null pattern item", recognizer(okBody + "    patterns:\n      - ~\n"), 7, "empty list item"},
+	{"null disable item", header("disable: [EmailRecognizer, null]\n"), 2, "empty list item"},
+	{"null deny term", recognizer(okBody + "    deny_list: [Acme, ~]\n"), 6, "empty list item"},
 
 	// Disable.
 	{"empty disable entry", header("disable: ['']\n"), 2, "empty recognizer name"},
@@ -394,6 +402,8 @@ func TestParseRecognizers_NeverEchoesDenyTerms(t *testing.T) {
 		recognizer("    supported_entity: lower\n    supported_language: en\n    deny_list: [Jane Roe, '']\n    deny_list_score: 0\n"),
 		recognizer(okBody + "    deny_list: Jane Roe\n"),
 		recognizer(okBody + "    deny_list: [{Jane Roe: x}]\n"),
+		recognizer(okBody + "    deny_list: \"Jane\\nRoe\"\n"),
+		recognizer(okBody + "    deny_list: [*Jane]\n"),
 	} {
 		_, err := ParseRecognizers("bad.yaml", []byte(src))
 		if err == nil {
