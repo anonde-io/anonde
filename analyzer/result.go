@@ -95,6 +95,26 @@ var validatedStructuredRecognizers = map[string]bool{
 	"USNPIRecognizer": true,
 	"USDEARecognizer": true,
 	"USMBIRecognizer": true,
+	// Presidio-parity recognizers. Each emits a finding only when its check
+	// passes (re-checked at integration; the guard test also proves that a
+	// broken check digit yields no finding): Rentenversicherungsnummer,
+	// KVNR and LANR check digits; the ABA routing checksum; Luhn for CA_SIN,
+	// the Swedish numbers and ZA_ID (with date and citizenship) and the ZA
+	// income tax number; the TCKN digits 10 and 11; the Thai TNIN mod 11;
+	// the GSTIN mod 36 check character. Some of them are also context-gated;
+	// that does not matter here, since the gate only removes findings.
+	"DESocialSecurityRecognizer":      true,
+	"DEHealthInsuranceRecognizer":     true,
+	"DELANRRecognizer":                true,
+	"USABARoutingRecognizer":          true,
+	"CASINRecognizer":                 true,
+	"SEPersonnummerRecognizer":        true,
+	"SEOrganisationsnummerRecognizer": true,
+	"TRNationalIDRecognizer":          true,
+	"THTNINRecognizer":                true,
+	"INGSTINRecognizer":               true,
+	"ZAIDNumberRecognizer":            true,
+	"ZAIncomeTaxNumberRecognizer":     true,
 }
 
 // isValidatedStructured reports whether r came from a checksum/validator-
