@@ -505,5 +505,7 @@ func (s *scanner) analyze(ctx context.Context, text string) ([]analyzer.Recogniz
 		kept = append(kept, r)
 	}
 	all = kept
-	return analyzer.RemoveConflicts(all), nil
+	// The text-aware resolver drops a leftover stretch with no letter or
+	// digit, so a lone "\n" or "." is not reported as a finding.
+	return analyzer.RemoveConflictsInText(text, all), nil
 }
