@@ -22,5 +22,9 @@ func TestESPassportRecognizer(t *testing.T) {
 		{"inside a longer token", "pasaporte ID_XDA123456", ""},
 		{"inside a URL", "Upload your passport scan: https://portal.example.com/passport/XDA123456/details?lang=en", ""},
 		{"inside a www URL", "pasaporte www.example.es/p?n=XDA123456", ""},
+		{"inside a www URL after a bracket", "Upload your passport scan: (www.example.com/passport/XDA123456)", ""},
+		{"inside a quoted www URL", `{"passport_url":"www.example.com/passport/XDA123456"}`, ""},
+		{"inside a markdown link", "passport [scan](www.x.example.com/XDA123456)", ""},
+		{"s3 path is not a URL finding", "Passport scans are stored at s3://hr-bucket/passports/XDA123456.jpg", "XDA123456"},
 	})
 }

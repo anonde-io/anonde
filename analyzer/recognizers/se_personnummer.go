@@ -25,8 +25,12 @@ import "regexp"
 //
 // Gating, per surface:
 //   - written with its separator (YYMMDD-NNNC, YYMMDD+NNNC, YYYYMMDD-NNNC):
-//     context-free. The date check and Luhn together pass well under 1 % of
-//     random digit strings of that shape.
+//     context-free when the request language is Swedish ("sv", as Presidio
+//     scopes its recognizer), gated otherwise. Date-stamped references and
+//     timestamps ("Order 231205-0004", "20231205-0830") pass the date check
+//     by construction, so only Luhn filters them: one in ten would be
+//     flagged in text that is not Swedish. A hyphen joining the number to a
+//     word in front ("INV-231205-0004") always rejects it (intlaIsolated).
 //   - bare ten or twelve digits: gated. Swedish mobile numbers (07x...) are
 //     ten digits whose leading pairs often read as a valid date, and Luhn
 //     passes one in ten of them.
@@ -41,6 +45,7 @@ func NewSEPersonnummerRecognizer() *intlaRecognizer {
 			{
 				re:           regexp.MustCompile(`\b(?:(?:18|19|20)\d{6}-|\d{6}[-+])\d{4}\b`),
 				score:        intlaSEPnrSeparatedScore,
+				freeIn:       []string{"sv"},
 				contextScore: intlaSEPnrContextScore,
 			},
 			// Bare twelve or ten digits: gated.

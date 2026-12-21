@@ -3,6 +3,7 @@ package recognizers
 import (
 	"context"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -24,9 +25,11 @@ import (
 //   - A surface runs context-free only when its format AND checksum come
 //     from a reachable issuing-authority source AND the checksum is strong
 //     for that surface: today only the separator-written Swedish
-//     personnummer (Skatteverket SKV 704, Luhn + birth-date check). A
-//     Canadian postal code right after a province symbol ("ON M5V 3L9") is
-//     also accepted without a keyword: the symbol is the context.
+//     personnummer (Skatteverket SKV 704, Luhn + birth-date check), and only
+//     when the request language is Swedish (date-stamped references share
+//     the shape; see se_personnummer.go). A Canadian postal code right
+//     after a province symbol ("ON M5V 3L9") is also accepted without a
+//     keyword: the symbol is the context.
 //   - Every other surface needs a context keyword near the match (an
 //     intlaPattern with score 0). That covers format-only recognizers (CA
 //     postal code, TR plate, ES passport), weak checksums on bare digit runs
@@ -36,7 +39,8 @@ import (
 //     the latter is a one-field change once a source is accepted.
 //
 // All of them run for every language ("*"): the gate, not the request
-// language, is what keeps them precise.
+// language, is what keeps them precise (the one language-scoped rule is the
+// Swedish context-free surface above).
 func ParityIntlA() []analyzer.EntityRecognizer {
 	return []analyzer.EntityRecognizer{
 		NewCASINRecognizer(),
@@ -66,6 +70,9 @@ type intlaPattern struct {
 	// score is the final score of a validated match without context nearby.
 	// Zero means the surface needs a context keyword nearby (gated).
 	score float64
+	// freeIn, when set, limits the context-free score to these request
+	// languages; under any other language the surface is gated.
+	freeIn []string
 	// contextScore is the final score of a validated match with a context
 	// keyword nearby.
 	contextScore float64
@@ -111,20 +118,27 @@ func (r *intlaRecognizer) SupportedEntities() []string  { return []string{r.enti
 func (r *intlaRecognizer) SupportedLanguages() []string { return []string{"*"} }
 
 // Analyze implements analyzer.EntityRecognizer.
-func (r *intlaRecognizer) Analyze(_ context.Context, text string, _ []string, language string) ([]analyzer.RecognizerResult, error) {
+func (r *intlaRecognizer) Analyze(_ context.Context, text string, entities []string, language string) ([]analyzer.RecognizerResult, error) {
 	if text == "" {
 		return nil, nil
 	}
 	type span struct{ s, e int }
 	best := map[span]float64{}
 	var order []span
+	// A match inside a URL is dropped so the wider URL finding stands, but
+	// only when that finding can exist: if the request leaves URL out, the
+	// ID is the only redaction left.
+	yieldURL := intlaWants(entities, "URL")
+	var urls [][]int
+	urlsDone := false
 	// Gated surfaces cannot match unless a keyword or acronym occurs
 	// somewhere in the text, so check that once and skip their regex scan
 	// otherwise. Most text carries none of a recognizer's keywords, and the
 	// scan is the expensive part.
 	keywordChecked, keywordAnywhere := false, false
 	for _, p := range r.patterns {
-		if p.score == 0 {
+		free := p.score > 0 && (len(p.freeIn) == 0 || intlaContains(p.freeIn, language))
+		if !free {
 			if !keywordChecked {
 				keywordAnywhere, keywordChecked = r.anyKeywordIn(text), true
 			}
@@ -136,6 +150,14 @@ func (r *intlaRecognizer) Analyze(_ context.Context, text string, _ []string, la
 			s, e := m[0], m[1]
 			if !intlaIsolated(text, s, e) {
 				continue
+			}
+			if yieldURL {
+				if !urlsDone {
+					urls, urlsDone = intlaURLSpans(text), true
+				}
+				if intlaOverlapsAny(urls, s, e) {
+					continue
+				}
 			}
 			if p.require != nil && !p.require(text, s, e, language) {
 				continue
@@ -149,10 +171,17 @@ func (r *intlaRecognizer) Analyze(_ context.Context, text string, _ []string, la
 			}
 			score := p.contextScore
 			if !r.hasContextNear(text, s, e) {
-				if p.score == 0 {
+				if !free {
 					continue // gated surface, no keyword nearby
 				}
 				score = p.score
+			}
+			if score > intlaYieldScore && intlaAfterDialPrefix(text, s) {
+				// Behind "+46 " or "0046 " the digits are a phone number's
+				// tail: score below every phone recognizer so a phone
+				// finding that starts at the prefix keeps its span. With no
+				// phone finding the match still redacts the digits.
+				score = intlaYieldScore
 			}
 			key := span{s, e}
 			cur, seen := best[key]
@@ -311,17 +340,18 @@ func intlaHasWord(hay, needle string) bool {
 //   - an ASCII letter, digit or underscore touching either edge, or an "@"
 //     on either side (part of an e-mail address);
 //   - a separator that joins it to more digits ("123-456-789-0",
-//     "1234567890.5");
+//     "1234567890.5"), or a hyphen that joins it to a word in front
+//     ("INV-231205-0004", "backup-20231205-0830");
 //   - a space-grouped, letter-free match with another digit group right
-//     next to it ("030 612 345 678": not a 3-3-3 SIN);
-//   - an international dialling prefix in front ("+46 811228-9874"): a
-//     phone number;
-//   - a URL around it ("https://x.example/p/ABC123456/details",
-//     "www.example.com/?id=..."): URLRecognizer covers the whole URL.
+//     next to it ("030 612 345 678": not a 3-3-3 SIN).
 //
-// Without this a fixed-length ID regex happily matches inside longer
-// tokens, and a fragment that outscores the wider finding (phone 0.75, URL
-// 0.6) would replace it in conflict resolution and shrink the redaction.
+// Analyze also drops a match inside a URL (intlaURLSpans) and scores a match
+// behind a dialling prefix below the phone recognizers
+// (intlaAfterDialPrefix). Without these a fixed-length ID regex
+// happily matches inside longer tokens, and a fragment that outscores the
+// wider finding (phone 0.75, URL 0.6) would replace it in conflict
+// resolution and shrink the redaction. Every check here looks at a bounded
+// number of bytes around the match, so the cost stays linear in the text.
 func intlaIsolated(text string, s, e int) bool {
 	if s > 0 {
 		b := text[s-1]
@@ -331,7 +361,7 @@ func intlaIsolated(text string, s, e int) bool {
 		if intlaIsJoiner(b) && s > 1 && intlaIsDigit(text[s-2]) {
 			return false
 		}
-		if intlaAfterDialPrefix(text, s) {
+		if b == '-' && s > 1 && intlaIsWordByte(text[s-2]) {
 			return false
 		}
 	}
@@ -352,7 +382,7 @@ func intlaIsolated(text string, s, e int) bool {
 			return false
 		}
 	}
-	return !intlaInURL(text, s)
+	return true
 }
 
 // intlaDigitGroups reports whether m is digit groups separated by spaces
@@ -369,38 +399,72 @@ func intlaDigitGroups(m string) bool {
 	return true
 }
 
-// intlaInURL reports whether the whitespace-delimited token that contains
-// position s is a URL the way URLRecognizer sees one: it contains "://" or
-// starts with "www.".
-func intlaInURL(text string, s int) bool {
-	i := s
-	for i > 0 && !intlaIsSpace(text[i-1]) {
-		i--
+// intlaURLSpans returns the spans URLRecognizer reports in text, using its
+// own regex (urlRE, url.go), so a match is dropped exactly where the URL
+// finding exists. The regex runs only when the text can contain a URL.
+func intlaURLSpans(text string) [][]int {
+	if !strings.Contains(text, "://") && !intlaHasFoldWWW(text) {
+		return nil
 	}
-	tok := text[i:s]
-	if strings.Contains(tok, "://") {
-		return true
-	}
-	return len(tok) >= 4 && strings.EqualFold(tok[:4], "www.")
+	return urlRE.FindAllStringIndex(text, -1)
 }
 
-func intlaIsSpace(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f' || b == '\v'
+// intlaHasFoldWWW reports whether text contains "www." in any case.
+func intlaHasFoldWWW(text string) bool {
+	for i := 0; i+4 <= len(text); i++ {
+		if text[i+3] == '.' && text[i]|0x20 == 'w' && text[i+1]|0x20 == 'w' && text[i+2]|0x20 == 'w' {
+			return true
+		}
+	}
+	return false
 }
 
-// intlaAfterDialPrefix reports whether text[:s] ends in "+", one to three
-// digits and an optional space or hyphen ("+46 ", "+1-", "+66").
+// intlaOverlapsAny reports whether [s,e) overlaps a span in spans, which
+// are sorted and disjoint (FindAllStringIndex output).
+func intlaOverlapsAny(spans [][]int, s, e int) bool {
+	i := sort.Search(len(spans), func(i int) bool { return spans[i][1] > s })
+	return i < len(spans) && spans[i][0] < e
+}
+
+// intlaWants reports whether a request for entities includes entity (an
+// empty request means every entity).
+func intlaWants(entities []string, entity string) bool {
+	return len(entities) == 0 || intlaContains(entities, entity)
+}
+
+func intlaContains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// intlaYieldScore is the score of a match behind a dialling prefix: below
+// every phone recognizer (PhoneRecognizer 0.75, DE 0.75-0.85, RO 0.80), above
+// the 0.3 server threshold.
+const intlaYieldScore = 0.5
+
+// intlaAfterDialPrefix reports whether text[:s] ends in an international
+// dialling prefix and an optional space or hyphen: "+" and a one- to
+// three-digit country code ("+46 ", "+1-", "+66"), or "00" and the code as
+// a token of its own ("0046 ", "0090-").
 func intlaAfterDialPrefix(text string, s int) bool {
 	i := s
 	if i > 0 && (text[i-1] == ' ' || text[i-1] == '-') {
 		i--
 	}
 	n := 0
-	for i > 0 && n < 4 && intlaIsDigit(text[i-1]) {
+	for i > 0 && n < 6 && intlaIsDigit(text[i-1]) {
 		i--
 		n++
 	}
-	return n >= 1 && n <= 3 && i > 0 && text[i-1] == '+'
+	if n >= 1 && n <= 3 && i > 0 && text[i-1] == '+' {
+		return true
+	}
+	return n >= 3 && n <= 5 && text[i] == '0' && text[i+1] == '0' &&
+		(i == 0 || (!intlaIsWordByte(text[i-1]) && text[i-1] != '+'))
 }
 
 func intlaIsJoiner(b byte) bool { return b == '-' || b == '.' || b == '/' || b == '+' }

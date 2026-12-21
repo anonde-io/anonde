@@ -83,10 +83,17 @@ func intlaTestBump(id string) string {
 	return id[:len(id)-1] + string(last)
 }
 
-// intlaTestSpans runs rec on text and returns each finding's surface.
+// intlaTestSpans runs rec on text under "en" and returns each finding's
+// surface.
 func intlaTestSpans(t *testing.T, rec analyzer.EntityRecognizer, text string) []string {
 	t.Helper()
-	res, err := rec.Analyze(context.Background(), text, nil, "en")
+	return intlaTestSpansIn(t, rec, "en", text)
+}
+
+// intlaTestSpansIn is intlaTestSpans under request language lang.
+func intlaTestSpansIn(t *testing.T, rec analyzer.EntityRecognizer, lang, text string) []string {
+	t.Helper()
+	res, err := rec.Analyze(context.Background(), text, nil, lang)
 	if err != nil {
 		t.Fatalf("Analyze(%q): %v", text, err)
 	}
@@ -113,9 +120,15 @@ type intlaTestCase struct {
 
 func intlaTestRun(t *testing.T, rec analyzer.EntityRecognizer, cases []intlaTestCase) {
 	t.Helper()
+	intlaTestRunIn(t, rec, "en", cases)
+}
+
+// intlaTestRunIn is intlaTestRun under request language lang.
+func intlaTestRunIn(t *testing.T, rec analyzer.EntityRecognizer, lang string, cases []intlaTestCase) {
+	t.Helper()
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := intlaTestSpans(t, rec, tc.text)
+		t.Run(lang+"/"+tc.name, func(t *testing.T) {
+			got := intlaTestSpansIn(t, rec, lang, tc.text)
 			switch {
 			case tc.want == "" && len(got) != 0:
 				t.Errorf("%q: want no finding, got %q", tc.text, got)
@@ -126,10 +139,17 @@ func intlaTestRun(t *testing.T, rec analyzer.EntityRecognizer, cases []intlaTest
 	}
 }
 
-// intlaTestScore returns the score of the single finding rec reports on text.
+// intlaTestScore returns the score of the single finding rec reports on
+// text under "en".
 func intlaTestScore(t *testing.T, rec analyzer.EntityRecognizer, text string) float64 {
 	t.Helper()
-	res, _ := rec.Analyze(context.Background(), text, nil, "en")
+	return intlaTestScoreIn(t, rec, "en", text)
+}
+
+// intlaTestScoreIn is intlaTestScore under request language lang.
+func intlaTestScoreIn(t *testing.T, rec analyzer.EntityRecognizer, lang, text string) float64 {
+	t.Helper()
+	res, _ := rec.Analyze(context.Background(), text, nil, lang)
 	if len(res) != 1 {
 		t.Fatalf("%q: want one finding, got %d", text, len(res))
 	}
@@ -252,6 +272,7 @@ func TestParityIntlA_EngineOverlaps(t *testing.T) {
 		{"ES passport inside a URL never displaces the URL", "Upload your passport scan: https://portal.example.com/passport/ABC123456/details?lang=en", "https://portal.example.com/passport/ABC123456/details?lang=en", "URL"},
 		{"CA SIN inside a URL never displaces the URL", "SIN lookup https://hr.example.ca/employees/712345677/profile", "https://hr.example.ca/employees/712345677/profile", "URL"},
 		{"CA postal code inside a URL never displaces the URL", "postal code https://geo.example.com/ca/M5V3L9/map", "https://geo.example.com/ca/M5V3L9/map", "URL"},
+		{"ES passport inside a bracketed www URL never displaces the URL", "Upload your passport scan: (www.example.com/passport/ABC123456)", "www.example.com/passport/ABC123456", "URL"},
 		{"ID-shaped phone tail never displaces the phone", "personnummer +46 " + pnr[:6] + "-" + pnr[6:], "+46 " + pnr[:6] + "-" + pnr[6:], "PHONE_NUMBER"},
 	}
 	for _, tc := range cases {

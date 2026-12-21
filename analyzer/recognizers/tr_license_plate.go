@@ -12,8 +12,12 @@ import "regexp"
 // three digits. Province codes are 01-81 (the 81 provinces, Presidio
 // tr_license_plate_recognizer.py). Letters are the Latin capitals of the
 // Turkish alphabet (Türk Dil Kurumu: 29 letters, no Q, W or X); plates use
-// no Ç Ğ İ Ö Ş Ü. Presidio's class [A-PR-VY-Z] is the same set. Written
-// with spaces ("34 ABC 123"), hyphens, or no separator.
+// no Ç Ğ İ Ö Ş Ü. Presidio's class [A-PR-VY-Z] is the same set. Plates
+// are printed in capitals, so the letters match upper case only: in the
+// Turkish text that opens the gate, lower- and mixed-case words between
+// numbers are prices, units and dates ("45 bin 500 TL", "12 km 300",
+// "15 Kas 24"). Written with spaces ("34 ABC 123"), hyphens, or no
+// separator.
 //
 // Gated: a format-only surface (PLAN §2.3). A match that is the tail of an
 // Indian registration ("MH 12 AB 1234") is rejected when
@@ -25,7 +29,7 @@ func NewTRLicensePlateRecognizer() *intlaRecognizer {
 		entity: "TR_LICENSE_PLATE",
 		patterns: []intlaPattern{
 			{
-				re: regexp.MustCompile(`(?i)\b(?:0[1-9]|[1-7]\d|8[01])[ -]?` +
+				re: regexp.MustCompile(`\b(?:0[1-9]|[1-7]\d|8[01])[ -]?` +
 					`(?:` + intlaTRPlateLetter + `[ -]?\d{4,5}|` +
 					intlaTRPlateLetter + `{2}[ -]?\d{3,4}|` +
 					intlaTRPlateLetter + `{3}[ -]?\d{2,3})\b`),
@@ -37,7 +41,7 @@ func NewTRLicensePlateRecognizer() *intlaRecognizer {
 			"plaka", "plakası", "plakasi", "plakalı", "plakali",
 			"araç", "arac", "taşıt", "tasit", "ruhsat", "trafik",
 			"license plate", "licence plate", "number plate", "registration plate",
-			"plate number", "plate no", "vehicle registration", "kennzeichen",
+			"plate", "vehicle registration", "kennzeichen",
 		},
 	}
 }

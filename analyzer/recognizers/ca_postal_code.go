@@ -53,15 +53,19 @@ func NewCAPostalCodeRecognizer() *intlaRecognizer {
 			},
 		},
 		keywords: []string{
-			"postal code", "postcode", "post code", "code postal",
-			"zip code", "zipcode", "zip/postal", "zip / postal",
-			"canada", "canadian", "canadien", "canadienne",
+			"postal code", "postcode", "post code", "code postal", "zip",
+			"código postal", "codigo postal", "postleitzahl", "codice postale",
+			"canada", "canadian", "canadien", "canadienne", "canadá",
+			"kanada", "kanadisch", "canadese", "canadiense",
 			"ontario", "quebec", "québec", "british columbia", "colombie-britannique",
 			"alberta", "manitoba", "saskatchewan", "nova scotia", "nouvelle-écosse",
 			"new brunswick", "nouveau-brunswick", "newfoundland", "terre-neuve",
 			"labrador", "prince edward island", "île-du-prince-édouard",
 			"yukon", "northwest territories", "territoires du nord-ouest", "nunavut",
 		},
+		// German "PLZ" and Italian "CAP" (codice di avviamento postale)
+		// count only in capitals: "cap" is an English word.
+		acronyms:  []string{"PLZ", "CAP", "C.A.P."},
 		normalize: intlaAlnumUpper,
 		validate: func(s string) bool {
 			// Re-check the shape after the case-insensitive regex: first
@@ -111,8 +115,9 @@ func intlaCAProvinceBefore(text string, s, _ int, _ string) bool {
 // a shared type, so other recognizers' POSTAL_CODE keywords ("zip",
 // "address", "street", ... from USZipRecognizer under "en") can add 0.35.
 // A wider finding a code could sit inside is guarded structurally instead:
-// e-mail and URL tokens are rejected (intlaIsolated), and address findings
-// win through the address-family rule in conflict resolution.
+// matches in e-mail addresses and URLs are dropped (intlaIsolated, Analyze).
+// No street-address pattern's span includes the code, so address findings
+// do not overlap it.
 const (
 	intlaCAPostalAnchoredScore = 0.7
 	intlaCAPostalKeywordScore  = 0.6
