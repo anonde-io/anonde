@@ -298,8 +298,69 @@ anonde:
   DE_STEUER_ID: ID
   SECRET: SECRET
   DENY_LIST: ~
+  # Country recognizers behind recognizers.ParityDE / ParityUKUS /
+  # ParityIntlA / ParityIntlB. Entity names are Presidio's supported_entity
+  # strings. Every one is an identifier; the canonical vocabulary has no
+  # vehicle class, so plates (DE_KFZ, UK_VEHICLE_REGISTRATION,
+  # TR_LICENSE_PLATE, NG_VEHICLE_REGISTRATION, ZA_LICENSE_PLATE) map to ID
+  # like IN_VEHICLE_REGISTRATION above. UK and CA postcodes emit POSTAL_CODE
+  # and ZA phone numbers PHONE_NUMBER, both already mapped.
+  DE_ID_CARD: ID
+  DE_PASSPORT: ID
+  DE_SOCIAL_SECURITY: ID
+  DE_HEALTH_INSURANCE: ID
+  DE_VAT_ID: ID
+  DE_LANR: ID
+  DE_BSNR: ID
+  DE_TAX_NUMBER: ID
+  DE_KFZ: ID
+  DE_HANDELSREGISTER: ID
+  DE_FUEHRERSCHEIN: ID
+  UK_PASSPORT: ID
+  UK_DRIVING_LICENCE: ID
+  UK_VEHICLE_REGISTRATION: ID
+  ABA_ROUTING_NUMBER: ID
+  US_HEALTH_INSURANCE_MEMBER_ID: ID
+  US_PRIOR_AUTHORIZATION_NUMBER: ID
+  US_CLAIM_NUMBER: ID
+  US_PRESCRIPTION_NUMBER: ID
+  US_REFERRAL_NUMBER: ID
+  US_PROVIDER_TAX_ID: ID
+  CA_SIN: ID
+  SE_PERSONNUMMER: ID
+  SE_ORGANISATIONSNUMMER: ID
+  TR_NATIONAL_ID: ID
+  TR_LICENSE_PLATE: ID
+  TH_TNIN: ID
+  ES_PASSPORT: ID
+  IN_GSTIN: ID
+  KR_BRN: ID
+  KR_FRN: ID
+  KR_DRIVER_LICENSE: ID
+  KR_PASSPORT: ID
+  NG_NIN: ID
+  NG_VEHICLE_REGISTRATION: ID
+  PH_PASSPORT: ID
+  PH_TIN: ID
+  PH_UMID: ID
+  ZA_ID_NUMBER: ID
+  ZA_PASSPORT: ID
+  ZA_INCOME_TAX_NUMBER: ID
+  ZA_VAT_NUMBER: ID
+  ZA_DRIVER_LICENSE: ID
+  ZA_COMPANY_REGISTRATION: ID
+  ZA_TRAFFIC_REGISTER_NUMBER: ID
+  ZA_LICENSE_PLATE: ID
+  # Generic types (recognizers.ParityGeneric). The ai4privacy gold labels
+  # coordinates LOCATION. UUID is dropped from scoring: the server's default
+  # operator for UUID is Keep (detect only), so a UUID finding leaves the
+  # value in the anonymized text, and counting it as coverage would hide
+  # that leak.
+  GEO_COORDINATES: LOCATION
+  UUID: ~
 
-# Microsoft Presidio entity labels (see runner_presidio.py output).
+# Presidio entity labels (see runner_presidio.py output). Presidio is
+# community-maintained at data-privacy-stack/presidio.
 presidio:
   PERSON: PERSON
   LOCATION: LOCATION
@@ -335,6 +396,20 @@ presidio:
   IN_VOTER: ID
   IN_PASSPORT: ID
   MEDICAL_LICENSE: ID
+  # UK and US recognizers Presidio ships disabled; mapped so a run that
+  # enables them scores their types. UK_POSTCODE is the name Presidio uses
+  # where anonde emits POSTAL_CODE.
+  UK_POSTCODE: ADDRESS
+  UK_PASSPORT: ID
+  UK_DRIVING_LICENCE: ID
+  UK_VEHICLE_REGISTRATION: ID
+  ABA_ROUTING_NUMBER: ID
+  US_HEALTH_INSURANCE_MEMBER_ID: ID
+  US_PRIOR_AUTHORIZATION_NUMBER: ID
+  US_CLAIM_NUMBER: ID
+  US_PRESCRIPTION_NUMBER: ID
+  US_REFERRAL_NUMBER: ID
+  US_PROVIDER_TAX_ID: ID
 
 # Python sidecar GLiNER PII output (see bench/runners/gliner.py).
 # Already canonicalised at runner level; pass-through with anonde-style
