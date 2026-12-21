@@ -65,8 +65,9 @@ header).
 # Docker reachable?
 docker info >/dev/null && echo ok
 
-# Free disk for the NER image build (the published 0.2.0 image takes
-# 2.66 GB on disk with containerd, linux/arm64):
+# Free disk for the NER image build, at least the 2.66 GB the published
+# 0.2.0 image takes on disk with containerd (linux/arm64); a local build
+# also keeps the build stage and its caches:
 df -h $(docker info --format '{{.DockerRootDir}}' 2>/dev/null || echo /var/lib/docker)
 ```
 

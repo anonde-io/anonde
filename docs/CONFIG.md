@@ -304,8 +304,8 @@ rejects:
   NER recognizer;
 - a missing, unreadable or over-16-MiB file.
 
-Every problem is reported at once, with its file and line, and the column
-where the parser gives one:
+Every problem is reported at once, with its file and, where known, its
+line and column:
 
 ```text
 ANONDE_RECOGNIZERS_CONFIG: recognizer config bad.yaml is invalid (3 problems):

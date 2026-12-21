@@ -303,8 +303,10 @@ type AnalyzerOptions struct {
 	// allow_list, plus at most 100000 deny_list findings per request:
 	// overlapping matches of one term are one finding, matches that only
 	// touch are separate ones. More is rejected with InvalidArgument
-	// (HTTP 400). A term is matched within one line of logs and ndjson
-	// content, so a term holding a line break never matches there.
+	// (HTTP 400). In logs and ndjson content a term is matched within one
+	// line (or, on a JSON line, within one decoded string value), so a term
+	// holding a line break matches there only inside a JSON string that
+	// holds one (written \n).
 	DenyList []string `protobuf:"bytes,7,rep,name=deny_list,json=denyList,proto3" json:"deny_list,omitempty"`
 }
 

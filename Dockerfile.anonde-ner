@@ -1,7 +1,7 @@
 # Dockerfile.anonde-ner — anonde server with the GLiNER NER backend
 # baked in. Larger image (the 0.2.0 linux/arm64 image is 1.19 GB
 # compressed, 2.66 GB on disk with containerd; see docs/DEPLOYMENT.md;
-# see GLINER_QUANT and SIGNATURE_QUANT below for smaller builds) but
+# see the INT8 note and SIGNATURE_QUANT below for smaller builds) but
 # self-contained: no model download at startup, no outbound network
 # needed, deterministic cold start.
 #
@@ -32,9 +32,10 @@
 #     corpora × 5 languages); INT8 quantization uniformly depresses
 #     GLiNER's sigmoid logits ~0.18, pushing a band of true spans below
 #     the threshold on multilingual legal / clinical text. Memory-
-#     constrained deployments can swap back to INT8 by rebuilding with
-#     `GLINER_ONNX_FILE=onnx/model_quint8.onnx` (a smaller ONNX file,
-#     so a smaller image). The multilingual variant was tried first but its sigmoid
+#     constrained deployments can swap back to INT8 by setting
+#     `GLINER_ONNX_FILE=onnx/model_quint8.onnx` in both ENV blocks below
+#     and rebuilding (a smaller ONNX file, so a smaller image); it is an
+#     ENV, not a build argument. The multilingual variant was tried first but its sigmoid
 #     scores ran 4-5x lower than the English base on identical text
 #     (e.g. PERSON@0.17 vs 0.80 on "Elena Rossi"), making per-deployment
 #     threshold tuning brittle.

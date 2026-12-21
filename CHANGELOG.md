@@ -55,16 +55,18 @@ community-maintained project at `data-privacy-stack/presidio`.
   and the Presidio-compatible routes under `/presidio/` (`analyze`,
   `anonymize`, `deanonymize`, `recognizers`, `supportedentities`,
   `anonymizers`, `deanonymizers`, `health`) are served on the same port
-  as the rest of the API, always on and, like it, with no authentication
-  of their own. A gateway that blocks a list of known paths, rather than
+  as the rest of the API, as are the Connect and gRPC methods
+  `/anonde.v1.Service/AnalyzeContent` and `/anonde.v1.Service/ListEntities`,
+  always on and, like the rest, with no authentication of their own. A gateway that blocks a list of known paths, rather than
   allowing one, exposes them after the upgrade.
 - **`POST /v1/anonymizations`: findings and tokens no longer pair one to
   one.** UUIDs are reported in `findings` and counted in
-  `detected_entity_size` but get no token, and a finding that loses an
-  overlap can leave a part of its own next to the winner (see Changed).
-  A client that matches `findings` to `tokens` by position, or expects
-  `detected_entity_size` to equal the number of tokens, has to match
-  them by span instead.
+  `detected_entity_size` but get no token. A client that matches
+  `findings` to `tokens` by position, or expects `detected_entity_size`
+  to equal the number of tokens, has to match them by span instead.
+  Separately, one entity can now yield several findings, each with its
+  own token, where a finding that loses an overlap keeps a part of its
+  own (see Changed).
 - **Go library: `operators.Hash` values can no longer be compared with
   `==`.** The new `Salt []byte` field makes the struct incomparable, so
   code that compares two `Hash` values (or uses one as a map key) no
@@ -227,8 +229,9 @@ community-maintained project at `data-privacy-stack/presidio`.
   with no letter or digit (a lone space, line break or `.`) is not
   reported, so it is not replaced by a token of its own, a leftover
   part does not take a line break at its edge, and a line break left
-  between two findings of different types stays in the text. (Two findings of the same type that only white space separates,
-  line breaks included, are still joined into one token, as before.)
+  between two findings of different types stays in the text. (Two
+  findings of the same type that only white space separates, line
+  breaks included, are still joined into one token, as before.)
   Ties between overlapping findings are now broken by
   a fixed order (start, score, length, validated recognizer, entity
   type, recognizer name), so the same input always gives the same
