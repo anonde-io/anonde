@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,7 +24,7 @@ func writeText(w io.Writer, rep *report) error {
 		line := fmt.Sprintf("%s:%d:%d: %s score=%.2f recognizer=%s",
 			safePath(f.Path), f.Line, f.Column, f.EntityType, f.Score, f.Recognizer)
 		if rep.showValues {
-			line += " value=" + strconv.Quote(f.Value)
+			line += " value=" + quoteForLog(f.Value)
 		}
 		if _, err := fmt.Fprintln(w, line); err != nil {
 			return err
@@ -81,8 +82,13 @@ type jsonSummary struct {
 	Findings          int            `json:"findings"`
 	ByEntity          map[string]int `json:"by_entity"`
 	Errors            int            `json:"errors"`
-	FailOn            int            `json:"fail_on"`
-	ExitCode          int            `json:"exit_code"`
+	// Unscanned counts errors plus text files over --max-file-bytes;
+	// Complete is Unscanned == 0. Check Complete, not Errors, to know
+	// whether every file was scanned.
+	Unscanned int  `json:"unscanned"`
+	Complete  bool `json:"complete"`
+	FailOn    int  `json:"fail_on"`
+	ExitCode  int  `json:"exit_code"`
 }
 
 func writeJSON(w io.Writer, rep *report, code int) error {
@@ -98,6 +104,8 @@ func writeJSON(w io.Writer, rep *report, code int) error {
 			Findings:          len(rep.findings),
 			ByEntity:          map[string]int{},
 			Errors:            len(rep.errs),
+			Unscanned:         rep.unscanned(),
+			Complete:          rep.unscanned() == 0,
 			FailOn:            rep.failOn,
 			ExitCode:          code,
 		},
@@ -126,9 +134,23 @@ func writeJSON(w io.Writer, rep *report, code int) error {
 	for _, e := range rep.errs {
 		out.Errors = append(out.Errors, jsonError{Path: e.Path, Message: errText(e.Err)})
 	}
-	enc := json.NewEncoder(w)
+	return encodeLogSafeJSON(w, out)
+}
+
+// encodeLogSafeJSON writes v as indented JSON with every "##[" written as
+// "#\u0023[". The document decodes to the same values, but a file name or
+// value holding "##[" can no longer be read as a legacy GitHub Actions
+// workflow command when the report is printed to a CI log. ("##[" only
+// occurs inside JSON strings, so the replacement is always valid.)
+func encodeLogSafeJSON(w io.Writer, v any) error {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
 	enc.SetIndent("", "  ")
-	return enc.Encode(out)
+	if err := enc.Encode(v); err != nil {
+		return err
+	}
+	_, err := w.Write(bytes.ReplaceAll(buf.Bytes(), []byte("##["), []byte(`#\u0023[`)))
+	return err
 }
 
 // writeGitHub prints GitHub Actions workflow commands, one annotation per
@@ -139,7 +161,10 @@ func writeJSON(w io.Writer, rep *report, code int) error {
 // Escaping follows @actions/core (toolkit packages/core/src/command.ts):
 // message data escapes % CR LF; property values also escape : and ,. This
 // keeps every command on one line, so a file name or value cannot inject a
-// second workflow command.
+// second workflow command. Each line is a well-formed "::" command, which
+// the runner parses before trying its legacy "##[" syntax, so a "##[" in a
+// file name or value inside these lines is not read as a command (it is
+// neutralised everywhere else: see safePath).
 func writeGitHub(w io.Writer, rep *report) error {
 	level := "warning"
 	if rep.failed() {
@@ -148,7 +173,7 @@ func writeGitHub(w io.Writer, rep *report) error {
 	for _, f := range rep.findings {
 		msg := fmt.Sprintf("%s detected by %s (score %.2f)", f.EntityType, f.Recognizer, f.Score)
 		if rep.showValues {
-			msg += ": " + strconv.Quote(f.Value)
+			msg += ": " + quoteForLog(f.Value)
 		}
 		_, err := fmt.Fprintf(w, "::%s file=%s,line=%d,endLine=%d,col=%d,endColumn=%d,title=%s::%s\n",
 			level, ghProperty(f.Path), f.Line, f.EndLine, f.Column, f.EndColumn,
@@ -192,7 +217,7 @@ func writeDiagnostics(w io.Writer, rep *report, opts options) {
 		}
 	}
 	for _, e := range rep.errs {
-		fmt.Fprintf(w, "anonde-scan: error: %s: %s\n", safePath(e.Path), errText(e.Err))
+		fmt.Fprintf(w, "anonde-scan: error: %s: %s\n", safePath(e.Path), safePath(errText(e.Err)))
 	}
 
 	reasons := map[string]int{}
@@ -245,20 +270,33 @@ func errText(err error) string {
 	return err.Error()
 }
 
-// safePath returns p, or p quoted when it holds control characters or
-// invalid UTF-8, or starts with "::", so a hostile file name cannot rewrite
-// the terminal, split an output line, or start a line that the GitHub
-// Actions runner would parse as a workflow command.
+// safePath returns p unchanged when it is safe to print on its own line
+// of a CI log, and quoted (see quoteForLog) otherwise: when it holds invalid
+// UTF-8 or control characters (which could rewrite the terminal or split
+// the line), starts with "::" after leading spaces (the GitHub Actions
+// runner trims a line and parses "::cmd" as a workflow command), or holds
+// "##[" anywhere (the runner's legacy command syntax, matched anywhere in a
+// line). Used for every path and error text printed in text format and on
+// standard error.
 func safePath(p string) string {
-	if !utf8.ValidString(p) || strings.HasPrefix(p, "::") {
-		return strconv.Quote(p)
+	if !utf8.ValidString(p) || strings.Contains(p, "##[") ||
+		strings.HasPrefix(strings.TrimLeftFunc(p, unicode.IsSpace), "::") {
+		return quoteForLog(p)
 	}
 	for _, r := range p {
 		if unicode.IsControl(r) {
-			return strconv.Quote(p)
+			return quoteForLog(p)
 		}
 	}
 	return p
+}
+
+// quoteForLog Go-quotes s and writes "##[" as "#\x23[": still a valid Go
+// string literal for the same text, but no longer the runner's legacy
+// command marker. Quoting alone does not help there, because the runner
+// looks for "##[" anywhere in a line.
+func quoteForLog(s string) string {
+	return strings.ReplaceAll(strconv.Quote(s), "##[", `#\x23[`)
 }
 
 func plural(n int, noun string) string {

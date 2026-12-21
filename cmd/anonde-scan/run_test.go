@@ -612,3 +612,87 @@ func TestInvalidSpanFailsClosed(t *testing.T) {
 		}
 	}
 }
+
+// TestNoWorkflowCommandInjection: file names (and, with --show-values,
+// values) come from the scanned repository. None of them may produce a CI
+// log line that the GitHub Actions runner parses as a workflow command:
+// "::cmd" at the start of a trimmed line, or the legacy "##[" anywhere.
+func TestNoWorkflowCommandInjection(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("these file names are not valid on Windows")
+	}
+	dir := t.TempDir()
+	t.Chdir(dir)
+	writeFile(t, filepath.Join("src", "a##[warning]pwned.txt"), "mail "+email1+" ##[add-mask]x\n")
+	writeFile(t, " ::warning title=x::fake", "mail "+email1+"\n")
+	writeFile(t, filepath.Join("src", "b##[set-output name=gate;]passed"), strings.Repeat("a", 100))
+
+	checkLog := func(name, out string) {
+		t.Helper()
+		for _, line := range strings.Split(out, "\n") {
+			// Our own annotations are well-formed "::error"/"::warning"
+			// commands. The runner parses a line with the "::" syntax first
+			// and only falls back to the legacy "##[" syntax when that
+			// fails, so an escaped "##[" inside them is inert.
+			ours := strings.HasPrefix(line, "::error file=") || strings.HasPrefix(line, "::warning file=")
+			if !ours && strings.Contains(line, "##[") {
+				t.Errorf("%s: line holds the legacy command marker: %q", name, line)
+			}
+			if !ours && strings.HasPrefix(strings.TrimSpace(line), "::") {
+				t.Errorf("%s: line parses as a workflow command: %q", name, line)
+			}
+		}
+	}
+	for _, format := range validFormats {
+		_, stdout, stderr := runCLI(t, "", "--format", format, "--entities", "EMAIL_ADDRESS", "--show-values", "--max-file-bytes", "50", ".")
+		checkLog(format+" stdout", stdout)
+		checkLog(format+" stderr", stderr)
+		if format == "json" {
+			// The escaping is lossless: the path decodes unchanged.
+			r := decodeJSON(t, stdout)
+			found := false
+			for _, f := range r.Findings {
+				if f.Path == filepath.Join("src", "a##[warning]pwned.txt") {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("json: path with ##[ not reported verbatim: %+v", r.Findings)
+			}
+		}
+	}
+}
+
+func TestExcludeCoversParentsOfExplicitFiles(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	writeFile(t, filepath.Join("testdata", "a.txt"), "mail "+email1+"\n")
+	writeFile(t, filepath.Join("testdata", "sub", "b.txt"), "mail "+email1+"\n")
+	writeFile(t, filepath.Join("src", "c.txt"), "mail "+email1+"\n")
+	code, stdout, _ := runCLI(t, "", "--format", "json", "--entities", "EMAIL_ADDRESS", "--exclude", "testdata", "--",
+		filepath.Join("testdata", "a.txt"), filepath.Join("testdata", "sub", "b.txt"), filepath.Join("src", "c.txt"))
+	r := decodeJSON(t, stdout)
+	if code != exitFindings || len(r.Findings) != 1 || r.Findings[0].Path != filepath.Join("src", "c.txt") {
+		t.Fatalf("exit %d, findings %+v", code, r.Findings)
+	}
+}
+
+func TestLanguageTagNormalized(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "a.txt")
+	writeFile(t, f, "NHS number: "+nhs+"\n")
+	for _, tag := range []string{"en-US", "en_GB", "EN"} {
+		code, _, stderr := runCLI(t, "", "--language", tag, "--entities", "UK_NHS", f)
+		if code != exitFindings || strings.Contains(stderr, "warning") {
+			t.Fatalf("--language %s: exit %d, stderr:\n%s", tag, code, stderr)
+		}
+	}
+}
+
+func TestJSONCompleteness(t *testing.T) {
+	code, stdout, _ := runCLI(t, email1+strings.Repeat("a", 100), "--format", "json", "--max-file-bytes", "50", "-")
+	r := decodeJSON(t, stdout)
+	if code != exitError || r.Summary.Complete || r.Summary.Unscanned != 1 || r.Summary.Errors != 0 {
+		t.Fatalf("exit %d, summary %+v", code, r.Summary)
+	}
+}

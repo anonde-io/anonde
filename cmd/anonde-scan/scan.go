@@ -213,8 +213,10 @@ func (s *scanner) scan(ctx context.Context, paths []string) *report {
 // problems (unreadable directories, symlinks, special files) land in rep.
 //
 // Exclusion rules: --exclude patterns apply to every file and directory
-// found while walking and to files named on the command line, but never to
-// a directory named on the command line (so "--exclude '.*' ." still scans
+// found while walking, and to files named on the command line together
+// with the parent directories in the path as given (so "--exclude testdata"
+// also drops "testdata/sub/a.txt" passed by xargs). They never apply to a
+// directory named on the command line (so "--exclude '.*' ." still scans
 // "."). VCS directories are skipped only while walking.
 func (s *scanner) collect(paths []string, rep *report) []target {
 	var targets []target
@@ -243,7 +245,7 @@ func (s *scanner) collect(paths []string, rep *report) []target {
 			continue
 		}
 		if !info.IsDir() {
-			if s.excluded(clean) {
+			if s.excludedFile(clean) {
 				continue
 			}
 			add(target{path: clean, osPath: clean})
@@ -318,6 +320,24 @@ func (s *scanner) excluded(p string) bool {
 		}
 	}
 	return false
+}
+
+// excludedFile reports whether a file named on the command line, or one of
+// the parent directories in its path as given, matches an --exclude
+// pattern. "." and ".." components never match.
+func (s *scanner) excludedFile(p string) bool {
+	if s.excluded(p) {
+		return true
+	}
+	for dir := filepath.Dir(p); ; dir = filepath.Dir(dir) {
+		base := filepath.Base(dir)
+		if base == "." || base == ".." || base == string(filepath.Separator) || dir == filepath.VolumeName(dir)+string(filepath.Separator) {
+			return false
+		}
+		if s.excluded(dir) {
+			return true
+		}
+	}
 }
 
 // scanTarget reads one target and analyzes it. It returns either findings,
@@ -459,7 +479,10 @@ func (s *scanner) analyze(ctx context.Context, text string) ([]analyzer.Recogniz
 		if r.Start < 0 || r.End > len(text) || r.Start >= r.End {
 			// A recognizer bug. Fail the file loudly instead of dropping
 			// the finding: a silently dropped finding would let the gate
-			// pass.
+			// pass. (This sees what Analyze returns. Analyze itself drops
+			// out-of-range spans while mapping ANSI-stripped offsets back,
+			// and tolerates a failing pattern recognizer; neither is
+			// visible here.)
 			return nil, fmt.Errorf("recognizer %s returned an invalid span [%d,%d) for a %d-byte text",
 				r.RecognizerName, r.Start, r.End, len(text))
 		}

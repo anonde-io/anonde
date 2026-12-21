@@ -1,12 +1,10 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/url"
 	"path/filepath"
-	"strconv"
 	"strings"
 )
 
@@ -145,7 +143,7 @@ func writeSARIF(w io.Writer, rep *report, code int) error {
 		msg := fmt.Sprintf("%s detected by %s (score %.2f)", f.EntityType, f.Recognizer, f.Score)
 		region := &sarifRegion{StartLine: f.Line, StartColumn: f.Column, EndLine: f.EndLine, EndColumn: f.EndColumn}
 		if rep.showValues {
-			msg += ": " + strconv.Quote(f.Value)
+			msg += ": " + quoteForLog(f.Value)
 			region.Snippet = &sarifText{Text: f.Value}
 		}
 		results = append(results, sarifResult{
@@ -199,9 +197,7 @@ func writeSARIF(w io.Writer, rep *report, code int) error {
 			Results:    results,
 		}},
 	}
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(doc)
+	return encodeLogSafeJSON(w, doc)
 }
 
 // sarifURI turns a display path into a SARIF artifact URI. Relative paths

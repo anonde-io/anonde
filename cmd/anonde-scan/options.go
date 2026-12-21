@@ -51,7 +51,8 @@ Flags:
   --entities LIST        only report these entity types, comma-separated and
                          repeatable (default: all; see --list-entities)
   --language LIST        recognizer language(s), comma-separated (default en);
-                         with several, each runs and the results are merged
+                         with several, each runs and the results are merged;
+                         "en-US" and "en_US" mean "en"
   --threshold SCORE      minimum score, 0 to 1 (default 0.3, the server default)
   --allow VALUE          never report a match equal to VALUE (case-insensitive);
                          repeatable
@@ -146,7 +147,7 @@ func newFlagSet(o *options) *flag.FlagSet {
 	fs.SetOutput(io.Discard) // run prints usage and errors itself
 	fs.StringVar(&o.format, "format", "text", "")
 	fs.Var(listFlag{values: &o.entities, split: true, norm: strings.ToUpper}, "entities", "")
-	fs.Var(listFlag{values: &o.languages, split: true, norm: strings.ToLower}, "language", "")
+	fs.Var(listFlag{values: &o.languages, split: true, norm: primaryLanguage}, "language", "")
 	fs.Float64Var(&o.threshold, "threshold", defaultThreshold, "")
 	fs.Var(listFlag{values: &o.allow}, "allow", "")
 	fs.Var(listFlag{values: &o.exclude}, "exclude", "")
@@ -240,6 +241,18 @@ func splitArgs(fs *flag.FlagSet, args []string) (flagArgs, paths []string) {
 		}
 	}
 	return flagArgs, paths
+}
+
+// primaryLanguage lower-cases a language tag and keeps its primary subtag
+// (BCP 47 "en-US" or POSIX "en_US" -> "en"), which is how recognizers
+// declare their languages. Without this, "en-US" would match no
+// language-specific recognizer and quietly run only the universal ones.
+func primaryLanguage(tag string) string {
+	tag = strings.ToLower(tag)
+	if i := strings.IndexAny(tag, "-_"); i > 0 {
+		tag = tag[:i]
+	}
+	return tag
 }
 
 func dedupe(in []string) []string {
