@@ -2,7 +2,7 @@ package recognizers
 
 import (
 	"context"
-	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -161,13 +161,14 @@ func deIDsHasContext(lower string, s, e int, c deIDsContext) bool {
 
 // deIDsIsolated reports whether text[s:e] is a token of its own: no letter or
 // digit touches it, no joiner links it to more of a longer value, and it is
-// not inside a URL. A joiner is "-", "/", "\", "@" or "+" before or after a
-// letter or digit, or "." or "," before or after a digit. Such a token is part
-// of a URL, an email address, a hyphenated case number or an amount, which
-// other recognizers cover whole; emitting the inner part at a higher score
-// would make the conflict resolver drop the whole and leave the rest visible.
-func deIDsIsolated(text string, s, e int) bool {
-	if deIDsInURL(text, s) {
+// not inside a URL (urls, from deIDsURLs(text)). A joiner is "-", "/", "\\",
+// "@" or "+" before or after a letter or digit, or "." or "," before or after
+// a digit. Such a token is part of a URL, an email address, a hyphenated case
+// number or an amount, which other recognizers cover whole; emitting the
+// inner part at a higher score would make the conflict resolver drop the
+// whole and leave the rest visible.
+func deIDsIsolated(text string, urls deIDsURLIndex, s, e int) bool {
+	if urls.contains(s) {
 		return false
 	}
 	if s > 0 {
@@ -197,28 +198,61 @@ func deIDsIsolated(text string, s, e int) bool {
 	return true
 }
 
-// deIDsURLScan bounds how far deIDsInURL looks back for a URL scheme.
-const deIDsURLScan = 2048
+// deIDsURLIndex holds the byte ranges of text that sit inside a URL: from
+// each "://" or "www." (the two starts URLRecognizer anchors on, url.go) to
+// the next whitespace. Sorted and disjoint.
+type deIDsURLIndex [][2]int
 
-// deIDsInURL reports whether position s sits inside a URL: the run of
-// non-space characters that ends at s contains "://" or "www.", the two
-// starts URLRecognizer anchors on (url.go). A query value or fragment
-// ("?kvnr=…&…", "#…") is not linked by a joiner, so this is the check that
-// keeps an identifier there from evicting the URL finding.
-func deIDsInURL(text string, s int) bool {
-	lo := s
-	for lo > 0 && s-lo < deIDsURLScan {
-		r, n := utf8.DecodeLastRuneInString(text[:lo])
-		if unicode.IsSpace(r) {
+// deIDsURLs indexes the URLs of text in one pass, so that an identifier in a
+// query value or fragment ("?kvnr=…&…", "#…"), which no joiner links, does not
+// evict the URL finding. Text without a URL costs one scan and no allocation.
+func deIDsURLs(text string) deIDsURLIndex {
+	var marks []int
+	for i := 0; ; {
+		j := strings.Index(text[i:], "://")
+		if j < 0 {
 			break
 		}
-		lo -= n
+		marks = append(marks, i+j)
+		i += j + 3
 	}
-	run := text[lo:s]
-	if len(run) < 4 {
-		return false
+	for i := 0; ; {
+		j := strings.IndexByte(text[i:], '.')
+		if j < 0 {
+			break
+		}
+		if k := i + j; k >= 3 && strings.EqualFold(text[k-3:k], "www") {
+			marks = append(marks, k-3)
+		}
+		i += j + 1
 	}
-	return strings.Contains(run, "://") || strings.Contains(strings.ToLower(run), "www.")
+	if len(marks) == 0 {
+		return nil
+	}
+	sort.Ints(marks)
+	var out deIDsURLIndex
+	for _, m := range marks {
+		if len(out) > 0 && m < out[len(out)-1][1] {
+			continue // same URL as the previous mark
+		}
+		end := m
+		for end < len(text) {
+			r, n := utf8.DecodeRuneInString(text[end:])
+			if unicode.IsSpace(r) {
+				break
+			}
+			end += n
+		}
+		out = append(out, [2]int{m, end})
+	}
+	return out
+}
+
+// contains reports whether position s lies after a URL start and before the
+// end of that URL.
+func (u deIDsURLIndex) contains(s int) bool {
+	i := sort.Search(len(u), func(i int) bool { return u[i][1] > s })
+	return i < len(u) && u[i][0] < s
 }
 
 // deIDsJoins reports whether separator sep links the token to beyond.
@@ -249,6 +283,22 @@ func deIDsAfterDigitGroup(text string, s int) bool {
 	return end-j >= 1 && end-j <= 5
 }
 
+// deIDsAfterPhonePrefix reports whether text[:s] ends like the start of a
+// phone number whose rest could be text[s:]: an area-code digit group
+// (deIDsAfterDigitGroup), or a ")" or "+" before spaces and tabs
+// ("(040) 381234567", "+49 (40) …"). A bare-digit identifier there would
+// evict the phone finding and leave its prefix visible.
+func deIDsAfterPhonePrefix(text string, s int) bool {
+	if deIDsAfterDigitGroup(text, s) {
+		return true
+	}
+	i := s
+	for i > 0 && (text[i-1] == ' ' || text[i-1] == '\t') {
+		i--
+	}
+	return i > 0 && (text[i-1] == ')' || text[i-1] == '+')
+}
+
 // deIDsHasLetter / deIDsHasDigit report whether s holds an ASCII letter / digit.
 func deIDsHasLetter(s string) bool {
 	for i := 0; i < len(s); i++ {
@@ -268,9 +318,29 @@ func deIDsHasDigit(s string) bool {
 	return false
 }
 
-// deIDsTokenRE matches maximal runs of upper-case ASCII letters and digits:
-// the surface of every letter-and-digit identifier this lane handles.
-var deIDsTokenRE = regexp.MustCompile(`[0-9A-Z]+`)
+// deIDsTokens returns the maximal runs of upper-case ASCII letters and
+// digits whose length is within [minLen, maxLen]: the surface of every
+// letter-and-digit identifier this lane handles. A byte loop, because a
+// regexp here costs several times more on long texts.
+func deIDsTokens(text string, minLen, maxLen int) [][2]int {
+	var out [][2]int
+	for i := 0; i < len(text); {
+		c := text[i]
+		if !isASCIIDigit(c) && (c < 'A' || c > 'Z') {
+			i++
+			continue
+		}
+		j := i + 1
+		for j < len(text) && (isASCIIDigit(text[j]) || (text[j] >= 'A' && text[j] <= 'Z')) {
+			j++
+		}
+		if n := j - i; n >= minLen && n <= maxLen {
+			out = append(out, [2]int{i, j})
+		}
+		i = j
+	}
+	return out
+}
 
 // deIDsSpan is one finding before it becomes an analyzer.RecognizerResult.
 type deIDsSpan struct {
@@ -278,16 +348,36 @@ type deIDsSpan struct {
 	score      float64
 }
 
+// deIDsQuery carries the request parameters a finder may need.
+type deIDsQuery struct {
+	language string   // request language ("de", "en", ...)
+	entities []string // requested entity types; empty means all
+}
+
+// requests reports whether entity type t is among the requested ones (all
+// are, when none is named).
+func (q deIDsQuery) requests(t string) bool {
+	if len(q.entities) == 0 {
+		return true
+	}
+	for _, e := range q.entities {
+		if strings.EqualFold(e, t) {
+			return true
+		}
+	}
+	return false
+}
+
 // deIDsRecognizer is the EntityRecognizer behind every lane-L5 constructor.
-// find returns the spans for one text; findLang, when set, is used instead
-// and also gets the request language. The recognizer adds the entity type
-// and its own name.
+// find returns the spans for one text; findQ, when set, is used instead and
+// also gets the request parameters. The recognizer adds the entity type and
+// its own name.
 type deIDsRecognizer struct {
-	name     string
-	entity   string
-	ctx      deIDsContext
-	find     func(text string) []deIDsSpan
-	findLang func(text, language string) []deIDsSpan
+	name   string
+	entity string
+	ctx    deIDsContext
+	find   func(text string) []deIDsSpan
+	findQ  func(text string, q deIDsQuery) []deIDsSpan
 }
 
 func (r *deIDsRecognizer) Name() string                 { return r.name }
@@ -301,13 +391,13 @@ func (r *deIDsRecognizer) ContextKeywords() map[string][]string {
 }
 
 // Analyze runs the recognizer's finder over text.
-func (r *deIDsRecognizer) Analyze(_ context.Context, text string, _ []string, language string) ([]analyzer.RecognizerResult, error) {
+func (r *deIDsRecognizer) Analyze(_ context.Context, text string, entities []string, language string) ([]analyzer.RecognizerResult, error) {
 	if text == "" {
 		return nil, nil
 	}
 	var spans []deIDsSpan
-	if r.findLang != nil {
-		spans = r.findLang(text, language)
+	if r.findQ != nil {
+		spans = r.findQ(text, deIDsQuery{language: language, entities: entities})
 	} else {
 		spans = r.find(text)
 	}

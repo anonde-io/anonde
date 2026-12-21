@@ -264,7 +264,7 @@ var deIDsDocPriority = map[deIDsDocKind]int{
 
 // deIDsMRZPassportRE finds the document number of a passport's MRZ line 2
 // (TD3): nine characters, the check digit, then the nationality "D<<". The
-// nationality is glued to the check digit, so deIDsTokenRE alone would see
+// nationality is glued to the check digit, so deIDsTokens alone would see
 // an eleven-character token.
 var deIDsMRZPassportRE = regexp.MustCompile(`([0-9A-Z]{9}[0-9])D<<`)
 
@@ -273,10 +273,14 @@ var deIDsMRZPassportRE = regexp.MustCompile(`([0-9A-Z]{9}[0-9])D<<`)
 func deIDsScanDocuments(text, language string) []deIDsDocHit {
 	var lower string // lower-cased on the first candidate token
 	var hits []deIDsDocHit
+	urls := deIDsURLs(text)
 
 	// MRZ passport line: the "D<<" after the check digit marks a passport.
 	for _, m := range deIDsMRZPassportRE.FindAllStringSubmatchIndex(text, -1) {
 		s, e := m[2], m[3]
+		if urls.contains(s) {
+			continue
+		}
 		if s > 0 {
 			c := text[s-1]
 			if (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || c == '<' {
@@ -290,12 +294,9 @@ func deIDsScanDocuments(text, language string) []deIDsDocHit {
 		hits = append(hits, deIDsDocHit{deIDsSpan{s, e, deIDsScoreValidated}, deIDsKindPassport})
 	}
 
-	for _, m := range deIDsTokenRE.FindAllStringIndex(text, -1) {
+	for _, m := range deIDsTokens(text, 8, 10) {
 		s, e := m[0], m[1]
-		if n := e - s; n < 8 || n > 10 {
-			continue
-		}
-		if !deIDsIsolated(text, s, e) {
+		if !deIDsIsolated(text, urls, s, e) {
 			continue
 		}
 		if lower == "" {
@@ -312,7 +313,7 @@ func deIDsScanDocuments(text, language string) []deIDsDocHit {
 func deIDsClassifyDocument(text, lower, language string, s, e int) (deIDsDocHit, bool) {
 	tok := text[s:e]
 	allDigits := digitsOnly(tok)
-	if allDigits && deIDsAfterDigitGroup(text, s) {
+	if allDigits && deIDsAfterPhonePrefix(text, s) {
 		return deIDsDocHit{}, false
 	}
 	// TD1 line 1 of an ID card: "IDD<<" + serial + check digit.
@@ -481,16 +482,16 @@ func deIDsMinRank(a, b int) int {
 	return a
 }
 
-// newDEIDsDocRecognizer builds one recognizer over deIDsScanDocuments that
+// deIDsNewDocRecognizer builds one recognizer over deIDsScanDocuments that
 // keeps the tokens of kind.
-func newDEIDsDocRecognizer(name, entity string, kind deIDsDocKind, ctx deIDsContext) *deIDsRecognizer {
+func deIDsNewDocRecognizer(name, entity string, kind deIDsDocKind, ctx deIDsContext) *deIDsRecognizer {
 	return &deIDsRecognizer{
 		name:   name,
 		entity: entity,
 		ctx:    ctx,
-		findLang: func(text, language string) []deIDsSpan {
+		findQ: func(text string, q deIDsQuery) []deIDsSpan {
 			var out []deIDsSpan
-			for _, h := range deIDsScanDocuments(text, language) {
+			for _, h := range deIDsScanDocuments(text, q.language) {
 				if h.kind == kind {
 					out = append(out, h.deIDsSpan)
 				}
@@ -503,31 +504,31 @@ func newDEIDsDocRecognizer(name, entity string, kind deIDsDocKind, ctx deIDsCont
 // NewDEIDCardRecognizer detects German Personalausweis numbers (DE_ID_CARD).
 // See the file comment for format, check digit and gating.
 func NewDEIDCardRecognizer() *deIDsRecognizer {
-	return newDEIDsDocRecognizer("DEIDCardRecognizer", "DE_ID_CARD", deIDsKindIDCard, deIDsIDCardContext)
+	return deIDsNewDocRecognizer("DEIDCardRecognizer", "DE_ID_CARD", deIDsKindIDCard, deIDsIDCardContext)
 }
 
 // NewDEPassportRecognizer detects German Reisepass numbers (DE_PASSPORT). A
 // token goes to the passport rather than the ID card when a passport context
 // word is closer than an ID-card one, or when it sits in a passport MRZ line.
 func NewDEPassportRecognizer() *deIDsRecognizer {
-	return newDEIDsDocRecognizer("DEPassportRecognizer", "DE_PASSPORT", deIDsKindPassport, deIDsPassportContext)
+	return deIDsNewDocRecognizer("DEPassportRecognizer", "DE_PASSPORT", deIDsKindPassport, deIDsPassportContext)
 }
 
 // NewDEHealthInsuranceRecognizer detects the Krankenversichertennummer
 // (KVNR, DE_HEALTH_INSURANCE): the ten-character unchangeable part printed on
 // the eGK. Checksum-validated, so it runs without context.
 func NewDEHealthInsuranceRecognizer() *deIDsRecognizer {
-	return newDEIDsDocRecognizer("DEHealthInsuranceRecognizer", "DE_HEALTH_INSURANCE", deIDsKindKVNR, deIDsKVNRContext)
+	return deIDsNewDocRecognizer("DEHealthInsuranceRecognizer", "DE_HEALTH_INSURANCE", deIDsKindKVNR, deIDsKVNRContext)
 }
 
 // NewDELANRRecognizer detects the lebenslange Arztnummer (DE_LANR). It needs
 // both a valid check digit and a context word.
 func NewDELANRRecognizer() *deIDsRecognizer {
-	return newDEIDsDocRecognizer("DELANRRecognizer", "DE_LANR", deIDsKindLANR, deIDsLANRContext)
+	return deIDsNewDocRecognizer("DELANRRecognizer", "DE_LANR", deIDsKindLANR, deIDsLANRContext)
 }
 
 // NewDEBSNRRecognizer detects the Betriebsstättennummer (DE_BSNR). It has no
 // check digit, so it needs a valid region code and a context word.
 func NewDEBSNRRecognizer() *deIDsRecognizer {
-	return newDEIDsDocRecognizer("DEBSNRRecognizer", "DE_BSNR", deIDsKindBSNR, deIDsBSNRContext)
+	return deIDsNewDocRecognizer("DEBSNRRecognizer", "DE_BSNR", deIDsKindBSNR, deIDsBSNRContext)
 }

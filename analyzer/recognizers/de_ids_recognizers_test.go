@@ -154,10 +154,17 @@ func TestDEIDs_Recognizers(t *testing.T) {
 		{"lanr and bsnr each take the nearest label", "LANR 381624401, BSNR 721234567",
 			[]deIDsHit{{"DE_LANR", "381624401", v}, {"DE_BSNR", "721234567", cx}}},
 		{"lanr after a phone area code is skipped", "LANR, Tel. 030 381624401", nil},
+		{"bsnr after a parenthesised area code is skipped", "Praxis Dr. Weber, BSNR 721234567, (040) 381234567",
+			[]deIDsHit{{"DE_BSNR", "721234567", cx}}},
+		{"bsnr after a country code is skipped", "Praxis, BSNR 721234567, +49 (40) 381234567",
+			[]deIDsHit{{"DE_BSNR", "721234567", cx}}},
+		{"lanr after a parenthesised area code is skipped", "LANR 381624401 oder (030) 381624401",
+			[]deIDsHit{{"DE_LANR", "381624401", v}}},
 
 		// --- USt-IdNr. -------------------------------------------------
-		{"vat valid without context", "Lieferant DE271839468",
+		{"vat valid with context", "Lieferant, USt-IdNr. DE271839468",
 			[]deIDsHit{{"DE_VAT_ID", "DE271839468", v}}},
+		{"vat valid without context", "Lieferant DE271839468", nil},
 		{"vat grouped", "USt-IdNr.: DE 271 839 468",
 			[]deIDsHit{{"DE_VAT_ID", "DE 271 839 468", v}}},
 		{"vat failed check, context", "USt-IdNr. DE271839469",
@@ -189,6 +196,8 @@ func TestDEIDs_Recognizers(t *testing.T) {
 		{"tax number HE spaced without leading 0", "Steuernummer 53 815 08158",
 			[]deIDsHit{{"DE_TAX_NUMBER", "53 815 08158", cx}}},
 		{"tax number slash bad shape", "Steuernummer 12/2024", nil},
+		{"slash phone after a country code", "Finanzamt München +49 089/123/45678", nil},
+		{"federal-length phone after a country code", "Finanzamt +49 2893081542177", nil},
 		{"spaced phone after country code", "Steuernummer siehe Tel. +49 53 815 08158", nil},
 		{"spaced phone after area code in parens", "Steuernummer siehe Tel. (0) 53 815 08158", nil},
 		{"spaced phone with extension group", "Steuernummer siehe Tel. 053 815 08158 12", nil},
@@ -216,6 +225,10 @@ func TestDEIDs_Recognizers(t *testing.T) {
 			[]deIDsHit{{"DE_HANDELSREGISTER", "HRA 4711 B", cx}}},
 		{"hrb nr", "Muster GmbH, HRB Nr. 5555",
 			[]deIDsHit{{"DE_HANDELSREGISTER", "HRB Nr. 5555", cx}}},
+		{"hrb nr with colon", "Muster GmbH, HRB Nr.: 5555",
+			[]deIDsHit{{"DE_HANDELSREGISTER", "HRB Nr.: 5555", cx}}},
+		{"hrb-nr hyphenated", "Muster GmbH, HRB-Nr. 5555",
+			[]deIDsHit{{"DE_HANDELSREGISTER", "HRB-Nr. 5555", cx}}},
 		{"hrb without context", "HRB 123456", nil},
 		{"hrb before a town starting with B", "Amtsgericht Bonn HRB 9876 Bonn",
 			[]deIDsHit{{"DE_HANDELSREGISTER", "HRB 9876", cx}}},
@@ -357,5 +370,51 @@ func TestDEIDs_Lower(t *testing.T) {
 	}
 	if !strings.HasPrefix(out, "führerschein ärzte öl straße 東京") {
 		t.Errorf("got %q", out)
+	}
+}
+
+// TestDEIDs_KFZEntityFilter checks that a request naming DE_KFZ without
+// PERSON keeps the full plate: no PERSON finding exists to take the district.
+func TestDEIDs_KFZEntityFilter(t *testing.T) {
+	t.Parallel()
+	text := "Kfz-Liste:\nErika Mustermann B-XY 98E"
+	for _, tc := range []struct {
+		entities []string
+		want     string
+	}{
+		{nil, "XY 98E"},
+		{[]string{"DE_KFZ"}, "B-XY 98E"},
+		{[]string{"de_kfz", "EMAIL_ADDRESS"}, "B-XY 98E"},
+		{[]string{"DE_KFZ", "PERSON"}, "XY 98E"},
+	} {
+		res, err := NewDEKFZRecognizer().Analyze(context.Background(), text, tc.entities, "de")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res) != 1 || text[res[0].Start:res[0].End] != tc.want {
+			t.Errorf("entities %v: got %+v, want one span %q", tc.entities, res, tc.want)
+		}
+	}
+}
+
+// TestDEIDs_URLIndex checks the URL ranges deIDsIsolated consults.
+func TestDEIDs_URLIndex(t *testing.T) {
+	t.Parallel()
+	text := "a Q482073154 https://x.de/?k=Q482073154&y=1 b Q482073154 WWW.x.de#Q482073154 c"
+	u := deIDsURLs(text)
+	var inside []bool
+	for i := 0; ; {
+		j := strings.Index(text[i:], "Q482073154")
+		if j < 0 {
+			break
+		}
+		inside = append(inside, u.contains(i+j))
+		i += j + 1
+	}
+	if want := []bool{false, true, false, true}; !reflect.DeepEqual(inside, want) {
+		t.Errorf("inside URL = %v, want %v (index %v)", inside, want, u)
+	}
+	if len(deIDsURLs("no links here")) != 0 {
+		t.Error("index for text without URL")
 	}
 }

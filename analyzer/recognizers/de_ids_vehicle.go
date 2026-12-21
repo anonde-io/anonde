@@ -102,18 +102,27 @@ func deIDsIsContextTerm(word string, c deIDsContext) bool {
 	return false
 }
 
-func deIDsFindKFZ(text string) []deIDsSpan {
+func deIDsFindKFZ(text string, q deIDsQuery) []deIDsSpan {
 	var out []deIDsSpan
 	var lower string
+	urls := deIDsURLs(text)
+	// The trim in deIDsKFZStart only serves a PERSON finding; when the
+	// request names entity types without PERSON, no such finding exists and
+	// the plate keeps its full span.
+	trim := q.requests("PERSON")
 	for _, m := range deIDsKFZRE.FindAllStringIndex(text, -1) {
-		if !deIDsIsolated(text, m[0], m[1]) {
+		if !deIDsIsolated(text, urls, m[0], m[1]) {
 			continue
 		}
 		if lower == "" {
 			lower = deIDsLower(text)
 		}
 		if deIDsHasContext(lower, m[0], m[1], deIDsKFZContext) {
-			out = append(out, deIDsSpan{deIDsKFZStart(text, m[0]), m[1], deIDsScoreContext})
+			s := m[0]
+			if trim {
+				s = deIDsKFZStart(text, s)
+			}
+			out = append(out, deIDsSpan{s, m[1], deIDsScoreContext})
 		}
 	}
 	return out
@@ -126,7 +135,7 @@ func NewDEKFZRecognizer() *deIDsRecognizer {
 		name:   "DEKFZRecognizer",
 		entity: "DE_KFZ",
 		ctx:    deIDsKFZContext,
-		find:   deIDsFindKFZ,
+		findQ:  deIDsFindKFZ,
 	}
 }
 
@@ -194,10 +203,11 @@ func deIDsFuehrerscheinCheck(s string) byte {
 
 func deIDsFindFuehrerschein(text string) []deIDsSpan {
 	var out []deIDsSpan
+	urls := deIDsURLs(text)
 	var lower string
-	for _, m := range deIDsTokenRE.FindAllStringIndex(text, -1) {
+	for _, m := range deIDsTokens(text, 11, 11) {
 		s, e := m[0], m[1]
-		if e-s != 11 || !deIDsIsolated(text, s, e) {
+		if !deIDsIsolated(text, urls, s, e) {
 			continue
 		}
 		if e < len(text) && text[e] == '<' {

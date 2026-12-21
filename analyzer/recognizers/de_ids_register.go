@@ -33,7 +33,7 @@ import (
 // broad (court, register and legal-form words), since the anchor already
 // carries most of the precision.
 
-var deIDsHandelsregisterRE = regexp.MustCompile(`HR[AB] ?(?:Nr\.? ?)?\d{1,6}`)
+var deIDsHandelsregisterRE = regexp.MustCompile(`HR[AB][ \-]?(?:Nr\.?:? ?)?\d{1,6}`)
 
 // deIDsHandelsregisterEnd extends the number at text[:e] over a trailing
 // " B" suffix when that "B" is a token of its own ("HRB 12345 B"), not the
@@ -61,10 +61,11 @@ var deIDsHandelsregisterContext = deIDsContext{
 
 func deIDsFindHandelsregister(text string) []deIDsSpan {
 	var out []deIDsSpan
+	urls := deIDsURLs(text)
 	var lower string
 	for _, m := range deIDsHandelsregisterRE.FindAllStringIndex(text, -1) {
 		s, e := m[0], deIDsHandelsregisterEnd(text, m[1])
-		if !deIDsIsolated(text, s, e) {
+		if !deIDsIsolated(text, urls, s, e) {
 			continue
 		}
 		if lower == "" {

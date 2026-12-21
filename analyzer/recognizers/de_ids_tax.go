@@ -24,9 +24,9 @@ import (
 // is an ISO 7064 MOD 11,10 check digit over the first eight by community
 // consensus (python-stdnum stdnum.de.vat, Presidio DeVatIdRecognizer), not by
 // a normative source. Following plan rule §1.9 (no authoritative source →
-// context-gated), a number that fails the check is still reported when a
-// context word is near (score deIDsScoreSoft); one that passes is reported
-// everywhere.
+// context-gated), every match needs a context word near; the check digit
+// only sets the score (deIDsScoreValidated when it passes, deIDsScoreSoft
+// when it fails).
 
 var deIDsVATRE = regexp.MustCompile(`DE[ .\-]?\d{3}[ .\-]?\d{3}[ .\-]?\d{3}`)
 
@@ -52,30 +52,32 @@ func deIDsISO7064Mod1110(s string) int {
 func deIDsFindVAT(text string) []deIDsSpan {
 	var out []deIDsSpan
 	var lower string
+	urls := deIDsURLs(text)
 	for _, m := range deIDsVATRE.FindAllStringIndex(text, -1) {
-		if !deIDsIsolated(text, m[0], m[1]) {
+		if !deIDsIsolated(text, urls, m[0], m[1]) {
 			continue
 		}
 		digits := stripSeparators(text[m[0]+2 : m[1]])
 		if len(digits) != 9 || !digitsOnly(digits) {
 			continue
 		}
-		if deIDsISO7064Mod1110(digits[:8]) == int(digits[8]-'0') {
-			out = append(out, deIDsSpan{m[0], m[1], deIDsScoreValidated})
-			continue
-		}
 		if lower == "" {
 			lower = deIDsLower(text)
 		}
-		if deIDsHasContext(lower, m[0], m[1], deIDsVATContext) {
-			out = append(out, deIDsSpan{m[0], m[1], deIDsScoreSoft})
+		if !deIDsHasContext(lower, m[0], m[1], deIDsVATContext) {
+			continue
 		}
+		score := deIDsScoreSoft
+		if deIDsISO7064Mod1110(digits[:8]) == int(digits[8]-'0') {
+			score = deIDsScoreValidated
+		}
+		out = append(out, deIDsSpan{m[0], m[1], score})
 	}
 	return out
 }
 
 // NewDEVATIDRecognizer detects the Umsatzsteuer-Identifikationsnummer
-// (DE_VAT_ID). A passing check digit is enough; a failing one needs context.
+// (DE_VAT_ID). It needs a context word; the check digit only sets the score.
 func NewDEVATIDRecognizer() *deIDsRecognizer {
 	return &deIDsRecognizer{
 		name:   "DEVATIDRecognizer",
@@ -202,6 +204,7 @@ func deIDsTaxSpacedFree(text string, s, e int) bool {
 func deIDsFindTaxNumber(text string) []deIDsSpan {
 	var out []deIDsSpan
 	var lower string
+	urls := deIDsURLs(text)
 	emit := func(s, e int) {
 		if lower == "" {
 			lower = deIDsLower(text)
@@ -211,17 +214,18 @@ func deIDsFindTaxNumber(text string) []deIDsSpan {
 		}
 	}
 	for _, m := range deIDsTaxSlashRE.FindAllStringIndex(text, -1) {
-		if deIDsIsolated(text, m[0], m[1]) && deIDsTaxSlashOK(text[m[0]:m[1]]) {
+		if deIDsIsolated(text, urls, m[0], m[1]) && !deIDsAfterPhonePrefix(text, m[0]) &&
+			deIDsTaxSlashOK(text[m[0]:m[1]]) {
 			emit(m[0], m[1])
 		}
 	}
 	for _, m := range deIDsTaxSpacedRE.FindAllStringIndex(text, -1) {
-		if deIDsIsolated(text, m[0], m[1]) && deIDsTaxSpacedFree(text, m[0], m[1]) {
+		if deIDsIsolated(text, urls, m[0], m[1]) && deIDsTaxSpacedFree(text, m[0], m[1]) {
 			emit(m[0], m[1])
 		}
 	}
 	for _, m := range deIDsTaxFederalRE.FindAllStringIndex(text, -1) {
-		if !deIDsIsolated(text, m[0], m[1]) {
+		if !deIDsIsolated(text, urls, m[0], m[1]) || deIDsAfterPhonePrefix(text, m[0]) {
 			continue
 		}
 		v := text[m[0]:m[1]]

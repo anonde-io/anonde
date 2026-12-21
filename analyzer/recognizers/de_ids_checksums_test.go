@@ -178,10 +178,13 @@ func TestDEIDs_OneCheckDigitPasses(t *testing.T) {
 		{"KVNR", func(i int, d byte) string { return fmt.Sprintf("%c%08d%c", 'A'+i%26, i*7919%100000000, d) }, deIDsKVNRValid},
 		{"RVNR", func(i int, d byte) string { return fmt.Sprintf("%08d%c%02d%c", i*104729%100000000, 'A'+i%26, i%100, d) }, deIDsRVNRValid},
 		{"LANR", func(i int, d byte) string { return fmt.Sprintf("%06d%c%02d", i*7907%1000000, d, i%100) }, deIDsLANRValid},
-		// VAT through the recognizer's finder: without context only a passing
-		// check digit is reported, so exactly one of the ten must come back.
-		{"VAT", func(i int, d byte) string { return fmt.Sprintf("DE%08d%c", i*15485863%100000000, d) },
-			func(s string) bool { return len(deIDsFindVAT(s)) == 1 }},
+		// VAT through the recognizer's finder: only a passing check digit
+		// scores deIDsScoreValidated, so exactly one of the ten must.
+		{"VAT", func(i int, d byte) string { return fmt.Sprintf("USt-IdNr. DE%08d%c", i*15485863%100000000, d) },
+			func(s string) bool {
+				sp := deIDsFindVAT(s)
+				return len(sp) == 1 && sp[0].score == deIDsScoreValidated
+			}},
 	}
 	for _, sc := range schemes {
 		for i := 1; i <= 300; i++ {

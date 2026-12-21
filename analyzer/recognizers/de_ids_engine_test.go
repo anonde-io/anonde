@@ -137,6 +137,14 @@ func TestDEIDs_EngineKeepsEnclosingFindings(t *testing.T) {
 			[]string{"Erika", "M-AB 1234"}},
 		{"spaced phone near a tax-number label", "de", "Steuernummer: siehe Bescheid. Tel. +49 53 815 08158",
 			[]string{"+49 53 815 08158"}},
+		{"phone with parenthesised area code near a BSNR label", "de", "Praxis Dr. Weber, BSNR 721234567, (040) 381234567",
+			[]string{"721234567", "(040) 381234"}},
+		{"phone with country code near a BSNR label", "de", "Praxis Dr. Weber, BSNR 721234567, +49 (40) 381234567",
+			[]string{"721234567", "+49 (40) 38123456"}},
+		{"phone near a LANR label", "de", "LANR 381624401 oder (030) 381624401",
+			[]string{"381624401", "(030) "}},
+		{"slash phone near a tax office", "de", "Finanzamt München +49 089/123/45678",
+			[]string{"+49 089"}},
 	}
 	for _, c := range cases {
 		c := c
