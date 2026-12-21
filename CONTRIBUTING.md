@@ -95,8 +95,8 @@ runs map your label onto a canonical type.
 
 Full pipeline + conflict-resolution rules (NER beats patterns for
 PERSON/ORG/LOC/AGE/PROFESSION/NRP regardless of score) live in
-[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). The full
-70-recognizer table is in [`docs/RECOGNIZERS.md`](docs/RECOGNIZERS.md).
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). The table of all
+127 pattern recognizers is in [`docs/RECOGNIZERS.md`](docs/RECOGNIZERS.md).
 
 ## PR conventions
 

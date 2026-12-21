@@ -1,5 +1,5 @@
 // Package anonde provides a Go implementation of the PII detection and
-// anonymization pipeline inspired by Microsoft Presidio.
+// anonymization pipeline inspired by Presidio.
 package anonde
 
 import (
