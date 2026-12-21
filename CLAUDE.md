@@ -10,7 +10,8 @@ re-deriving them. Keep it an index — push detail into
 ## Project
 
 anonde is a **local-first PII anonymize / de-anonymize toolkit**,
-positioned as a competitor to Microsoft Presidio. **Distribution is
+positioned as a competitor to Presidio (community-maintained, at
+`data-privacy-stack/presidio`). **Distribution is
 OSS + self-hosted**: users `go get` the library or `docker pull` the
 image and run it on their own host. We do not run a hosted service —
 the public demo URL is our reference deploy for benchmarks and live
@@ -46,8 +47,8 @@ state.
 - Two image variants ship from the repo:
   - `Dockerfile.anonde` → patterns-only (~12 MB image)
   - `Dockerfile.anonde-ner` → GLiNER PII baked in (~770 MB image,
-    CGO_ENABLED=1, distroless/cc-debian12, bundled
-    libonnxruntime.so.1.26.0)
+    CGO_ENABLED=1, debian:bookworm-slim runtime, libonnxruntime 1.26.0
+    from NuGet with a pinned SHA256 at `/lib/libonnxruntime.so.1`)
 - The NER variant runs `ANALYZER_BACKEND=gliner` with the English-base
   model `knowledgator/gliner-pii-base-v1.0` at threshold 0.40, loaded
   from the **FP32** ONNX (`onnx/model.onnx`) by default — the bench
@@ -104,12 +105,22 @@ points:
 - [`internal/api/`](internal/api/) — three transports on one port: REST
   (grpc-gateway), Connect (Connect/JSON, Connect/Proto, gRPC-Web), and
   native gRPC. Wire JSON is snake_case but camelCase inputs are also
-  accepted.
+  accepted. [`internal/api/presidiocompat/`](internal/api/presidiocompat/)
+  serves the stateless Presidio-compatible REST API under `/presidio/`
+  ([`docs/PRESIDIO_COMPAT.md`](docs/PRESIDIO_COMPAT.md)).
 - [`analyzer/`](analyzer/) — recognizer registry + parallel dispatch +
-  `RemoveConflicts`. The 70 pattern recognizers live in
-  `analyzer/recognizers/`; the `-tags ner` GLiNER recognizers are
+  text normalization (`normalize.go`) + `RemoveConflicts`, where losing a
+  conflict never un-redacts text. The 127 pattern recognizers live in
+  `analyzer/recognizers/` (country sets registered through the
+  `parity_*.go` hooks); the `-tags ner` GLiNER recognizers are
   `ner_gliner.go` / `ner_gliner_flat.go` (+ pool / ensemble variants) in
   the same directory.
+- [`config/`](config/) — public loader for the YAML recognizer config
+  (`ANONDE_RECOGNIZERS_CONFIG`, [`docs/CONFIG.md`](docs/CONFIG.md)).
+- [`cmd/anonde-scan/`](cmd/anonde-scan/) — offline PII scanner for files
+  and CI ([`docs/CLI.md`](docs/CLI.md)).
+- [`deploy/helm/anonde/`](deploy/helm/anonde/) — Helm chart, both image
+  variants, measured memory plan.
 - [`anonymizer/`](anonymizer/) — operators (Replace, Redact, Mask, Hash,
   Encrypt, Synthesize) and the adjacent-span merge.
 - [`internal/store/`](internal/store/) — in-memory + bbolt vault/store
