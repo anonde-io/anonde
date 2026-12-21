@@ -1,0 +1,2 @@
+# CI render case: NER image with its defaults (PDF on, pool 1).
+variant: ner

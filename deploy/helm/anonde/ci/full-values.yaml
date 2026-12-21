@@ -1,0 +1,33 @@
+# CI render case: every optional toggle on.
+variant: ner
+replicaCount: 2
+gliner:
+  poolSize: 2
+pdf:
+  enabled: false
+config:
+  maxContentBytes: 5242880
+  vaultTTL: 30m
+  storeTTL: 30m
+metrics:
+  serviceMonitor:
+    enabled: true
+    labels:
+      release: prometheus
+recognizersConfig:
+  enabled: true
+  content: |
+    version: 1
+    recognizers: []
+telemetry:
+  enabled: false
+  offline: true
+probes:
+  liveness:
+    type: http
+tmpSizeLimit: 2Gi
+extraEnv:
+  - name: GLINER_THRESHOLD
+    value: "0.40"
+podAnnotations:
+  example.com/team: privacy

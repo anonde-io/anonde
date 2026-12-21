@@ -1,0 +1,224 @@
+{{- include "anonde.validate" . }}
+{{- $variant := include "anonde.variant" . }}
+{{- $metrics := eq (include "anonde.metricsEnabled" .) "true" }}
+{{- $dataDir := "/var/lib/anonde" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "anonde.fullname" . }}
+  labels:
+    {{- include "anonde.labels" . | nindent 4 }}
+spec:
+  replicas: {{ int .Values.replicaCount }}
+  strategy:
+    {{- if .Values.persistence.enabled }}
+    # bbolt holds an exclusive file lock: the old pod must be gone before
+    # the new one opens the database.
+    type: Recreate
+    {{- else }}
+    type: RollingUpdate
+    {{- end }}
+  selector:
+    matchLabels:
+      {{- include "anonde.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      {{- $checksum := and .Values.recognizersConfig.enabled (not .Values.recognizersConfig.existingConfigMap) }}
+      {{- if or $checksum .Values.podAnnotations }}
+      annotations:
+        {{- if $checksum }}
+        checksum/recognizers-config: {{ .Values.recognizersConfig.content | sha256sum }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+      labels:
+        {{- include "anonde.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "anonde.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      # Service links would inject ANONDE_* variables (e.g. ANONDE_PORT)
+      # for a Service named "anonde" into the server's env namespace.
+      enableServiceLinks: false
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: anonde
+          image: {{ include "anonde.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ int .Values.containerPort }}
+              protocol: TCP
+            {{- if $metrics }}
+            - name: metrics
+              containerPort: {{ int .Values.metrics.port }}
+              protocol: TCP
+            {{- end }}
+          env:
+            - name: ANONDE_ADDR
+              value: {{ printf ":%d" (int .Values.containerPort) | quote }}
+            - name: ANALYZER_BACKEND
+              value: {{ ternary "gliner" "patterns" (eq $variant "ner") | quote }}
+            - name: ANONDE_DATA_DIR
+              value: {{ $dataDir | quote }}
+            - name: STORE_BACKEND
+              value: {{ ternary "bbolt" "memory" (.Values.persistence.enabled | default false) | quote }}
+            {{- if and .Values.persistence.enabled .Values.vault.encryptionKey.existingSecret }}
+            - name: ANONDE_VAULT_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.vault.encryptionKey.existingSecret | quote }}
+                  key: {{ .Values.vault.encryptionKey.secretKey | default "ANONDE_VAULT_KEY" | quote }}
+            {{- end }}
+            - name: ANONDE_MAX_CONCURRENT_REQUESTS
+              value: {{ include "anonde.maxConcurrentRequests" . | quote }}
+            {{- if ne (include "anonde.isAuto" .Values.config.maxContentBytes) "true" }}
+            - name: MAX_CONTENT_BYTES
+              value: {{ include "anonde.maxContentBytes" . | quote }}
+            {{- end }}
+            {{- with .Values.config.vaultTTL }}
+            - name: ANONDE_VAULT_TTL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.config.storeTTL }}
+            - name: ANONDE_STORE_TTL
+              value: {{ . | quote }}
+            {{- end }}
+            - name: ANONDE_PDF_ENABLED
+              value: {{ ternary "1" "0" (eq (include "anonde.pdfEnabled" .) "true") | quote }}
+            {{- if eq $variant "ner" }}
+            - name: GLINER_POOL_SIZE
+              value: {{ include "anonde.poolSize" . | quote }}
+            - name: WARMUP_ON_START
+              value: {{ ternary "1" "0" (.Values.gliner.warmupOnStart | default false) | quote }}
+            {{- end }}
+            {{- if $metrics }}
+            - name: METRICS_BIND
+              value: {{ printf ":%d" (int .Values.metrics.port) | quote }}
+            {{- end }}
+            {{- if not .Values.telemetry.enabled }}
+            - name: ANONDE_TELEMETRY
+              value: "off"
+            {{- end }}
+            {{- if .Values.telemetry.offline }}
+            - name: ANONDE_OFFLINE
+              value: "1"
+            {{- end }}
+            {{- if .Values.recognizersConfig.enabled }}
+            - name: ANONDE_RECOGNIZERS_CONFIG
+              value: {{ printf "%s/%s" (.Values.recognizersConfig.mountPath | trimSuffix "/") .Values.recognizersConfig.key | quote }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.extraEnvFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if .Values.probes.startup.enabled }}
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: {{ int .Values.probes.startup.periodSeconds }}
+            timeoutSeconds: {{ int .Values.probes.startup.timeoutSeconds }}
+            failureThreshold: {{ include "anonde.startupFailureThreshold" . }}
+          {{- end }}
+          {{- if .Values.probes.readiness.enabled }}
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: {{ int .Values.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ int .Values.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ int .Values.probes.readiness.failureThreshold }}
+          {{- end }}
+          {{- if .Values.probes.liveness.enabled }}
+          livenessProbe:
+            {{- if eq (toString .Values.probes.liveness.type) "http" }}
+            httpGet:
+              path: /v1/health
+              port: http
+            {{- else }}
+            tcpSocket:
+              port: http
+            {{- end }}
+            periodSeconds: {{ int .Values.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ int .Values.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ int .Values.probes.liveness.failureThreshold }}
+          {{- end }}
+          resources:
+            {{- include "anonde.resources" . | trim | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: {{ $dataDir }}
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.recognizersConfig.enabled }}
+            - name: recognizers-config
+              mountPath: {{ .Values.recognizersConfig.mountPath | trimSuffix "/" }}
+              readOnly: true
+            {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "anonde.pvcName" . }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: tmp
+          {{- with .Values.tmpSizeLimit }}
+          emptyDir:
+            sizeLimit: {{ . }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- if .Values.recognizersConfig.enabled }}
+        - name: recognizers-config
+          configMap:
+            name: {{ include "anonde.recognizersConfigMapName" . }}
+            items:
+              - key: {{ .Values.recognizersConfig.key }}
+                path: {{ .Values.recognizersConfig.key }}
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

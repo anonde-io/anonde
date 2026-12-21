@@ -1,0 +1,247 @@
+# Default values for the anonde chart.
+#
+# anonde has NO built-in authentication. Keep the Service internal
+# (ClusterIP) and put your own gateway / mTLS in front of it. The
+# reveal endpoints return the original cleartext. See SECURITY.md.
+
+# -- Which image to run.
+#   patterns: ghcr.io/anonde-io/anonde. Pure Go, regex + checksum
+#             recognizers, no NER, no PDF endpoint. Small and cheap.
+#   ner:      ghcr.io/anonde-io/anonde-ner. Adds the GLiNER PII model
+#             (person / organization / location detection), PDF
+#             redaction and OCR. Needs ~2.4 GiB RAM with the defaults
+#             below (see "resources").
+variant: patterns
+
+image:
+  # Image per variant. Names come from .github/workflows/release.yml.
+  repositories:
+    patterns: ghcr.io/anonde-io/anonde
+    ner: ghcr.io/anonde-io/anonde-ner
+  # Empty = the chart's appVersion. Release tags carry no "v" prefix:
+  # 0.2.0, 0.2, latest, sha-<short>.
+  tag: ""
+  # Optional digest pin (sha256:...). Wins over tag when set.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# -- Number of pods. Each pod has its own token vault: a token minted on
+# one pod can only be revealed on that pod. With more than one replica
+# the Service switches to ClientIP session affinity (see service) so a
+# client keeps hitting the same pod; for anything stricter, route by
+# (tenant_id, anonymization id) in your own gateway. Must be 1 when
+# persistence is enabled (bbolt is a single-writer file).
+replicaCount: 1
+
+serviceAccount:
+  create: true
+  # Empty = the release fullname.
+  name: ""
+  annotations: {}
+  # anonde never calls the Kubernetes API.
+  automountServiceAccountToken: false
+
+podAnnotations: {}
+podLabels: {}
+
+# The images declare no USER, so the chart sets one. 65532 is the
+# "nonroot" user of the distroless base used by the patterns image; the
+# NER image (debian-slim) needs no passwd entry for it. fsGroup makes the
+# data and /tmp volumes writable for that user.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+# Root filesystem is read-only. The chart mounts the only paths the
+# server writes to: the data dir (/var/lib/anonde) and /tmp (PDF/OCR
+# scratch space for pdftoppm + tesseract).
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+# Port the server listens on inside the pod (sets ANONDE_ADDR). REST,
+# Connect and native gRPC (h2c) all share it.
+containerPort: 8080
+
+service:
+  # ClusterIP keeps the unauthenticated API inside the cluster.
+  type: ClusterIP
+  port: 8080
+  annotations: {}
+  # Empty = "None" for one replica, "ClientIP" for more than one.
+  sessionAffinity: ""
+
+config:
+  # -- ANONDE_MAX_CONCURRENT_REQUESTS. Over-cap requests get HTTP 429
+  # immediately. "" = chart default from docs/DEPLOYMENT.md
+  # ("HTTP concurrency budget"): 16 for patterns (the 512 MiB / 10 MiB
+  # body ceiling), ceil(1.5 x gliner.poolSize) for ner. 0 = unlimited
+  # (not recommended: in-flight memory is cap x maxContentBytes).
+  maxConcurrentRequests: ""
+  # -- MAX_CONTENT_BYTES request body cap. "" = server default (10 MiB).
+  maxContentBytes: ""
+  # -- ANONDE_VAULT_TTL (Go duration, e.g. 30m). "" = server default (0,
+  # no expiry).
+  vaultTTL: ""
+  # -- ANONDE_STORE_TTL (Go duration). "" = server default (0, no expiry).
+  storeTTL: ""
+
+# Settings for variant=ner. Ignored for patterns.
+gliner:
+  # -- GLINER_POOL_SIZE. Each instance serves one inference at a time and
+  # costs ~500 MB (docs/DEPLOYMENT.md "Pool sizing"). The automatic
+  # memory request grows with it.
+  poolSize: 1
+  # -- WARMUP_ON_START=1: load the model before the pod reports ready, so
+  # the first real request does not pay the 5-30 s cold start.
+  warmupOnStart: true
+
+pdf:
+  # -- ANONDE_PDF_ENABLED: mounts POST /v1/anonymizations/pdf and loads
+  # the YOLOS signature detector (~500 MB resident).
+  # "" = on for ner (the image default), off for patterns. The
+  # patterns image cannot serve this endpoint, so true + patterns fails.
+  enabled: ""
+
+# -- Persistent vault. true = STORE_BACKEND=bbolt with the database on a
+# PersistentVolumeClaim mounted at /var/lib/anonde (ANONDE_DATA_DIR).
+# false = in-memory vault (lost on pod restart) and an emptyDir data dir.
+# Enabling this forces replicaCount 1 and the Recreate update strategy
+# (bbolt holds a file lock; a second pod cannot open the database).
+persistence:
+  enabled: false
+  # Use an existing claim instead of creating one.
+  existingClaim: ""
+  # "" = cluster default StorageClass. "-" = no class (storageClassName: "").
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 1Gi
+  annotations: {}
+
+vault:
+  encryptionKey:
+    # -- Secret holding ANONDE_VAULT_KEY: a base64-encoded 32-byte key
+    # that encrypts the bbolt vault at rest (AES-256-GCM). Required
+    # when persistence is enabled, unless allowPlaintext is true. Create
+    # it with:
+    #   kubectl create secret generic anonde-vault-key \
+    #     --from-literal=ANONDE_VAULT_KEY="$(openssl rand -base64 32)"
+    existingSecret: ""
+    secretKey: ANONDE_VAULT_KEY
+  # -- Store vault cleartext unencrypted on the volume. Only for test
+  # clusters: the database holds the original PII.
+  allowPlaintext: false
+
+# -- Custom recognizer config (ANONDE_RECOGNIZERS_CONFIG). Off by
+# default. The file format is documented in docs/CONFIG.md. Needs an
+# image that supports ANONDE_RECOGNIZERS_CONFIG; older images ignore
+# the variable.
+recognizersConfig:
+  enabled: false
+  # Use an existing ConfigMap instead of the inline content below.
+  existingConfigMap: ""
+  # Key inside the ConfigMap that holds the YAML file.
+  key: recognizers.yaml
+  # Directory the ConfigMap is mounted at. The env var points at
+  # <mountPath>/<key>.
+  mountPath: /etc/anonde/recognizers
+  # Inline YAML, written verbatim into the chart's ConfigMap.
+  content: ""
+
+metrics:
+  # -- Start the Prometheus listener (METRICS_BIND) on its own port and
+  # a separate ClusterIP Service, so /metrics never shares the API
+  # Service. Implied by serviceMonitor.enabled.
+  enabled: false
+  port: 9090
+  service:
+    annotations: {}
+  serviceMonitor:
+    # -- Create a ServiceMonitor (needs the Prometheus Operator CRDs).
+    enabled: false
+    # "" = the release namespace.
+    namespace: ""
+    labels: {}
+    interval: 30s
+    scrapeTimeout: 10s
+
+telemetry:
+  # -- Anonymous 24 h heartbeat (docs/TELEMETRY.md). false sets
+  # ANONDE_TELEMETRY=off.
+  enabled: true
+  # -- ANONDE_OFFLINE=1: the server's hard switch for outbound calls it
+  # makes on its own (today: telemetry).
+  offline: false
+
+probes:
+  # Startup and readiness use GET /healthz: 503 while the model-load
+  # gates run, 200 once they pass.
+  startup:
+    enabled: true
+    periodSeconds: 5
+    timeoutSeconds: 3
+    # "" = 12 for patterns (1 min); 132 for ner (11 min = the 5 min
+    # NER verification timeout + the 5 min warmup timeout + 1 min,
+    # docs/DEPLOYMENT.md "GLiNER / NER tuning").
+    failureThreshold: ""
+  # After startup, /healthz only fails when ANONDE_MAX_CONCURRENT_REQUESTS
+  # is saturated (HTTP 429), which takes the pod out of the Service
+  # until a slot frees up.
+  readiness:
+    enabled: true
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  liveness:
+    enabled: true
+    # tcp: TCP connect to the API port (default).
+    # http: GET /v1/health. Every HTTP route, health routes included,
+    # sits behind ANONDE_MAX_CONCURRENT_REQUESTS, so under saturation
+    # (e.g. long PDF jobs) /v1/health returns 429 and the kubelet
+    # restarts a busy pod. Use http only with maxConcurrentRequests: 0.
+    type: tcp
+    periodSeconds: 20
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+# -- Container resources. {} = automatic, from docs/DEPLOYMENT.md:
+#   patterns: requests cpu 250m / memory 256Mi, limit memory 512Mi
+#             (the "256-512 MiB VM" sizing for a 16-request cap).
+#   ner:      memory = (500 MB x gliner.poolSize + 500 MB overhead
+#             + 300 MB OCR language models + 500 MB YOLOS if pdf is on
+#             + cap x body size) x 4/3 headroom, the ratio of the
+#             documented "2 GB VM for a 1.5 GB peak". Defaults give
+#             2426Mi. requests cpu 1. Request = limit for memory.
+# No CPU limit in either case: throttling stalls inference.
+# Anything set here replaces the automatic values entirely.
+resources: {}
+
+# /tmp emptyDir size limit (PDF rasterisation scratch). "" = no limit.
+tmpSizeLimit: ""
+
+# Extra env vars, appended after the chart's own (a later entry with the
+# same name wins). Use for any knob in docs/DEPLOYMENT.md the chart does
+# not model, e.g. GLINER_THRESHOLD or ANONDE_ORT_INTRA_OP_THREADS.
+extraEnv: []
+extraEnvFrom: []
+extraVolumes: []
+extraVolumeMounts: []
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+priorityClassName: ""
