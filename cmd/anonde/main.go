@@ -92,27 +92,17 @@ func main() {
 	// is resolved here so the Service layer never sees telemetry.
 	telemetryCfg, telemetryCollector := buildTelemetryConfig(backendName)
 	if telemetryCollector != nil {
-		telemetryCollector.KnownEntityTypes(builtinEntityTypes)
-		recorder = wrapTelemetry(recorder, telemetryCollector, customRecognizers)
+		recorder = teeTelemetry(recorder, telemetryCollector, builtinEntityTypes, customRecognizers)
 	}
 	analyzerEngine.SetMetrics(recorder)
 
-	svc := core.NewService(
-		analyzerEngine,
-		anonde.DefaultAnonymizerEngine(),
-		vault,
-		anonStore,
-		&policy.Static{},
-		recorder,
-	)
-	svc.SetVersionInfo(core.VersionInfo{
+	svc := newService(analyzerEngine, vault, anonStore, recorder, core.VersionInfo{
 		AnalyzerBackend: backendName,
 		Model:           modelName,
 		BuildSHA:        buildSHA(),
 		GoVersion:       runtime.Version(),
 		APIVersion:      "v1",
-	})
-	svc.SetTextNormalization(textNormalization)
+	}, textNormalization)
 
 	// Register the scrape-time gauges collector now that vault / store
 	// / analyzer are all known. Each callback is a thin adapter to keep
@@ -120,24 +110,7 @@ func main() {
 	// dependencies (and vice versa). Wired only when metrics are on,
 	// otherwise the registry doesn't exist.
 	if metricsEnabled {
-		metrics.RegisterGauges(metricsReg, metrics.GaugesConfig{
-			Vault: func() metrics.Stats {
-				s := vault.Stats()
-				return metrics.Stats{Entries: s.Entries, Bytes: s.Bytes}
-			},
-			Store: func() metrics.Stats {
-				s := anonStore.Stats()
-				return metrics.Stats{Entries: s.Entries, Bytes: s.Bytes}
-			},
-			CustomRecognizers: func() int { return len(analyzerEngine.Registry.All()) },
-			ConfigRecognizers: func() int { return len(customRecognizers) },
-			NEREnabled:        func() bool { return backendName != "patterns" && backendName != "" },
-			Build: metrics.BuildInfo{
-				Version:   buildSHA(),
-				BuildTags: buildTagsLabel(),
-				Backend:   backendName,
-			},
-		})
+		metrics.RegisterGauges(metricsReg, gaugesConfig(vault, anonStore, analyzerEngine, customRecognizers, backendName))
 	}
 
 	httpAPI := api.NewHTTPServer(svc)
@@ -325,6 +298,48 @@ func quotedList(names []string) string {
 		q[i] = strconv.Quote(n)
 	}
 	return "[" + strings.Join(q, ", ") + "]"
+}
+
+// newService builds the core service the transports share, with the
+// server's version info and text normalization setting.
+func newService(engine *analyzer.AnalyzerEngine, vault core.Vault, anonStore core.Store, recorder metrics.Recorder, version core.VersionInfo, textNormalization bool) *core.Service {
+	svc := core.NewService(engine, anonde.DefaultAnonymizerEngine(), vault, anonStore, &policy.Static{}, recorder)
+	svc.SetVersionInfo(version)
+	svc.SetTextNormalization(textNormalization)
+	return svc
+}
+
+// gaugesConfig adapts the vault, store and registry to the scrape-time
+// gauges, keeping the metrics package free of internal/core and
+// internal/store dependencies (and vice versa). custom is the set of
+// recognizers the recognizer config file added.
+func gaugesConfig(vault core.Vault, anonStore core.Store, engine *analyzer.AnalyzerEngine, custom map[string]bool, backend string) metrics.GaugesConfig {
+	return metrics.GaugesConfig{
+		Vault: func() metrics.Stats {
+			s := vault.Stats()
+			return metrics.Stats{Entries: s.Entries, Bytes: s.Bytes}
+		},
+		Store: func() metrics.Stats {
+			s := anonStore.Stats()
+			return metrics.Stats{Entries: s.Entries, Bytes: s.Bytes}
+		},
+		CustomRecognizers: func() int { return len(engine.Registry.All()) },
+		ConfigRecognizers: func() int { return len(custom) },
+		NEREnabled:        func() bool { return backend != "patterns" && backend != "" },
+		Build: metrics.BuildInfo{
+			Version:   buildSHA(),
+			BuildTags: buildTagsLabel(),
+			Backend:   backend,
+		},
+	}
+}
+
+// teeTelemetry limits the heartbeat to builtins, the entity types of the
+// built-in recognizers (any other name is counted as CUSTOM), and tees
+// recorder observations into the collector through wrapTelemetry.
+func teeTelemetry(local metrics.Recorder, c *telemetry.Collector, builtins []string, custom map[string]bool) metrics.Recorder {
+	c.KnownEntityTypes(builtins)
+	return wrapTelemetry(local, c, custom)
 }
 
 // wrapTelemetry tees recorder observations into the telemetry collector.

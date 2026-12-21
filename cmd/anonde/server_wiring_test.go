@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +12,9 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/anonde-io/anonde"
 	"github.com/anonde-io/anonde/config"
@@ -18,6 +23,7 @@ import (
 	"github.com/anonde-io/anonde/internal/metrics"
 	"github.com/anonde-io/anonde/internal/policy"
 	"github.com/anonde-io/anonde/internal/store"
+	"github.com/anonde-io/anonde/internal/telemetry"
 )
 
 func TestTextNormalizationFromEnv(t *testing.T) {
@@ -175,5 +181,95 @@ func TestServer_UUIDDetectOnly(t *testing.T) {
 	}
 	if n := vault.Stats().Entries; n != 1 {
 		t.Fatalf("vault holds %d entries after /presidio/analyze, want still 1", n)
+	}
+}
+
+// TestNewService_AppliesTextNormalization: the service main() builds
+// follows ANONDE_TEXT_NORMALIZATION.
+func TestNewService_AppliesTextNormalization(t *testing.T) {
+	const email = "jane.doe\u200B@example.com"
+	doc := "write to " + email + " today"
+	for _, on := range []bool{true, false} {
+		svc := newService(anonde.DefaultAnalyzerEngine(), store.NewMemoryVault(), store.NewMemoryStore(),
+			metrics.NewNoop(), core.VersionInfo{APIVersion: "v1"}, on)
+		resp, err := svc.Analyze(context.Background(), core.AnalyzeRequest{Content: doc, Language: "en"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, f := range resp.Findings {
+			found = found || (f.EntityType == "EMAIL_ADDRESS" && doc[f.Start:f.End] == email)
+		}
+		if found != on {
+			t.Fatalf("normalization on=%v: zero-width-split email found = %v; findings %+v", on, found, resp.Findings)
+		}
+	}
+}
+
+// TestGaugesConfig: anonde_config_recognizers reports the config file's
+// recognizers; anonde_custom_recognizers keeps reporting the registry.
+func TestGaugesConfig(t *testing.T) {
+	engine := anonde.DefaultAnalyzerEngine()
+	reg := prometheus.NewRegistry()
+	metrics.RegisterGauges(reg, gaugesConfig(store.NewMemoryVault(), store.NewMemoryStore(), engine,
+		map[string]bool{"EmployeeIDRecognizer": true, "WeakTicket": true}, "patterns"))
+	mfs, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]float64{}
+	for _, mf := range mfs {
+		for _, m := range mf.GetMetric() {
+			got[mf.GetName()] = m.GetGauge().GetValue()
+		}
+	}
+	if got["anonde_config_recognizers"] != 2 {
+		t.Fatalf("anonde_config_recognizers = %v, want 2", got["anonde_config_recognizers"])
+	}
+	if want := float64(len(engine.Registry.All())); got["anonde_custom_recognizers"] != want {
+		t.Fatalf("anonde_custom_recognizers = %v, want the registry size %v", got["anonde_custom_recognizers"], want)
+	}
+}
+
+// TestTeeTelemetry_HeartbeatOnlyNamesBuiltins: with the recorder main()
+// builds, an entity type outside the built-in set reaches the heartbeat
+// as CUSTOM, even from a recognizer that is not a config recognizer.
+func TestTeeTelemetry_HeartbeatOnlyNamesBuiltins(t *testing.T) {
+	collector := telemetry.NewCollector()
+	rec := teeTelemetry(metrics.NewNoop(), collector, []string{"EMAIL_ADDRESS"}, nil)
+	rec.EntityDetected("PROJECT_NORDLICHT", "SomeRecognizer", 0.9)
+	rec.EntityDetected("EMAIL_ADDRESS", "EmailRecognizer", 1.0)
+
+	bodies := make(chan []byte, 1)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		select {
+		case bodies <- b:
+		default:
+		}
+	}))
+	defer ts.Close()
+	stop := telemetry.Start(context.Background(), telemetry.Config{
+		Enabled: true, Endpoint: ts.URL, Collector: collector,
+		Static: telemetry.StaticInfo{InstallID: "test", Backend: "patterns"},
+	})
+	defer stop()
+	var body []byte
+	select {
+	case body = <-bodies:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no heartbeat sent")
+	}
+	if bytes.Contains(bytes.ToUpper(body), []byte("NORDLICHT")) {
+		t.Fatalf("heartbeat carries a non-built-in type name: %s", body)
+	}
+	var hb struct {
+		EntityCounts map[string]uint64 `json:"entity_counts"`
+	}
+	if err := json.Unmarshal(body, &hb); err != nil {
+		t.Fatal(err)
+	}
+	if hb.EntityCounts["CUSTOM"] != 1 || hb.EntityCounts["EMAIL_ADDRESS"] != 1 || len(hb.EntityCounts) != 2 {
+		t.Fatalf("entity_counts = %v, want CUSTOM:1 EMAIL_ADDRESS:1", hb.EntityCounts)
 	}
 }
