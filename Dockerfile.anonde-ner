@@ -1,8 +1,9 @@
 # Dockerfile.anonde-ner — anonde server with the GLiNER NER backend
-# baked in. Larger image (~770 MB with the FP32 ONNX; ~530 MB with the
-# INT8 build — see GLINER_QUANT below) but self-contained: no model
-# download at startup, no outbound network needed, deterministic cold
-# start.
+# baked in. Larger image (the 0.2.0 linux/arm64 image is 1.19 GB
+# compressed, 2.66 GB on disk with containerd; see docs/DEPLOYMENT.md;
+# see GLINER_QUANT and SIGNATURE_QUANT below for smaller builds) but
+# self-contained: no model download at startup, no outbound network
+# needed, deterministic cold start.
 #
 # For lighter deployments serving only structured German clinical text
 # (Patient: …, MRN, etc.), use Dockerfile.anonde instead — that builds
@@ -148,10 +149,9 @@ RUN mkdir -p /models/signature && \
 # buildx multi-arch story from the distroless variant carries over via
 # $TARGETPLATFORM.
 #
-# Image size (signature model is always baked):
-#   SIGNATURE_QUANT=fp32 (default) → ~1.13 GB
-#   SIGNATURE_QUANT=fp16           → ~960 MB
-#   SIGNATURE_QUANT=int8           → ~870 MB
+# Image size (signature model is always baked): the fp32 default is the
+# size in the header; fp16 and int8 shrink the image by the model-size
+# deltas listed at SIGNATURE_QUANT above (not re-measured as whole images).
 FROM debian:bookworm-slim
 ARG TARGETARCH
 
