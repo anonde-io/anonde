@@ -24,7 +24,7 @@ Fields sent:
 | `uptime_seconds` | `86400` |
 | `request_count` | `1245` |
 | `error_count` | `3` |
-| `entity_counts` | `{"PERSON": 412, "EMAIL_ADDRESS": 89}` |
+| `entity_counts` | `{"PERSON": 412, "EMAIL_ADDRESS": 89}`. Findings of your own recognizers (from `ANONDE_RECOGNIZERS_CONFIG`, or ad-hoc recognizers sent to `/presidio/analyze`) are counted under `CUSTOM`; their entity type names never leave the host. Local Prometheus metrics keep the real names. |
 | `p95_latency_ms` | `42.1` |
 | `activated_anonymize` | `true` once any create-anonymization request has succeeded since the process started |
 | `activated_reveal` | `true` once any reveal request has succeeded since the process started |

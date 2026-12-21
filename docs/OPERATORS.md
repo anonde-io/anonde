@@ -31,6 +31,43 @@ out, _ := anon.Anonymize(text, results, anonymizer.Config(anonymizer.OperatorMap
 operators.Decrypt(value, key)                                       // reversible
 ```
 
+## Hash with a salt
+
+Without a salt, `Hash` returns the plain digest of the text. That digest is
+reversible by brute force whenever the input space is small: anyone who sees
+the unsalted SHA-256 of a phone number, a date of birth, a postal code or a
+national ID can hash every candidate value and look the digest up. Hashing
+alone is not anonymization for such values.
+
+Set `Salt` to a secret, per-deployment value, kept away from the hashed
+output (a salt stored next to the data does not stop that attack):
+
+```go
+h := &operators.Hash{HashType: operators.HashSHA256, Salt: []byte(os.Getenv("HASH_SALT"))}
+if err := h.Validate(); err != nil { // fail at startup, not on the first request
+    log.Fatal(err)
+}
+```
+
+- The digest is `hex(H(text || salt))`, the construction Presidio's hash
+  operator uses with a caller-supplied salt, so both return the same digest
+  for the same text, salt and hash type.
+- The same salt always gives the same digest, so values stay joinable
+  across documents and runs.
+- A nil `Salt` keeps the unsalted output, byte for byte as before. A
+  non-nil `Salt` shorter than `operators.MinHashSaltBytes` (16 bytes) is
+  rejected, an empty one included, so a salt read from an unset environment
+  variable fails loudly instead of silently hashing unsalted.
+- `Validate()` reports an unknown `HashType` or a short salt; call it when
+  you build the operator.
+- `operators.Hash` now holds a slice, so `Hash` values can no longer be
+  compared with `==`. Compare pointers, or the fields.
+
+The Presidio-compatible endpoint (`POST /presidio/anonymize`) follows
+Presidio instead: its `hash` operator without a `salt` draws a random salt
+per entity, so equal values do not hash equal. See
+[PRESIDIO_COMPAT.md](PRESIDIO_COMPAT.md#post-anonymize).
+
 ## Synthesize: structurally-valid fake data
 
 Replaces PII with realistic fakes that pass the same checksums as the original (Luhn for cards, MOD-97 for IBAN, valid SSN area codes, same IP class, etc.). The result looks real but contains no actual personal information. Useful for staging environments, test fixtures, demo videos.
@@ -78,6 +115,36 @@ happens, so the span stays visible to the caller and on any leak dashboard. To g
 the other way and force-flag arbitrary terms (even ones the recognizers miss), add
 a deny-list recognizer to the analyzer: `recognizers.NewDenyListRecognizer(terms,
 "CUSTOM")` emits a finding (score 1.0) for every occurrence of each term.
+
+### Allow lists: anonymizer, analyzer, and request
+
+Three allow lists exist, at two different stages:
+
+| Where | Stage | Effect |
+|---|---|---|
+| `anonymizer.AnonymizerConfig.AllowList` (Go library) | rewrite | The span is still detected and returned; only its text is left verbatim. |
+| `analyzer.AnalysisConfig.AllowList` (Go library) | detection | The finding is dropped before conflicts are resolved; it is not returned. |
+| `options.allow_list` on the HTTP API (`/v1/anonymizations`, `/v1/synthesize`, `/v1/analyses`) and `allow_list` on `POST /v1/anonymizations/pdf` | detection | As `AnalysisConfig.AllowList`: the finding is not in `findings`, gets no token and stays verbatim. |
+
+The request lists match a finding whose text, trimmed of surrounding white
+space, equals a term, ignoring case. A request `deny_list` is the opposite:
+every occurrence of a term becomes a finding of type `DENY_LIST`, matched as
+a case-insensitive substring. A term in both lists is not redacted. Each
+list takes at most 256 entries of at most 256 bytes; a request whose deny
+terms match more than 100,000 times is rejected. Examples are in
+[QUICKSTART.md](QUICKSTART.md#8-allow-and-deny-lists).
+
+## UUIDs are detect-only on the server
+
+The server's default operator for `UUID` findings is `Keep`: a UUID is
+listed in `findings`, but stays in the text verbatim, with no token and no
+vault entry. Logs and JSON payloads often carry thousands of request and
+object IDs, and tokenizing each one would fill the vault with low-value
+entries. To redact UUIDs, call the Go library with your own operator map.
+In the Go library, `DefaultAnalyzerEngine()` now detects UUIDs too, and
+they get whatever operator the map assigns (with `"*": &operators.Replace{}`,
+a UUID becomes `<UUID>`). `DetectOnlyTypes: map[string]bool{"UUID": true}`
+reproduces the server's behaviour.
 
 ## Reversibility
 

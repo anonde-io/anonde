@@ -21,6 +21,8 @@ From a checkout of this repository:
 go build -o anonde-scan ./cmd/anonde-scan
 ```
 
+`make build-scan` runs the same build.
+
 Or with `go install`, from a release that includes `anonde-scan`:
 
 ```bash
@@ -71,6 +73,7 @@ is read as a path and not as a flag.
 | `--entities LIST` | all | Only report these entity types. Comma-separated, repeatable, case-insensitive. An entity type that no recognizer for `--language` can emit is an error (exit 2), so a typo cannot turn the gate into a silent no-op. |
 | `--language LIST` | `en` | Recognizer language(s), comma-separated. Region suffixes are dropped (`en-US` and `en_US` mean `en`). With several, the engine runs once per language and the results are merged, with overlaps resolved once. A language with no language-specific recognizer is a warning: only the language-independent recognizers run for it. Many national ID types are registered under `en` only, so for German text use `--language en,de`, not `de` alone (compare the two `--list-entities` outputs). |
 | `--threshold SCORE` | `0.3` | Minimum score, from 0 to 1. The default is the anonde server's default score floor. |
+| `--config PATH` | none | A recognizer config file in the server's `ANONDE_RECOGNIZERS_CONFIG` format ([CONFIG.md](CONFIG.md)): adds its custom recognizers and turns off the built-ins it lists under `disable`. The file is validated as the server validates it; an invalid file is an error (exit 2). |
 | `--allow VALUE` | none | Never report a match equal to `VALUE` (case-insensitive, surrounding spaces ignored). Repeatable, one value per flag, so values may contain commas. |
 | `--exclude GLOB` | none | Skip files and directories whose base name or slash-separated path matches `GLOB` ([`path/filepath.Match`](https://pkg.go.dev/path/filepath#Match) syntax; no `**`). Repeatable. A matching directory is not entered, and a file named on the command line is skipped when one of the parent directories in its path matches. |
 | `--max-file-bytes N` | `10485760` | Do not read text files larger than `N` bytes. Such a file makes the scan incomplete (exit 3): raise `N` or `--exclude` the file. The default is the server's default request cap (`MAX_CONTENT_BYTES`, 10 MiB). |
@@ -351,6 +354,10 @@ any run exited non-zero; treat any non-zero exit as a failure.
   `CREDIT_CARD` shape, and some pass the Luhn check, so even a higher
   `--threshold` does not silence them all. The CI recipes above exclude
   both files.
+- `UUID` and `GEO_COORDINATES` findings score exactly `0.3`, which the
+  default `--threshold 0.3` keeps, so request IDs, object IDs and
+  coordinates in source trees, logs and fixtures are reported. Leave them
+  out with an `--entities` list, or raise `--threshold` above `0.3`.
 - Names, organizations and places come only from heuristic pattern
   recognizers, because there is no NER model. Their recall is limited, and
   together with the format-only ID types they produce most of the false
@@ -365,7 +372,7 @@ matter for your repository, then use `--allow` for known test values and
 | | presidio-cli | anonde-scan |
 |---|---|---|
 | Engine | Presidio analyzer with spaCy NER | anonde patterns engine, no NER |
-| Configuration | `.presidiocli` YAML file, `-c`, `-d` | flags only |
+| Configuration | `.presidiocli` YAML file, `-c`, `-d` | flags, plus `--config` for custom recognizers ([CONFIG.md](CONFIG.md)) |
 | Formats | `standard`, `colored`, `parsable`, `github`, `auto` | `text`, `json`, `github`, `sarif` |
 | Analysis unit | one line at a time | the whole file |
 | Values in output | never printed | omitted unless `--show-values` |

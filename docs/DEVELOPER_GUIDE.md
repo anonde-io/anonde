@@ -141,6 +141,8 @@ prints `mask_char`) vs `?operator=redact` (`<REDACTED>` tokens).
 | `disable_ner` | bool | false | skip NER recognizers |
 | `score_threshold` | float | analyzer default | requires `score_threshold_set=true` |
 | `entities` | repeated string | (all) | allow-list of entity types |
+| `allow_list` | repeated string | (none) | findings whose text equals a term are not redacted (case-insensitive, trimmed) |
+| `deny_list` | repeated string | (none) | every occurrence of a term is redacted as `DENY_LIST`; same rules and limits as `options.deny_list` |
 
 ## 4. Scanned images (PNG / JPG)
 
