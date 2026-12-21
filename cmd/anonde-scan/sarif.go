@@ -167,7 +167,7 @@ func writeSARIF(w io.Writer, rep *report, code int) error {
 			continue
 		}
 		notes = append(notes, sarifNotification{
-			Level:     "warning",
+			Level:     "error",
 			Message:   sarifText{Text: s.Path + ": " + skipMessage(s)},
 			Locations: []sarifLocation{{PhysicalLocation: sarifPhysicalLocation{ArtifactLocation: sarifArtifactLocation{URI: sarifURI(s.Path)}}}},
 		})
@@ -191,7 +191,7 @@ func writeSARIF(w io.Writer, rep *report, code int) error {
 				Rules:          rules,
 			}},
 			Invocations: []sarifInvocation{{
-				ExecutionSuccessful:        len(rep.errs) == 0,
+				ExecutionSuccessful:        rep.unscanned() == 0,
 				ExitCode:                   code,
 				ToolExecutionNotifications: notes,
 			}},

@@ -75,7 +75,7 @@ func TestSARIF(t *testing.T) {
 	writeFile(t, "big.txt", strings.Repeat("a", 100))
 
 	code, stdout, _ := runCLI(t, "", "--format", "sarif", "--entities", "EMAIL_ADDRESS,CREDIT_CARD", "--max-file-bytes", "80", ".")
-	if code != exitFindings {
+	if code != exitError { // big.txt is over the cap: the scan is incomplete
 		t.Fatalf("exit %d", code)
 	}
 	d := decodeSARIF(t, stdout)
@@ -104,7 +104,7 @@ func TestSARIF(t *testing.T) {
 			t.Fatalf("ruleIndex %d does not point at %s", res.RuleIndex, res.RuleID)
 		}
 		if res.Level != "error" {
-			t.Fatalf("level %q, want error when the run fails", res.Level)
+			t.Fatalf("level %q, want error when the findings fail the run", res.Level)
 		}
 		loc := res.Locations[0].PhysicalLocation
 		// Relative, forward slashes, percent-encoded.
@@ -117,12 +117,12 @@ func TestSARIF(t *testing.T) {
 		t.Fatalf("email region %+v", email)
 	}
 	inv := run.Invocations[0]
-	if !inv.ExecutionSuccessful || inv.ExitCode != exitFindings {
-		t.Fatalf("invocation %+v", inv)
+	if inv.ExecutionSuccessful || inv.ExitCode != exitError {
+		t.Fatalf("invocation %+v, want unsuccessful with exit 3", inv)
 	}
-	if len(inv.ToolExecutionNotifications) != 1 || inv.ToolExecutionNotifications[0].Level != "warning" ||
+	if len(inv.ToolExecutionNotifications) != 1 || inv.ToolExecutionNotifications[0].Level != "error" ||
 		!strings.Contains(inv.ToolExecutionNotifications[0].Message["text"], "big.txt") {
-		t.Fatalf("want one warning notification for big.txt, got %+v", inv.ToolExecutionNotifications)
+		t.Fatalf("want one error notification for big.txt, got %+v", inv.ToolExecutionNotifications)
 	}
 	if strings.Contains(stdout, email1) || strings.Contains(stdout, "4111") {
 		t.Fatal("SARIF contains a matched value without --show-values")

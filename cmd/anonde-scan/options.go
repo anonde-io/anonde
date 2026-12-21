@@ -20,9 +20,9 @@ const (
 	exitFindings = 1
 	// exitUsage: invalid flags or arguments. Nothing was scanned.
 	exitUsage = 2
-	// exitError: at least one path could not be read or analyzed, or the
-	// report could not be written. The scan is incomplete, so this code
-	// takes precedence over exitFindings.
+	// exitError: the scan is incomplete. At least one path could not be
+	// read or analyzed, a text file was over --max-file-bytes, or the report
+	// could not be written. Takes precedence over exitFindings.
 	exitError = 3
 )
 
@@ -57,8 +57,9 @@ Flags:
                          repeatable
   --exclude GLOB         skip files and directories whose name or path matches
                          GLOB (path/filepath.Match syntax); repeatable
-  --max-file-bytes N     skip files larger than N bytes, with a warning
-                         (default 10485760, the server default)
+  --max-file-bytes N     do not read text files larger than N bytes; such a
+                         file makes the scan incomplete (exit 3), so raise N
+                         or --exclude it (default 10485760, the server default)
   --fail-on N            exit 1 when there are at least N findings; 0 never
                          fails on findings (default 1)
   --show-values          print matched values in clear text (off by default:
@@ -71,12 +72,17 @@ Exit codes:
   0  no findings, or fewer than --fail-on
   1  at least --fail-on findings
   2  invalid flags or arguments; nothing was scanned
-  3  a path could not be read or analyzed, or output failed; the scan is
-     incomplete (takes precedence over 1)
+  3  the scan is incomplete: a path could not be read or analyzed, a text
+     file was over --max-file-bytes, or output failed (takes precedence
+     over 1)
 
 Directories named .git, .hg and .svn are skipped. Files whose first 8000
-bytes contain a NUL byte are treated as binary and skipped. Symbolic links
-found while walking a directory are not followed.
+bytes contain a NUL byte are treated as binary and skipped, unless they
+start with a UTF-16 byte order mark (then they are decoded and scanned).
+Symbolic links found while walking a directory are not followed.
+
+When paths come from another program (xargs, git ls-files), end the flags
+with "--" so a file named like a flag is read as a path.
 `
 
 // options is the validated command line.

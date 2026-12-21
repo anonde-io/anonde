@@ -132,9 +132,9 @@ func writeJSON(w io.Writer, rep *report, code int) error {
 }
 
 // writeGitHub prints GitHub Actions workflow commands, one annotation per
-// finding, plus a warning per file skipped for size and an error per file
-// that could not be read. The annotation level follows the outcome: "error"
-// when the findings fail the run (--fail-on), "warning" otherwise.
+// finding, plus an error per file that was not scanned: over the size cap
+// or unreadable. Finding annotations follow the outcome: "error" when the
+// findings fail the run (--fail-on), "warning" otherwise.
 //
 // Escaping follows @actions/core (toolkit packages/core/src/command.ts):
 // message data escapes % CR LF; property values also escape : and ,. This
@@ -161,8 +161,8 @@ func writeGitHub(w io.Writer, rep *report) error {
 		if s.Reason != skipTooLarge {
 			continue
 		}
-		if _, err := fmt.Fprintf(w, "::warning file=%s,title=%s::%s\n",
-			ghProperty(s.Path), ghProperty("anonde-scan skipped a file"), ghData(skipMessage(s))); err != nil {
+		if _, err := fmt.Fprintf(w, "::error file=%s,title=%s::%s\n",
+			ghProperty(s.Path), ghProperty("anonde-scan could not scan a file"), ghData(skipMessage(s))); err != nil {
 			return err
 		}
 	}
@@ -183,12 +183,12 @@ func ghProperty(s string) string {
 	return strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A", ":", "%3A", ",", "%2C").Replace(s)
 }
 
-// writeDiagnostics prints per-file warnings and errors, then a summary, to
-// stderr. It never prints file content.
+// writeDiagnostics prints per-file errors, then a summary, to stderr. It
+// never prints file content.
 func writeDiagnostics(w io.Writer, rep *report, opts options) {
 	for _, s := range rep.skipped {
 		if s.Reason == skipTooLarge {
-			fmt.Fprintf(w, "anonde-scan: warning: %s: %s\n", safePath(s.Path), skipMessage(s))
+			fmt.Fprintf(w, "anonde-scan: error: %s: %s; raise --max-file-bytes or --exclude it\n", safePath(s.Path), skipMessage(s))
 		}
 	}
 	for _, e := range rep.errs {
@@ -218,8 +218,8 @@ func writeDiagnostics(w io.Writer, rep *report, opts options) {
 	fmt.Fprintln(w)
 
 	switch {
-	case len(rep.errs) > 0:
-		fmt.Fprintf(w, "anonde-scan: scan incomplete: %s could not be scanned (exit %d)\n", plural(len(rep.errs), "path"), exitError)
+	case rep.unscanned() > 0:
+		fmt.Fprintf(w, "anonde-scan: scan incomplete: %s could not be scanned (exit %d)\n", plural(rep.unscanned(), "path"), exitError)
 	case rep.failed():
 		fmt.Fprintf(w, "anonde-scan: failed: %s, --fail-on is %d (exit %d)\n", plural(len(rep.findings), "finding"), opts.failOn, exitFindings)
 	}
@@ -246,10 +246,11 @@ func errText(err error) string {
 }
 
 // safePath returns p, or p quoted when it holds control characters or
-// invalid UTF-8, so a hostile file name cannot rewrite the terminal or
-// split an output line.
+// invalid UTF-8, or starts with "::", so a hostile file name cannot rewrite
+// the terminal, split an output line, or start a line that the GitHub
+// Actions runner would parse as a workflow command.
 func safePath(p string) string {
-	if !utf8.ValidString(p) {
+	if !utf8.ValidString(p) || strings.HasPrefix(p, "::") {
 		return strconv.Quote(p)
 	}
 	for _, r := range p {

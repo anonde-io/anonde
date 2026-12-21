@@ -57,6 +57,8 @@ func TestExitCodes(t *testing.T) {
 	one := filepath.Join(dir, "one.txt")
 	two := filepath.Join(dir, "two.txt")
 	missing := filepath.Join(dir, "missing.txt")
+	big := filepath.Join(dir, "big.txt")
+	writeFile(t, big, strings.Repeat("a", 100))
 	writeFile(t, clean, cleanTx)
 	writeFile(t, one, "mail "+email1+"\n")
 	writeFile(t, two, "mail "+email1+" and "+email2+"\n")
@@ -87,6 +89,7 @@ func TestExitCodes(t *testing.T) {
 		{"unknown entity", []string{"--entities", "EMAIL", clean}, exitUsage},
 		{"entity of another language", []string{"--language", "de", "--entities", "UK_NHS", clean}, exitUsage},
 		{"missing path", []string{missing}, exitError},
+		{"text file over the size cap", []string{"--max-file-bytes", "50", big}, exitError},
 		{"missing path wins over findings", []string{e, one, missing}, exitError},
 	}
 	for _, tc := range cases {
@@ -212,6 +215,8 @@ func TestBinarySniffWindow(t *testing.T) {
 	}
 }
 
+// TestMaxFileBytes: a text file over the cap is not read, and the scan is
+// incomplete (exit 3), because the unread file may hold PII.
 func TestMaxFileBytes(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -219,8 +224,8 @@ func TestMaxFileBytes(t *testing.T) {
 	writeFile(t, "small.txt", email1)
 
 	code, stdout, stderr := runCLI(t, "", "--format", "json", "--entities", "EMAIL_ADDRESS", "--max-file-bytes", "50", ".")
-	if code != exitFindings {
-		t.Fatalf("exit %d", code)
+	if code != exitError {
+		t.Fatalf("exit %d, want %d", code, exitError)
 	}
 	r := decodeJSON(t, stdout)
 	if len(r.Findings) != 1 || r.Findings[0].Path != "small.txt" {
@@ -229,19 +234,47 @@ func TestMaxFileBytes(t *testing.T) {
 	if len(r.Skipped) != 1 || r.Skipped[0].Reason != skipTooLarge || r.Skipped[0].Size == nil || *r.Skipped[0].Size != int64(len(email1)+100) {
 		t.Fatalf("want a too_large skip with its size, got %+v", r.Skipped)
 	}
-	if !strings.Contains(stderr, "warning: big.txt: not scanned: 120 bytes is over --max-file-bytes 50") {
-		t.Fatalf("no per-file warning on stderr:\n%s", stderr)
+	if r.Summary.ExitCode != exitError {
+		t.Fatalf("summary exit_code %d", r.Summary.ExitCode)
+	}
+	if !strings.Contains(stderr, "error: big.txt: not scanned: 120 bytes is over --max-file-bytes 50") ||
+		!strings.Contains(stderr, "scan incomplete: 1 path could not be scanned") {
+		t.Fatalf("no per-file error on stderr:\n%s", stderr)
 	}
 
 	_, stdout, _ = runCLI(t, "", "--format", "github", "--entities", "EMAIL_ADDRESS", "--max-file-bytes", "50", ".")
-	if !strings.Contains(stdout, "::warning file=big.txt,") {
-		t.Fatalf("no skip annotation in github output:\n%s", stdout)
+	if !strings.Contains(stdout, "::error file=big.txt,") {
+		t.Fatalf("no annotation for the unscanned file in github output:\n%s", stdout)
+	}
+
+	// Excluding the file, or raising the cap, completes the scan.
+	if code, _, _ := runCLI(t, "", "--entities", "EMAIL_ADDRESS", "--max-file-bytes", "50", "--exclude", "big.txt", "."); code != exitFindings {
+		t.Fatalf("with --exclude: exit %d", code)
+	}
+	if code, _, _ := runCLI(t, "", "--entities", "EMAIL_ADDRESS", "--max-file-bytes", "200", "big.txt"); code != exitFindings {
+		t.Fatalf("with a higher cap: exit %d", code)
 	}
 
 	// Standard input goes through the same cap.
 	code, _, stderr = runCLI(t, email1+strings.Repeat("a", 100), "--entities", "EMAIL_ADDRESS", "--max-file-bytes", "50", "-")
-	if code != exitClean || !strings.Contains(stderr, "stdin: not scanned: more than --max-file-bytes 50") {
+	if code != exitError || !strings.Contains(stderr, "stdin: not scanned: more than --max-file-bytes 50") {
 		t.Fatalf("exit %d, stderr:\n%s", code, stderr)
+	}
+}
+
+// TestMaxFileBytesMaxInt64: the largest value means "no practical limit";
+// it must not overflow into reading nothing.
+func TestMaxFileBytesMaxInt64(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "a.txt")
+	writeFile(t, f, "mail "+email1+"\n")
+	code, _, _ := runCLI(t, "", "--entities", "EMAIL_ADDRESS", "--max-file-bytes", "9223372036854775807", f)
+	if code != exitFindings {
+		t.Fatalf("exit %d, want %d", code, exitFindings)
+	}
+	code, _, _ = runCLI(t, "mail "+email1+"\n", "--entities", "EMAIL_ADDRESS", "--max-file-bytes", "9223372036854775807", "-")
+	if code != exitFindings {
+		t.Fatalf("stdin: exit %d, want %d", code, exitFindings)
 	}
 }
 
@@ -303,6 +336,28 @@ func TestSymlinkNotFollowedWhileWalking(t *testing.T) {
 	}
 }
 
+// TestSymlinkedDirectoryRoot: a directory named on the command line that is
+// a symlink is walked (filepath.WalkDir alone would stop at the link and
+// scan nothing), and paths keep the name the user gave.
+func TestSymlinkedDirectoryRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	dir := t.TempDir()
+	t.Chdir(dir)
+	writeFile(t, filepath.Join("real", "a.txt"), "mail "+email1+"\n")
+	if err := os.Symlink("real", "linkdir"); err != nil {
+		t.Fatal(err)
+	}
+	for _, arg := range []string{"linkdir", "linkdir/"} {
+		code, stdout, _ := runCLI(t, "", "--format", "json", "--entities", "EMAIL_ADDRESS", arg)
+		r := decodeJSON(t, stdout)
+		if code != exitFindings || len(r.Findings) != 1 || r.Findings[0].Path != filepath.Join("linkdir", "a.txt") {
+			t.Fatalf("%s: exit %d, findings %+v", arg, code, r.Findings)
+		}
+	}
+}
+
 func TestInterleavedFlagsAndDoubleDash(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -315,6 +370,15 @@ func TestInterleavedFlagsAndDoubleDash(t *testing.T) {
 	code, _, stderr := runCLI(t, "", "--entities", "EMAIL_ADDRESS", "--", "--weird.txt")
 	if code != exitFindings {
 		t.Fatalf("path after -- not scanned (exit %d): %s", code, stderr)
+	}
+	// The xargs recipes end the flags with "--": a tracked file named like
+	// a flag must then be a path, not "--help" (exit 0, nothing scanned)
+	// or "--fail-on=0" (findings no longer fail).
+	writeFile(t, "--help", "mail "+email1+"\n")
+	writeFile(t, "--fail-on=0", "mail "+email1+"\n")
+	code, stdout, _ = runCLI(t, "", "--format", "json", "--entities", "EMAIL_ADDRESS", "--", "--help", "--fail-on=0", "a.txt")
+	if r := decodeJSON(t, stdout); code != exitFindings || r.Summary.FilesScanned != 3 {
+		t.Fatalf("exit %d, summary %+v", code, r.Summary)
 	}
 }
 
@@ -491,6 +555,10 @@ func TestSafePath(t *testing.T) {
 	if got := safePath("a\x1b[31m.txt"); got != `"a\x1b[31m.txt"` {
 		t.Fatalf("control characters not quoted: %q", got)
 	}
+	// A text-format line starting with "::" would be a workflow command.
+	if got := safePath("::warning title=x::injected"); !strings.HasPrefix(got, `"`) {
+		t.Fatalf("path starting with :: not quoted: %q", got)
+	}
 }
 
 func itoa(n int) string {
@@ -530,12 +598,17 @@ func TestInvalidSpanFailsClosed(t *testing.T) {
 	writeFile(t, f, "hello\n")
 	reg := analyzer.NewRecognizerRegistry()
 	reg.Add(badSpanRecognizer{})
-	opts, err := parseArgs([]string{f})
-	if err != nil {
-		t.Fatal(err)
-	}
-	rep := newScanner(analyzer.NewAnalyzerEngine(reg), opts, nil).scan(context.Background(), opts.paths)
-	if rep.exitCode() != exitError || len(rep.errs) != 1 || !strings.Contains(rep.errs[0].Err.Error(), "invalid span") {
-		t.Fatalf("exit %d, errs %+v", rep.exitCode(), rep.errs)
+	// With and without --allow: the engine's own allow pass drops
+	// out-of-range spans silently, so the CLI must not route --allow
+	// through it.
+	for _, args := range [][]string{{f}, {"--allow", "something", f}} {
+		opts, err := parseArgs(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rep := newScanner(analyzer.NewAnalyzerEngine(reg), opts, nil).scan(context.Background(), opts.paths)
+		if rep.exitCode() != exitError || len(rep.errs) != 1 || !strings.Contains(rep.errs[0].Err.Error(), "invalid span") {
+			t.Fatalf("%v: exit %d, errs %+v", args, rep.exitCode(), rep.errs)
+		}
 	}
 }

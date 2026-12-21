@@ -1,16 +1,17 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/anonde-io/anonde/analyzer"
@@ -83,9 +84,27 @@ func (r *report) failed() bool {
 	return r.failOn > 0 && len(r.findings) >= r.failOn
 }
 
+// tooLarge counts text files not scanned because of --max-file-bytes.
+func (r *report) tooLarge() int {
+	n := 0
+	for _, s := range r.skipped {
+		if s.Reason == skipTooLarge {
+			n++
+		}
+	}
+	return n
+}
+
+// unscanned counts the paths that make the scan incomplete: read or
+// analysis errors, and text files over --max-file-bytes. A text file that
+// was not scanned may hold PII, so it must not let the gate pass.
+func (r *report) unscanned() int {
+	return len(r.errs) + r.tooLarge()
+}
+
 func (r *report) exitCode() int {
 	switch {
-	case len(r.errs) > 0:
+	case r.unscanned() > 0:
 		return exitError
 	case r.failed():
 		return exitFindings
@@ -115,10 +134,14 @@ type scanner struct {
 	opts      options
 	stdin     io.Reader
 	entitySet map[string]bool // nil means every entity
+	allowSet  map[string]bool // trimmed, lower-cased --allow values
 }
 
 func newScanner(engine *analyzer.AnalyzerEngine, opts options, stdin io.Reader) *scanner {
-	s := &scanner{engine: engine, opts: opts, stdin: stdin}
+	s := &scanner{engine: engine, opts: opts, stdin: stdin, allowSet: map[string]bool{}}
+	for _, a := range opts.allow {
+		s.allowSet[strings.ToLower(strings.TrimSpace(a))] = true
+	}
 	if len(opts.entities) > 0 {
 		s.entitySet = make(map[string]bool, len(opts.entities))
 		for _, e := range opts.entities {
@@ -226,15 +249,24 @@ func (s *scanner) collect(paths []string, rep *report) []target {
 			add(target{path: clean, osPath: clean})
 			continue
 		}
-		walkErr := filepath.WalkDir(clean, func(p string, d fs.DirEntry, err error) error {
+		// filepath.WalkDir does not follow a root that is itself a
+		// symlink (it Lstats the root and stops). A trailing separator
+		// makes the OS resolve the link, so a symlinked directory named
+		// on the command line is walked; displayed paths keep the name
+		// the user gave.
+		root := clean
+		if li, err := os.Lstat(clean); err == nil && li.Mode()&fs.ModeSymlink != 0 {
+			root = clean + string(filepath.Separator)
+		}
+		walkErr := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				rep.errs = append(rep.errs, errEntry{Path: p, Err: err})
-				if d != nil && d.IsDir() && p != clean {
+				if d != nil && d.IsDir() && p != root {
 					return fs.SkipDir
 				}
 				return nil
 			}
-			if p == clean {
+			if p == root {
 				return nil
 			}
 			if d.IsDir() {
@@ -295,24 +327,20 @@ func (s *scanner) scanTarget(ctx context.Context, t target) ([]finding, *skipEnt
 	if err != nil || skip != nil {
 		return nil, skip, err
 	}
-	if isBinary(data) {
+	src, ok := decodeSource(data)
+	if !ok {
 		return nil, &skipEntry{Path: t.path, Reason: skipBinary, Size: int64(len(data))}, nil
 	}
-	text := string(data)
+	text := src.text
 	results, err := s.analyze(ctx, text)
 	if err != nil {
 		return nil, nil, err
 	}
+	// results are sorted by start and do not overlap, so the line index
+	// cursor makes this loop linear in the text length.
 	idx := newLineIndex(text)
 	out := make([]finding, 0, len(results))
 	for _, r := range results {
-		if r.Start < 0 || r.End > len(text) || r.Start >= r.End {
-			// A recognizer bug. Fail the file loudly instead of dropping
-			// the finding: a silently dropped finding would let the gate
-			// pass.
-			return nil, nil, fmt.Errorf("recognizer %s returned an invalid span [%d,%d) for a %d-byte file",
-				r.RecognizerName, r.Start, r.End, len(text))
-		}
 		line, col := idx.position(r.Start)
 		endLine, endCol := idx.endPosition(r.End)
 		f := finding{
@@ -321,8 +349,8 @@ func (s *scanner) scanTarget(ctx context.Context, t target) ([]finding, *skipEnt
 			Column:     col,
 			EndLine:    endLine,
 			EndColumn:  endCol,
-			StartByte:  r.Start,
-			EndByte:    r.End,
+			StartByte:  src.fileOffset(r.Start),
+			EndByte:    src.fileOffset(r.End),
 			EntityType: r.EntityType,
 			Score:      r.Score,
 			Recognizer: r.RecognizerName,
@@ -363,13 +391,13 @@ func (s *scanner) read(t target) ([]byte, *skipEntry, error) {
 			if size > limit {
 				// Sniff the head so a large binary (an image, a model)
 				// is skipped quietly as binary, and only large text
-				// files get the too_large warning.
+				// files are reported as too_large (exit 3).
 				head := make([]byte, binarySniffBytes)
 				n, err := io.ReadFull(f, head)
 				if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
 					return nil, nil, err
 				}
-				if isBinary(head[:n]) {
+				if isBinaryHead(head[:n]) {
 					return nil, &skipEntry{Path: t.path, Reason: skipBinary, Size: size}, nil
 				}
 				return nil, &skipEntry{Path: t.path, Reason: skipTooLarge, Size: size, Limit: limit}, nil
@@ -377,7 +405,13 @@ func (s *scanner) read(t target) ([]byte, *skipEntry, error) {
 		}
 		r = f
 	}
-	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	// Read one byte past the limit to detect "over"; at math.MaxInt64 the
+	// +1 would overflow to a negative limit and read nothing.
+	n := limit
+	if n < math.MaxInt64 {
+		n++
+	}
+	data, err := io.ReadAll(io.LimitReader(r, n))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -389,11 +423,19 @@ func (s *scanner) read(t target) ([]byte, *skipEntry, error) {
 }
 
 // analyze runs the engine once per --language, keeps only the requested
-// entity types, then resolves overlaps once over the merged set.
+// entity types, validates spans, applies --allow, then resolves overlaps
+// once over the merged set.
 //
-// Conflict resolution runs here, after the entity filter, and not inside
-// Analyze: if it ran first, a finding of an unrequested type could win an
-// overlap and then be filtered out, taking the requested finding with it.
+// Conflict resolution runs here, after the filters, and not inside
+// Analyze: if it ran first, a finding of an unrequested or allowed type
+// could win an overlap and then be filtered out, taking the reportable
+// finding with it.
+//
+// --allow is applied here rather than through AnalysisConfig.AllowList
+// because the engine's allow pass silently drops out-of-range spans, and
+// the span check below must see them to fail closed. The matching rule is
+// the engine's: the matched text, trimmed and lower-cased, equals an
+// allowed value trimmed and lower-cased.
 func (s *scanner) analyze(ctx context.Context, text string) ([]analyzer.RecognizerResult, error) {
 	var all []analyzer.RecognizerResult
 	for _, lang := range s.opts.languages {
@@ -403,26 +445,29 @@ func (s *scanner) analyze(ctx context.Context, text string) ([]analyzer.Recogniz
 			ScoreThreshold:  s.opts.threshold,
 			RemoveConflicts: false,
 			DisableNER:      true,
-			AllowList:       s.opts.allow,
 		})
 		if err != nil {
 			return nil, err
 		}
 		all = append(all, res...)
 	}
-	if s.entitySet != nil {
-		kept := all[:0]
-		for _, r := range all {
-			if s.entitySet[r.EntityType] {
-				kept = append(kept, r)
-			}
+	kept := all[:0]
+	for _, r := range all {
+		if s.entitySet != nil && !s.entitySet[r.EntityType] {
+			continue
 		}
-		all = kept
+		if r.Start < 0 || r.End > len(text) || r.Start >= r.End {
+			// A recognizer bug. Fail the file loudly instead of dropping
+			// the finding: a silently dropped finding would let the gate
+			// pass.
+			return nil, fmt.Errorf("recognizer %s returned an invalid span [%d,%d) for a %d-byte text",
+				r.RecognizerName, r.Start, r.End, len(text))
+		}
+		if s.allowSet[strings.ToLower(strings.TrimSpace(text[r.Start:r.End]))] {
+			continue
+		}
+		kept = append(kept, r)
 	}
+	all = kept
 	return analyzer.RemoveConflicts(all), nil
-}
-
-// isBinary applies git's rule: a NUL byte in the first binarySniffBytes.
-func isBinary(data []byte) bool {
-	return bytes.IndexByte(data[:min(len(data), binarySniffBytes)], 0) >= 0
 }

@@ -6,7 +6,8 @@ column. It exits non-zero when it finds PII, so a CI step can fail the
 build. It is the anonde counterpart to `presidio-cli`.
 
 - **Pure Go.** It uses `anonde.DefaultAnalyzerEngine()`: pattern
-  recognizers only, no NER model, no CGO, no network. One static binary.
+  recognizers only, no NER model, no network, and no CGO needed. Built with
+  `CGO_ENABLED=0` it is one static binary.
 - **Values stay out of logs.** CI logs are often public, so matched values
   are never printed unless you pass `--show-values`.
 - **Four output formats:** plain text, JSON, GitHub Actions annotations and
@@ -26,8 +27,8 @@ Or with `go install`, from a release that includes `anonde-scan`:
 go install github.com/anonde-io/anonde/cmd/anonde-scan@latest
 ```
 
-The Go version required is the one in `go.mod`. The build needs no CGO
-(`CGO_ENABLED=0` works).
+The Go version required is the one in `go.mod`. The build needs no CGO;
+set `CGO_ENABLED=0` for a static binary.
 
 ## Quick start
 
@@ -37,6 +38,7 @@ anonde-scan docs/ README.md                     # several paths
 git diff | anonde-scan -                        # standard input
 anonde-scan --format json . > pii.json          # machine-readable report
 anonde-scan --entities EMAIL_ADDRESS,IBAN_CODE .  # only some entity types
+anonde-scan --language en,de .                  # German and English recognizers
 anonde-scan --list-entities --language de       # what can be detected
 ```
 
@@ -59,16 +61,19 @@ output is always a single valid document.
 ## Flags
 
 Flags may come before or after the paths. Everything after `--` is a path.
+When the paths come from another program (`xargs`, `git ls-files`), end the
+flags with `--`, so that a file named like a flag (`--help`, `--fail-on=0`)
+is read as a path and not as a flag.
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `--format FORMAT` | `text` | `text`, `json`, `github` or `sarif` (see [Output formats](#output-formats)). |
 | `--entities LIST` | all | Only report these entity types. Comma-separated, repeatable, case-insensitive. An entity type that no recognizer for `--language` can emit is an error (exit 2), so a typo cannot turn the gate into a silent no-op. |
-| `--language LIST` | `en` | Recognizer language(s), comma-separated. With several, the engine runs once per language and the results are merged, with overlaps resolved once. A language with no language-specific recognizer is a warning: only the language-independent recognizers run for it. |
+| `--language LIST` | `en` | Recognizer language(s), comma-separated. With several, the engine runs once per language and the results are merged, with overlaps resolved once. A language with no language-specific recognizer is a warning: only the language-independent recognizers run for it. Many national ID types are registered under `en` only, so for German text use `--language en,de`, not `de` alone (compare the two `--list-entities` outputs). |
 | `--threshold SCORE` | `0.3` | Minimum score, from 0 to 1. The default is the anonde server's default score floor. |
 | `--allow VALUE` | none | Never report a match equal to `VALUE` (case-insensitive, surrounding spaces ignored). Repeatable, one value per flag, so values may contain commas. |
 | `--exclude GLOB` | none | Skip files and directories whose base name or slash-separated path matches `GLOB` ([`path/filepath.Match`](https://pkg.go.dev/path/filepath#Match) syntax; no `**`). Repeatable. A matching directory is not entered. |
-| `--max-file-bytes N` | `10485760` | Skip files larger than `N` bytes, with a warning. The default is the server's default request cap (`MAX_CONTENT_BYTES`, 10 MiB). |
+| `--max-file-bytes N` | `10485760` | Do not read text files larger than `N` bytes. Such a file makes the scan incomplete (exit 3): raise `N` or `--exclude` the file. The default is the server's default request cap (`MAX_CONTENT_BYTES`, 10 MiB). |
 | `--fail-on N` | `1` | Exit 1 when there are at least `N` findings. `0` never fails on findings (report only). |
 | `--show-values` | off | Print matched values in clear text, in every format. |
 | `--list-entities` | | Print the entity types for `--language`, one per line, and exit 0. |
@@ -82,10 +87,11 @@ Flags may come before or after the paths. Everything after `--` is a path.
 | `0` | The scan completed, and there were no findings, or fewer than `--fail-on`, or `--fail-on 0`. |
 | `1` | The scan completed with at least `--fail-on` findings. |
 | `2` | Invalid flags or arguments (unknown flag, bad value, unknown entity type, no paths). Nothing was scanned. |
-| `3` | At least one path could not be read or analyzed, or the report could not be written. The scan is incomplete, so `3` wins over `1`. Findings from the files that were scanned are still reported. |
+| `3` | The scan is incomplete: at least one path could not be read or analyzed, a text file was over `--max-file-bytes`, or the report could not be written. `3` wins over `1`. Findings from the files that were scanned are still reported. |
 
-Skipped files (binary, too large, not regular) do not change the exit code;
-too-large files are always reported as warnings.
+A text file that was not scanned may hold PII, so it never lets the gate
+pass. Binary files and the symlinks, devices and pipes met while walking
+are skipped without changing the exit code.
 
 ## What gets scanned
 
@@ -100,20 +106,23 @@ too-large files are always reported as warnings.
   command line, so `--exclude '.*' .` skips dot-files and still scans `.`.
 - **Symbolic links** found while walking are not followed (they can point
   outside the tree, or loop) and are reported as skipped `not_regular`, as
-  are devices, sockets and pipes. A link named on the command line is
-  followed.
+  are devices, sockets and pipes. A link named on the command line, to a
+  file or to a directory, is followed.
 - **Binary files.** A file whose first 8000 bytes contain a NUL byte is
   binary and skipped. This is git's own rule (`buffer_is_binary` in git's
-  `xdiff-interface.c`). UTF-16 text contains NUL bytes, so it is skipped as
-  binary; convert it to UTF-8 first.
+  `xdiff-interface.c`), with one exception for UTF-16, below.
 - **Size cap.** A file larger than `--max-file-bytes` is not read. If its
-  head is binary it is a quiet binary skip; otherwise it is a `too_large`
-  skip with a warning on standard error, a `::warning` annotation in
-  `github` format and a warning notification in SARIF. Standard input and
-  pipes are read up to the cap.
-- **Encoding.** Files are read as UTF-8. A leading UTF-8 byte order mark
-  does not count as a column. Invalid UTF-8 bytes are scanned as they are
-  and count as one column each.
+  head is binary it is a quiet binary skip. Otherwise it is a `too_large`
+  skip that makes the scan incomplete (exit 3), reported as an error on
+  standard error, an `::error` annotation in `github` format and an error
+  notification in SARIF. Standard input and pipes are read up to the cap.
+- **Encoding.** Files are read as UTF-8. A file that starts with a UTF-16
+  byte order mark (as written by Windows PowerShell 5.1 `Out-File` or an
+  Excel "Unicode Text" export) is decoded from UTF-16 and scanned; its
+  `start_byte` and `end_byte` still point into the UTF-16 file. UTF-16
+  without a byte order mark, and UTF-32, are skipped as binary: convert them
+  to UTF-8 first. A leading byte order mark does not count as a column.
+  Invalid UTF-8 bytes are scanned as they are and count as one column each.
 - **Whole-file analysis.** Each file is analyzed as one text, so context
   words on a neighbouring line still boost a score. (`presidio-cli`
   analyzes each line on its own.)
@@ -135,7 +144,8 @@ PATH:LINE:COLUMN: ENTITY_TYPE score=SCORE recognizer=NAME
 
 With `--show-values`, ` value="..."` is appended, Go-quoted, so a value
 with a newline or an escape sequence stays on one line. A path with control
-characters is quoted the same way.
+characters, or one starting with `::` (which the GitHub Actions runner
+would read as a workflow command), is quoted the same way.
 
 ### `json`
 
@@ -194,13 +204,15 @@ which GitHub shows as annotations on the pull request:
 - The level follows the outcome: `error` when the findings fail the run
   (`--fail-on`), `warning` otherwise. (`presidio-cli` uses `error` only for
   a score of 1.0.)
-- Files skipped for size get a `::warning`; files that could not be read
-  get an `::error`.
+- Each file that was not scanned (over the size cap, or unreadable) gets an
+  `::error`.
 - Values are escaped like `@actions/core` does (`%`, CR and LF in messages;
   also `:` and `,` in properties), so every command stays on one line and a
   file name or value cannot inject another workflow command.
 - Paths are as given. Run from the repository root with relative paths, or
   GitHub cannot place the annotation on a file.
+- With many findings, GitHub may not show every annotation on the pull
+  request; every finding is always in the step log.
 
 ### `sarif`
 
@@ -217,11 +229,16 @@ or any SARIF viewer.
   (GitHub resolves them from the repository root). Absolute paths become
   `file://` URIs.
 - Result level follows the outcome, as in `github` format.
-- `invocations[0]` carries `exitCode`, `executionSuccessful` (false when a
-  path could not be scanned) and a notification per file skipped for size
-  (warning) or not readable (error).
+- `invocations[0]` carries `exitCode`, `executionSuccessful` (false when the
+  scan is incomplete) and an error notification per file that was not
+  scanned (over the size cap, or unreadable). GitHub code scanning does not
+  read these notifications, which is why the recipe below relies on the
+  exit code.
 - No `partialFingerprints`: GitHub's `upload-sarif` action computes them.
   With `--show-values` the value is in the message and in `region.snippet`.
+- GitHub accepts at most 25,000 results per run and shows the top 5,000
+  (its SARIF support page). Scanning every entity type over a large
+  repository can exceed that; use an `--entities` list.
 
 ## CI recipes
 
@@ -239,7 +256,7 @@ jobs:
         with:
           go-version: stable
       - run: go install github.com/anonde-io/anonde/cmd/anonde-scan@latest
-      - run: anonde-scan --format github --entities EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE .
+      - run: anonde-scan --format github --entities EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE -- .
 ```
 
 ### GitHub Actions: code scanning (SARIF)
@@ -253,6 +270,7 @@ jobs:
     permissions:
       contents: read
       security-events: write
+      actions: read # needed for private repositories
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -260,31 +278,40 @@ jobs:
           go-version: stable
       - run: go install github.com/anonde-io/anonde/cmd/anonde-scan@latest
       # --fail-on 0: report to code scanning without failing this step.
-      - run: anonde-scan --format sarif --fail-on 0 . > anonde.sarif
+      - run: >-
+          anonde-scan --format sarif --fail-on 0
+          --entities EMAIL_ADDRESS,PHONE_NUMBER,CREDIT_CARD,IBAN_CODE
+          -- . > anonde.sarif
       - uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: anonde.sarif
           category: anonde-scan
 ```
 
-Exit code `3` still fails the step when a file could not be read, so an
-incomplete scan is never uploaded as a clean one.
+Exit code `3` still fails the step when a file could not be scanned
+(unreadable, or over `--max-file-bytes`), and the upload step then does not
+run, so an incomplete scan is never uploaded as a clean one. On pull
+requests from forks GitHub grants `security-events` read-only access, so the
+upload step fails there; run this workflow on `push`, or on pull requests
+from branches of the same repository.
 
 ### Only tracked files, or only staged files
 
 `anonde-scan` does not read `.gitignore`. To scan exactly what git tracks:
 
 ```bash
-git ls-files -z | xargs -0 -r anonde-scan --entities EMAIL_ADDRESS,IBAN_CODE
+git ls-files -z | xargs -0 -r anonde-scan --entities EMAIL_ADDRESS,IBAN_CODE --
 ```
 
 As a pre-commit hook, on the staged files only (this scans the working-tree
 copy of each staged file):
 
 ```bash
-git diff --cached --name-only -z --diff-filter=ACMR | xargs -0 -r anonde-scan
+git diff --cached --name-only -z --diff-filter=ACMR |
+  xargs -0 -r anonde-scan --entities EMAIL_ADDRESS,IBAN_CODE --
 ```
 
+The trailing `--` makes every file name a path, even one named like a flag.
 `xargs` may split a long list over several runs and then exits `123` if
 any run exited non-zero; treat any non-zero exit as a failure.
 
@@ -312,11 +339,11 @@ matter for your repository, then use `--allow` for known test values and
 | | presidio-cli | anonde-scan |
 |---|---|---|
 | Engine | Presidio analyzer with spaCy NER | anonde patterns engine, no NER |
-| Configuration | `.presidiocli` YAML file, `-c`, `-d` | flags only (a config file is planned) |
+| Configuration | `.presidiocli` YAML file, `-c`, `-d` | flags only |
 | Formats | `standard`, `colored`, `parsable`, `github`, `auto` | `text`, `json`, `github`, `sarif` |
 | Analysis unit | one line at a time | the whole file |
 | Values in output | never printed | omitted unless `--show-values` |
 | Annotation level | `error` only when score is 1.0 | `error` when the findings fail the run |
 | Exit codes | `0` none, `1` findings or bad config, `2` bad arguments | `0`, `1` findings, `2` bad arguments, `3` incomplete scan |
-| Binary detection | skips files that are not valid UTF-8, or that have control bytes in the first 1024 bytes | skips files with a NUL byte in the first 8000 bytes (git's rule); other files, including non-UTF-8 text, are scanned |
-| Size cap | none | `--max-file-bytes` |
+| Binary detection | skips files that are not valid UTF-8, or that have control bytes in the first 1024 bytes | skips files with a NUL byte in the first 8000 bytes (git's rule); other files, including non-UTF-8 text and UTF-16 with a byte order mark, are scanned |
+| Size cap | none | `--max-file-bytes`; an unread text file fails the scan (exit 3) |
