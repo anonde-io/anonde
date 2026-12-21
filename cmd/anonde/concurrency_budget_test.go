@@ -63,3 +63,20 @@ func TestConcurrencyBudgetLine(t *testing.T) {
 		}
 	}
 }
+
+// TestStoreIsBbolt checks the boot log's bbolt test against the labels
+// selectStoreBackend really returns.
+func TestStoreIsBbolt(t *testing.T) {
+	for _, backend := range []string{"memory", "bbolt"} {
+		t.Run(backend, func(t *testing.T) {
+			t.Setenv("STORE_BACKEND", backend)
+			t.Setenv("ANONDE_DATA_DIR", t.TempDir())
+			t.Setenv("ANONDE_VAULT_KEY", "")
+			_, _, label, closeStore := selectStoreBackend(0, 0)
+			defer closeStore()
+			if got, want := storeIsBbolt(label), backend == "bbolt"; got != want {
+				t.Fatalf("storeIsBbolt(%q) = %v, want %v", label, got, want)
+			}
+		})
+	}
+}

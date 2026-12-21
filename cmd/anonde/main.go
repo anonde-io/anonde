@@ -124,7 +124,7 @@ func main() {
 	// together must fit the host's RAM: see concurrencyPeakMiB and
 	// docs/DEPLOYMENT.md "HTTP concurrency budget".
 	concurrencyCap := concurrencyCapFromEnv()
-	log.Print(concurrencyBudgetLine(maxBytes, concurrencyCap, storeName == "bbolt"))
+	log.Print(concurrencyBudgetLine(maxBytes, concurrencyCap, storeIsBbolt(storeName)))
 
 	// OpenAI-compatible proxy (POST /v1/chat/completions). Always
 	// mounted; upstream defaults to OpenAI. The upstream provider is
@@ -741,6 +741,12 @@ func (l *concurrencyLimiter) wrap(next http.Handler) http.Handler {
 			_, _ = w.Write([]byte(`{"error":"max concurrent requests reached, retry"}`))
 		}
 	})
+}
+
+// storeIsBbolt reports whether label, as selectStoreBackend returns it
+// ("bbolt:<path> (…)"), names the bbolt store.
+func storeIsBbolt(label string) bool {
+	return strings.HasPrefix(label, "bbolt:")
 }
 
 // concurrencyBudgetLine is the boot log line on the HTTP layer's memory
