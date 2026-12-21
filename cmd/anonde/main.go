@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"runtime"
@@ -20,6 +21,7 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 	"github.com/anonde-io/anonde/analyzer/recognizers"
 	"github.com/anonde-io/anonde/internal/api"
+	"github.com/anonde-io/anonde/internal/api/presidiocompat"
 	"github.com/anonde-io/anonde/internal/content"
 	"github.com/anonde-io/anonde/internal/core"
 	"github.com/anonde-io/anonde/internal/metrics"
@@ -120,6 +122,7 @@ func main() {
 
 	httpAPI := api.NewHTTPServer(svc)
 	httpAPI.SetMaxRequestBytes(maxBytes)
+	httpAPI.SetPresidioCompat(presidioCompatDeps(analyzerEngine))
 
 	// ANONDE_MAX_CONCURRENT_REQUESTS gates total in-flight HTTP work.
 	// Unset / 0 / negative = unlimited (current behaviour). Recommended
@@ -242,6 +245,29 @@ func main() {
 		addr, maxBytes, backendName, modelName, storeName)
 	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
+	}
+}
+
+// presidioCompatDefaultScoreThreshold is the minimum score the
+// Presidio-compatible surface applies when a request sends none. It
+// matches the native API's default (core.Service's defaultScore).
+const presidioCompatDefaultScoreThreshold = 0.3
+
+// presidioCompatDeps wires the Presidio-compatible surface (/presidio/)
+// to the engine this server booted, so compat requests see the same
+// recognizers, NER backend and metrics as the native API. The surface is
+// stateless: it gets the analyzer, never the vault or the store.
+func presidioCompatDeps(engine *analyzer.AnalyzerEngine) presidiocompat.Deps {
+	return presidiocompat.Deps{
+		Analyzer: engine,
+		// A closure, not engine.Registry.All, so a registry swapped in
+		// after this call is still the one read at request time.
+		Recognizers:           func() []analyzer.EntityRecognizer { return engine.Registry.All() },
+		DefaultScoreThreshold: presidioCompatDefaultScoreThreshold,
+		// Run NER when the backend has it, like the native API's
+		// disable_ner default.
+		DisableNER: false,
+		Logger:     slog.Default(),
 	}
 }
 

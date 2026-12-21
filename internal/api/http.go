@@ -22,8 +22,13 @@ import (
 
 	anondev1 "github.com/anonde-io/anonde/gen/anonde/v1"
 	"github.com/anonde-io/anonde/gen/anonde/v1/anondev1connect"
+	"github.com/anonde-io/anonde/internal/api/presidiocompat"
 	"github.com/anonde-io/anonde/internal/core"
 )
+
+// presidioCompatPrefix is where the Presidio-compatible REST surface is
+// mounted. The prefix is stripped before the compat handler sees a path.
+const presidioCompatPrefix = "/presidio"
 
 // DefaultMaxRequestBytes caps a single Connect request body. Configurable
 // via NewHTTPServer/SetMaxRequestBytes; cmd/anonde/main reads
@@ -43,6 +48,9 @@ const DefaultMaxRequestBytes int64 = 10 << 20 // 10 MiB
 //   - native gRPC (over HTTP/2):         same Connect URL, content-negotiated
 //     (Connect's handler also speaks the gRPC wire protocol)
 //
+// Plus a Presidio-compatible REST surface under /presidio/ (package
+// presidiocompat; stateless, analyzer only, see SetPresidioCompat).
+//
 // Plus a plain-HTTP /healthz for the container scheduler's healthcheck. The gateway and the
 // Connect handler share the underlying Service, so behaviour is
 // identical across surfaces; only error mapping differs (gRPC codes
@@ -53,6 +61,14 @@ type HTTPServer struct {
 	grpcServer      *GRPCServer
 	proxy           *openAIProxy
 	maxRequestBytes int64
+
+	// presidio feeds the compat handler mounted at /presidio/. Zero
+	// until SetPresidioCompat; see presidiocompat.Deps for what a zero
+	// value means to the handlers.
+	presidio presidiocompat.Deps
+	// newPresidio builds the compat handler. presidiocompat.New in
+	// production; tests swap it to observe the Deps and the mount.
+	newPresidio func(presidiocompat.Deps) http.Handler
 
 	// ready gates what /healthz reports. See SetReady.
 	ready atomic.Bool
@@ -68,6 +84,7 @@ func NewHTTPServer(svc *core.Service) *HTTPServer {
 		// cmd/anonde overrides this from env via SetOpenAIProxy.
 		proxy:           newOpenAIProxy(svc, OpenAIProxyConfig{}),
 		maxRequestBytes: DefaultMaxRequestBytes,
+		newPresidio:     presidiocompat.New,
 	}
 	// Ready by default, so an embedder that never calls SetReady gets the
 	// same unconditional 200 from /healthz as before this gate existed.
@@ -88,6 +105,31 @@ func (s *HTTPServer) SetMaxRequestBytes(n int64) {
 // cmd/anonde wires this from ANONDE_OPENAI_* env vars.
 func (s *HTTPServer) SetOpenAIProxy(cfg OpenAIProxyConfig) {
 	s.proxy = newOpenAIProxy(s.svc, cfg)
+}
+
+// SetPresidioCompat supplies what the Presidio-compatible surface at
+// /presidio/ reads from the running server: the live analyzer, its
+// recognizer list, and the server defaults. Call before Routes();
+// cmd/anonde wires it from the engine it booted. Ready and RequestID are
+// filled from this server when left nil.
+//
+// The surface is mounted whether or not this is called, so the route set
+// does not depend on wiring; without it the handlers see a nil Analyzer.
+func (s *HTTPServer) SetPresidioCompat(d presidiocompat.Deps) {
+	s.presidio = d
+}
+
+// presidioCompatHandler builds the compat handler with this server's
+// readiness and request-id hooks filled in.
+func (s *HTTPServer) presidioCompatHandler() http.Handler {
+	d := s.presidio
+	if d.Ready == nil {
+		d.Ready = s.ready.Load
+	}
+	if d.RequestID == nil {
+		d.RequestID = RequestIDFromContext
+	}
+	return s.newPresidio(d)
 }
 
 // Routes returns the wired http.Handler suitable for http.Server.
@@ -173,6 +215,13 @@ func (s *HTTPServer) Routes() http.Handler {
 	// wrap the REST path used to accept arbitrary-size bodies — a real
 	// DoS / OOM vector flagged by the e2e + stress suites.
 	mux.Handle("/v1/", s.limitBody(gw))
+
+	// Presidio-compatible REST surface (analyzer + anonymizer on one base
+	// URL). Stateless; reads r.Body directly, so it gets the same body
+	// cap as /v1/. cmd/anonde's concurrency limiter wraps everything
+	// Routes returns, so it shares that budget too.
+	mux.Handle(presidioCompatPrefix+"/",
+		s.limitBody(http.StripPrefix(presidioCompatPrefix, s.presidioCompatHandler())))
 
 	return auditMiddleware(recoverMiddleware(corsMiddleware(mux)))
 }
