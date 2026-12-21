@@ -99,17 +99,20 @@ The bench harness is a separate world; see "Bench harness" below.
 
 ## Code layout
 
-The full pipeline diagram + the non-obvious conflict-resolution rule
-(NER beats patterns for PERSON/ORG/LOC/AGE/PROFESSION/NRP regardless of
-score) is in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Key entry
-points:
+The full pipeline diagram + the non-obvious conflict-resolution rules
+(a same-type NER finding beats a pattern for
+PERSON/ORG/LOC/AGE/PROFESSION/NRP regardless of score; the loser's
+uncovered stretches are kept, so coverage never shrinks) are in
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Key entry points:
 
 - [`cmd/anonde/main.go`](cmd/anonde/main.go) — server bootstrap: wires
   analyzer + anonymizer + vault + store via env (`ANALYZER_BACKEND`,
   `WARMUP_ON_START`, `DOWNLOAD_MODELS_ONLY`, TTLs).
 - [`internal/core/service.go`](internal/core/service.go) — transport-agnostic
   orchestration of analyze → anonymize → store. Both the gRPC and REST
-  handlers call into this one service.
+  handlers call into this one service. It holds the server-wide
+  `DefaultScoreThreshold` (0.3) and the detect-only rule for UUIDs
+  (`detectOnlyEntityTypes`, `detectOnlyPolicy`).
 - [`internal/api/`](internal/api/) — three transports on one port: REST
   (grpc-gateway), Connect (Connect/JSON, Connect/Proto, gRPC-Web), and
   native gRPC. Wire JSON is snake_case but camelCase inputs are also

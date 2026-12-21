@@ -245,9 +245,12 @@ Custom recognizers are pattern recognizers: the per-request
 ### Metrics and telemetry
 
 The local Prometheus metrics (`METRICS_BIND`) label custom findings with
-your entity type and recognizer name. The anonymous telemetry heartbeat
-(see [`TELEMETRY.md`](TELEMETRY.md)) counts them under the single type
-`CUSTOM`: your type and recognizer names never leave the host.
+your entity type and recognizer name, and the gauge
+`anonde_config_recognizers` reports how many recognizers the file added
+(0 without a file). The anonymous telemetry heartbeat (see
+[`TELEMETRY.md`](TELEMETRY.md)) counts custom findings under the single
+type `CUSTOM`, even when a custom recognizer emits a built-in type such
+as `PHONE_NUMBER`: your type and recognizer names never leave the host.
 
 ## Turning built-in recognizers off
 

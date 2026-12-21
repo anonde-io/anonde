@@ -179,16 +179,27 @@ Series you'll actually want:
 
 | Metric | Type | What it tells you |
 |---|---|---|
-| `anonde_requests_total{route,status}` | counter | Per-route call rate + error breakdown |
-| `anonde_request_duration_seconds` | histogram | End-to-end latency (p50/p95) |
+| `anonde_requests_total{operation,status}` | counter | Per-operation call rate + error breakdown |
+| `anonde_request_duration_seconds{operation}` | histogram | End-to-end latency (p50/p95) |
 | `anonde_analyze_duration_seconds{backend}` | histogram | Time spent in the detector only |
 | `anonde_entities_detected_total{entity_type,recognizer}` | counter | What's being matched, by recognizer |
-| `anonde_conflicts_resolved_total{winner,loser}` | counter | NER-vs-pattern conflict wins |
-| `anonde_bytes_processed_total{route}` | counter | Throughput in bytes |
-| `anonde_vault_ops_total{op,result}` | counter | Vault hits/misses, deletes |
+| `anonde_conflicts_resolved_total{winner_kind,loser_kind}` | counter | NER-vs-pattern conflict wins |
+| `anonde_bytes_processed_total{operation,direction}` | counter | Throughput in bytes |
+| `anonde_vault_ops_total{operation}` | counter | Vault puts, gets and deletes |
 | `anonde_policy_denials_total{reason}` | counter | Authz rejections (today: always 0) |
 | `anonde_text_length_bytes` / `anonde_entity_score` | histograms | Input-size + score distributions |
 | `anonde_vault_entries` / `anonde_store_entries` (+ `_bytes`) | gauges | In-memory footprint, scraped live |
+| `anonde_custom_recognizers` | gauge | Size of the whole recognizer registry, built-ins included (the name is historical) |
+| `anonde_config_recognizers` | gauge | Recognizers the `ANONDE_RECOGNIZERS_CONFIG` file added; 0 without one |
+| `anonde_ner_enabled` / `anonde_build_info{version,build_tags,backend}` | gauges | Whether an NER recognizer is wired in; which build is running |
+
+`operation` is `ingest`, `reveal`, `detokenize`, `delete`, `synthesize`,
+`analyze`, `list_entities` or `get_version` for the native API, and
+`presidio_analyze`, `presidio_anonymize` or `presidio_deanonymize` for
+`/presidio/`. `/presidio/analyze` records each finding it returns once;
+findings of the ad-hoc recognizers a request sends are recorded as
+`entity_type="CUSTOM"`, `recognizer="PresidioAdHocRecognizer"`, so a
+request cannot create new label values.
 
 Quick smoke chain (needs metrics, so use the NER container):
 
@@ -198,5 +209,5 @@ curl -s localhost:8081/v1/health
 curl -s -X POST localhost:8081/v1/anonymizations \
   -H 'Content-Type: application/json' \
   -d '{"tenant_id":"t","id":"d1","content":"Hans Müller, Berlin"}' | jq
-curl -s localhost:9090/metrics | grep -E 'anonde_(requests|entities)_total' | head
+curl -s localhost:9090/metrics | grep -E 'anonde_(requests|entities_detected)_total' | head
 ```

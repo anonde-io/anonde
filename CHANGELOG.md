@@ -158,8 +158,12 @@ community-maintained project at `data-privacy-stack/presidio`.
   split by an invisible character or an IBAN typed with a full-width
   input method is detected. Findings keep offsets into the original
   text, and a second pass on the original text guarantees normalization
-  only adds coverage. Turn it off with `ANONDE_TEXT_NORMALIZATION=off`
-  (server) or `AnalysisConfig.DisableTextNormalization` (Go).
+  only adds coverage. On the server it covers `/v1/anonymizations`,
+  `/v1/synthesize`, `/v1/analyses`, the PDF endpoint and
+  `/presidio/analyze`; `ANONDE_TEXT_NORMALIZATION=off` turns it off for
+  all of them at once (there is no per-request switch). In Go, set
+  `AnalysisConfig.DisableTextNormalization`. `anonde-scan` always
+  normalizes.
 - **Salted hash operator.** `operators.Hash` gains `Salt`: the digest is
   `hex(H(text || salt))`, the same as Presidio's hash operator with a
   caller-supplied salt. A nil salt keeps the old output byte for byte; a
