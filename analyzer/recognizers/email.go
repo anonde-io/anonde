@@ -43,10 +43,8 @@ var (
 	emailIntlRE  = regexp.MustCompile(`(?i)` + emailIntlPattern)
 
 	// emailRE is the ASCII pattern alone, for parity_intl_b.go: it drops a
-	// finding of its own that overlaps an address in the same token, before
-	// the conflict resolver runs. A wider regex there would only drop more:
-	// "Tel. 030 1234567-anna.müller@praxis.de" would lose the phone number,
-	// and the e-mail span does not cover "030 ".
+	// finding of its own that lies inside an address in the same token,
+	// before the conflict resolver runs.
 	emailRE = emailASCIIRE
 )
 

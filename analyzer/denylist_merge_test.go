@@ -90,8 +90,8 @@ func TestAnalyze_DenyAndAllowListsTogether(t *testing.T) {
 }
 
 // 255 periodic terms ("aa" up to 256 "a"s) over 10 MiB of "a": each term
-// occurs at almost every byte. A search from every byte takes tens of
-// seconds of CPU here; the scan takes each term's run in one pass. The
+// occurs at almost every byte. A search from every byte takes about 15 to
+// 20 s of CPU here on an arm64 laptop; the scan takes each term's run in one pass. The
 // bound sits far from both.
 func TestScanDenyList_PeriodicTermsStayFast(t *testing.T) {
 	text := strings.Repeat("a", 10<<20)

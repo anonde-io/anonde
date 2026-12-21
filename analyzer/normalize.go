@@ -409,8 +409,9 @@ func (nt *normalizedText) findingsToSource(findings []RecognizerResult) []Recogn
 // drop spans again. Each shadow finding therefore contributes only its
 // stretches outside every kept span, as findings of its own type and score;
 // a kept UUID or GEO_COORDINATES finding does not count as covering, and
-// gives way to them. A stretch of whitespace and invisible characters alone
-// is not added.
+// gives way to them. As in appendUncovered, a stretch with no letter or
+// digit is not added, and an edge run of white space with a line break is
+// left out of a stretch.
 // Without resolved, the caller gets every finding anyway, so shadow findings
 // are added whole unless an identical one (same span and type) is present.
 func backfillFindings(src string, kept, shadow []RecognizerResult, resolved bool) []RecognizerResult {

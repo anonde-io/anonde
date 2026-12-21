@@ -22,12 +22,15 @@ func OverlapRuns(haystack, needle string, fn func(start, end int) bool) {
 	if m == 0 || m > len(haystack) {
 		return
 	}
-	p := period(needle)
+	p := 0 // the needle's period, computed at the first occurrence
 	runStart, runEnd := -1, -1
 	for from := 0; from+m <= len(haystack); {
 		i := strings.Index(haystack[from:], needle)
 		if i < 0 {
 			break
+		}
+		if p == 0 {
+			p = period(needle)
 		}
 		first := from + i
 		last := first

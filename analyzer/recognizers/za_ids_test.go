@@ -114,6 +114,9 @@ func TestIntlbEmbedded(t *testing.T) {
 		{"(HTTPS://x.example/a?id=4501234567)", "4501234567", true},
 		{"www.example.ph/u/002848290315", "002848290315", true},
 		{"mail 123456789@example.com", "123456789", true},
+		// Only partly inside: the e-mail match starts within the finding,
+		// which is kept, and the resolver gives each its own bytes.
+		{"Tel. 030 1234567-anna.mueller@praxis.de", "030 1234567", false},
 		{`{"website":"https://example.ph","tin":"123-456-789-000"}`, "123-456-789-000", true}, // urlRE runs to the end of the token
 		// A closing parenthesis after a digit: area code or "+CC (0)".
 		{"TIN desk (02) 123 456 789", "123 456 789", true},

@@ -476,13 +476,15 @@ func (c *conflictLog) replay(rec metrics.Recorder) {
 // loser that no surviving finding covers comes back as a finding of that
 // loser (its type, score and recognizer), and when several losers cover a
 // stretch it goes to the one the engine would pick, a UUID or coordinate
-// pair last. A stretch that is only white space is dropped. Each output is
+// pair last. A stretch that is only white space is dropped, and a stretch
+// loses a run of white space at its edge that holds a line break. Each output is
 // then matched back to the input finding it came from, so its display
 // name, explanation and ad-hoc pattern are that input's.
 //
 // Invariant: the bytes covered by the output are a superset of the bytes
-// covered by the input, except leftover stretches that are only white
-// space. It runs in O(n log n) and checks the request's budget.
+// covered by the input, except white space in leftover stretches: those
+// that are only white space, and edge runs that hold a line break. It runs
+// in O(n log n) and checks the request's budget.
 func mergeFindings(text string, in []finding, b *matchBudget, cb func(winner, loser analyzer.RecognizerResult)) ([]finding, error) {
 	if len(in) == 0 {
 		return nil, nil

@@ -122,8 +122,9 @@ func TestDenyListMatcher_MergedHitsMergeTheSame(t *testing.T) {
 
 // 255 periodic terms ("aa" up to 256 "a"s, the most a request may send)
 // over 10 MiB of "a": each term occurs at almost every byte. A search from
-// every byte took tens of seconds of CPU per request here; the scan takes
-// each term's run in one pass. The bound sits far from both.
+// every byte took about 15 to 20 s of CPU per request here on an arm64
+// laptop; the scan takes each term's run in one pass. The bound sits far
+// from both.
 func TestDenyListMatcher_PeriodicTermsStayFast(t *testing.T) {
 	text := strings.Repeat("a", 10<<20)
 	terms := make([]string, 0, 255)

@@ -300,7 +300,9 @@ func RemoveConflictsWithCallback(results []RecognizerResult, cb func(winner, los
 // (white space, punctuation, a lone "+" or "(") is dropped instead of
 // returned as a finding of its own. Every letter and digit an input finding
 // covered stays covered. A stretch that holds one keeps its white space, so
-// every byte of "Gabriele Koch" stays covered when "Koch" wins.
+// every byte of "Gabriele Koch" stays covered when "Koch" wins, except a run
+// of white space at its edge that holds a line break (trimLineBreakEdges):
+// the line break stays in the text.
 func RemoveConflictsInText(text string, results []RecognizerResult) []RecognizerResult {
 	return removeConflicts(results, nil, text, true)
 }
