@@ -244,8 +244,9 @@ curl -s -X POST http://localhost:8081/v1/anonymizations \
   keeps that finding's type.
 - A term on both lists is not redacted.
 - Each list takes at most 256 entries of at most 256 bytes, and deny terms
-  may match at most 100,000 times per request; over a limit, the request
-  fails with HTTP 400.
+  may produce at most 100,000 findings per request, where overlapping
+  occurrences of a term count once; over a limit, the request fails with
+  HTTP 400.
 
 The same `options` work on `/v1/synthesize` and `/v1/analyses`. The PDF
 endpoint takes them as repeated query parameters

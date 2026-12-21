@@ -101,7 +101,8 @@ community-maintained project at `data-privacy-stack/presidio`.
   term on both lists is not redacted. On `/v1/anonymizations`,
   `/v1/synthesize` and `/v1/analyses`, and as repeated query parameters
   on `POST /v1/anonymizations/pdf`. At most 256 entries of at most 256
-  bytes per list and 100,000 deny matches per request; more is a 400.
+  bytes per list and 100,000 deny-list findings per request
+  (overlapping occurrences of a term count once); more is a 400.
 - **Recognizer config file: `ANONDE_RECOGNIZERS_CONFIG`.** A YAML file
   (`version: 1`) adds custom regex and deny-list recognizers, with
   context words and per-language scope, and turns built-in recognizers
@@ -233,8 +234,8 @@ community-maintained project at `data-privacy-stack/presidio`.
   `AnalysisConfig.AllowList` is not searched, so a term on both lists is
   not redacted, as with the server's request lists, and a deny-list
   finding is never dropped by the allow list. The server's request
-  `deny_list` is unchanged: over 100,000 matches, the request is
-  rejected.
+  `deny_list` keeps its limit: past 100,000 findings, where overlapping
+  occurrences of a term count once, the request is rejected.
 
 ### Fixed
 

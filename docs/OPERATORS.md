@@ -130,9 +130,10 @@ The request lists match a finding whose text, trimmed of surrounding white
 space, equals a term, ignoring case. A request `deny_list` is the opposite:
 every occurrence of a term becomes a finding of type `DENY_LIST`, matched as
 a case-insensitive substring. A term in both lists is not redacted. Each
-list takes at most 256 entries of at most 256 bytes; a request whose deny
-terms match more than 100,000 times is rejected, so no match is ever left
-in clear. Examples are in
+list takes at most 256 entries of at most 256 bytes. A request whose deny
+terms produce more than 100,000 findings is rejected, so no match is ever
+left in clear; overlapping occurrences of a term count once (`aa` in a long
+run of `a` is one finding), occurrences that only touch count separately. Examples are in
 [QUICKSTART.md](QUICKSTART.md#8-allow-and-deny-lists).
 
 The Go library's `analyzer.AnalysisConfig.DenyList` matches the same way
