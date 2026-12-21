@@ -60,9 +60,11 @@ type ukusPattern struct {
 	// these words or phrases occurs within ukusCueWindow bytes of it, outside
 	// the span itself (so a span cannot vouch for itself). Unlike the
 	// engine's context boost, this gate drops the match whatever the score
-	// threshold is. Patterns whose regex already contains the label leave
-	// cues empty.
+	// threshold is. Key names count: see ukusHasCue. Patterns whose regex
+	// already contains the label leave cues empty.
 	cues []string
+	// valid, when set, is checked after the recognizer-level validator.
+	valid func(string) bool
 	// chain, when set, also accepts a match that failed the cue gate if it
 	// sits in a list with an accepted match of the same pattern: only
 	// separators (see ukusListGap) between them. "Postcode: DN55 1PT,
@@ -72,14 +74,17 @@ type ukusPattern struct {
 }
 
 // ukusRecognizer is the shared engine for the L6 recognizers. It runs every
-// pattern, drops matches inside URLs and fragments of longer tokens, applies
-// the optional validator and the per-pattern cue gate, and keeps the highest
-// score per span.
+// pattern, drops matches that overlap a URL or are fragments of longer
+// tokens, applies the optional validators and the per-pattern cue gate, and
+// keeps the highest score per span.
 //
-// It deliberately does not implement analyzer.ContextProvider. Every gated
-// match already has its cue nearby, so an engine boost would only lift all of
-// them to the same capped score and make ties with other recognizers harder
-// to predict. Fixed scores keep the conflict winner deterministic.
+// It deliberately does not implement analyzer.ContextProvider: every gated
+// match already has its cue nearby, so a boost of its own would only lift all
+// of them to the same capped score. The engine boost is keyed by entity type,
+// though, so a type another recognizer supplies keywords for is still
+// boosted: POSTAL_CODE gets USZipRecognizer's keywords in English (0.4 ->
+// 0.75). The ten new entity types have no keywords anywhere and keep their
+// fixed scores.
 type ukusRecognizer struct {
 	name      string
 	entity    string
@@ -99,6 +104,8 @@ func (r *ukusRecognizer) Analyze(_ context.Context, text string, _ []string, _ s
 	}
 	type span struct{ s, e int }
 	best := map[span]float64{}
+	var urls [][]int
+	urlsDone := false
 	for _, p := range r.patterns {
 		var cands []ukusCandidate
 		for _, m := range p.re.FindAllStringSubmatchIndex(text, -1) {
@@ -107,13 +114,22 @@ func (r *ukusRecognizer) Analyze(_ context.Context, text string, _ []string, _ s
 				continue
 			}
 			s, e := m[gi], m[gi+1]
-			if ukusInURL(text, s, e) || ukusFragment(text, s, e) {
+			if ukusFragment(text, s, e) {
+				continue
+			}
+			if !urlsDone {
+				urls, urlsDone = urlRE.FindAllStringIndex(text, -1), true
+			}
+			if ukusOverlapsAny(urls, s, e) {
 				continue
 			}
 			if r.valid != nil && !r.valid(text[s:e]) {
 				continue
 			}
-			ok := len(p.cues) == 0 || hasLocalContextCueExcludingSelf(text, s, e, ukusCueWindow, ukusCueWindow, p.cues)
+			if p.valid != nil && !p.valid(text[s:e]) {
+				continue
+			}
+			ok := len(p.cues) == 0 || ukusHasCue(text, s, e, p.cues)
 			if !ok && !p.chain {
 				continue
 			}
@@ -202,44 +218,84 @@ func ukusListGap(gap string) bool {
 
 func ukusIsBlank(b byte) bool { return b == ' ' || b == '\t' }
 
-// ukusInURL reports whether [s,e) sits in a whitespace-delimited token that
-// is a URL. The URL recognizer scores 0.6, and the conflict resolver lets a
-// higher-scoring span that starts later replace it outright, which would
-// leave the rest of the URL unredacted. Skipping the inner match keeps the
-// whole URL covered by the URL finding.
-func ukusInURL(text string, s, e int) bool {
-	lo := s
-	for lo > 0 && !ukusIsSpace(text[lo-1]) {
-		lo--
+// ukusOverlapsAny reports whether [s,e) overlaps any of spans. The spans
+// are URLRecognizer's own matches (urlRE), so a match in a URL is dropped
+// exactly where the URL finding will cover it. The URL recognizer scores 0.6,
+// and the conflict resolver lets a higher-scoring span that starts later
+// replace it outright, which would leave the rest of the URL unredacted.
+func ukusOverlapsAny(spans [][]int, s, e int) bool {
+	for _, u := range spans {
+		if u[0] < e && u[1] > s {
+			return true
+		}
 	}
-	hi := e
-	for hi < len(text) && !ukusIsSpace(text[hi]) {
-		hi++
+	return false
+}
+
+// ukusHasCue is hasLocalContextCueExcludingSelf with key names split into
+// words first: "passport_number", "passportNumber" and "PASSPORT_NO" read as
+// "passport number" / "passport no". Structured data (JSON, CSV headers,
+// query strings) names its fields that way, and the shared cue matcher treats
+// '_' and a following letter as part of one word.
+func ukusHasCue(text string, s, e int, cues []string) bool {
+	lo := s - ukusCueWindow
+	if lo < 0 {
+		lo = 0
 	}
-	tok := text[lo:hi]
-	if strings.Contains(tok, "://") {
-		return true
+	hi := e + ukusCueWindow
+	if hi > len(text) {
+		hi = len(text)
 	}
-	return len(tok) >= 4 && strings.EqualFold(tok[:4], "www.")
+	before, after := ukusSplitKeys(text[lo:s]), ukusSplitKeys(text[e:hi])
+	for _, c := range cues {
+		c = strings.ToLower(c)
+		if hasContextCue(before, c) || hasContextCue(after, c) {
+			return true
+		}
+	}
+	return false
+}
+
+// ukusSplitKeys lower-cases w and turns '_' and lower-to-upper case changes
+// into spaces.
+func ukusSplitKeys(w string) string {
+	var b strings.Builder
+	b.Grow(len(w) + 8)
+	for i := 0; i < len(w); i++ {
+		c := w[i]
+		switch {
+		case c == '_':
+			b.WriteByte(' ')
+		case c >= 'A' && c <= 'Z':
+			if i > 0 && w[i-1] >= 'a' && w[i-1] <= 'z' {
+				b.WriteByte(' ')
+			}
+			b.WriteByte(c + ('a' - 'A'))
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return strings.ToLower(b.String())
 }
 
 // ukusFragment reports whether [s,e) is only part of a longer token:
 //
 //   - joined to a letter or digit by '-', '/', '.' or '_' on either side
 //     ("XYZ-123456789", "XYZ123456789-01", "123456789.pdf"), except that a
-//     '.' before the span only joins digits ("0080.918965549"), so an
+//     '.' before the span only joins digits ("0099.123456789"), so an
 //     abbreviated label stays a label ("Passport No.123456789");
 //   - directly after a '+' (an international phone number);
 //   - for a span that starts with a digit, one or two blanks after a short
-//     number group ("+86 122527522", "0080 123456789", "(0) 123456789").
+//     number group ("+999 123456789", "0099 123456789", "(0) 123456789").
 //
 // RemoveConflicts lets a higher-scoring span replace an overlapping one
 // outright, and a same-start shorter span with a higher score sorts first and
-// wins. Either way the longer span's overhang ("+86 ", "-01") would go
+// wins. Either way the longer span's overhang ("+999 ", "-01") would go
 // unredacted if this fragment won. Dropping the fragment leaves the token to
-// the recognizer that matched all of it (phone, URL, DEClinicalID), or, when
-// none did, to whatever the engine found before lane L6: never less coverage
-// than without these recognizers.
+// the recognizer that matched all of it (phone, URL, DEClinicalID). This
+// covers the token shapes above only: a wider, lower-scored span of any other
+// shape (an NER span, say) can still be evicted by a contained, higher-scored
+// match; only a containment rule in RemoveConflicts can prevent that.
 func ukusFragment(text string, s, e int) bool {
 	if s > 0 {
 		c := text[s-1]
@@ -290,8 +346,4 @@ func ukusIsAlnum(b byte) bool {
 
 func ukusIsNumGroupByte(b byte) bool {
 	return (b >= '0' && b <= '9') || b == '+' || b == '(' || b == ')'
-}
-
-func ukusIsSpace(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f' || b == '\v'
 }

@@ -34,12 +34,13 @@ var (
 )
 
 // ukusVRMCues gate the current format: vehicle words are enough, because the
-// 2-letter + 2-digit + 3-letter shape is rare in prose.
+// 2-letter + 2-digit + 3-letter shape is rare in prose. "van" is left out: it
+// is far more often part of a Dutch surname ("van der Berg") than a vehicle.
 var ukusVRMCues = []string{
 	// en
 	"registration", "registration number", "registration mark", "reg", "reg no",
 	"number plate", "numberplate", "licence plate", "license plate", "plate", "vrn", "vrm",
-	"dvla", "v5c", "logbook", "registered keeper", "vehicle", "car", "van", "motorcycle",
+	"dvla", "v5c", "logbook", "registered keeper", "vehicle", "car", "motorcycle",
 	"motorbike", "lorry", "mot", "insured vehicle",
 	// de
 	"kennzeichen", "fahrzeugkennzeichen", "nummernschild", "fahrzeug", "kfz",

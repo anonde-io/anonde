@@ -25,8 +25,10 @@ func TestUKPassportRecognizer(t *testing.T) {
 		// Part of a longer token, such as the tail of a phone number next to
 		// a passport field.
 		{name: "embedded", text: "passport X673293803"},
-		{name: "phone tail", text: "Passport: 512730468 - Telephone: +86 122527522", want: []string{"512730468"}},
-		{name: "dotted phone", text: "Passport: 512730468, Tel 0080.918965549", want: []string{"512730468"}},
+		{name: "phone tail", text: "Passport: 512730468 - Telephone: +999 123456789", want: []string{"512730468"}},
+		{name: "dotted phone", text: "Passport: 512730468, Tel 0099.123456789", want: []string{"512730468"}},
 		{name: "abbreviated label", text: "Passport No.512730468", want: []string{"512730468"}},
+		{name: "snake key", text: `{"passport_number":"512730468"}`, want: []string{"512730468"}},
+		{name: "camel key", text: `{"passportNo": "512730468"}`, want: []string{"512730468"}},
 	})
 }

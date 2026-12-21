@@ -12,6 +12,8 @@ func TestUKVehicleRegistrationRecognizer(t *testing.T) {
 		{name: "current hyphen", text: "number plate SB24-RTA", want: []string{"SB24-RTA"}},
 		{name: "future scheme id", text: "registration MA88 ABC", want: []string{"MA88 ABC"}},
 		{name: "German cue", text: "Kennzeichen des Fahrzeugs: WR19 BCD", want: []string{"WR19 BCD"}},
+		{name: "snake key", text: `{"vehicle_registration": "AB51 ABC"}`, want: []string{"AB51 ABC"}},
+		{name: "plate key", text: `{"license_plate": "AB51 ABC"}`, want: []string{"AB51 ABC"}},
 		// Older formats with a registration cue.
 		{name: "prefix", text: "registration A123 BCD (1983)", want: []string{"A123 BCD"}, score: 0.5},
 		{name: "suffix", text: "classic, reg ABC 123D", want: []string{"ABC 123D"}, score: 0.5},
@@ -26,6 +28,8 @@ func TestUKVehicleRegistrationRecognizer(t *testing.T) {
 		{name: "tag AI", text: "registration AI51 ABC"},
 		// No cue.
 		{name: "no cue", text: "batch AB51 ABC shipped"},
+		// "van" is not a cue: Dutch surnames.
+		{name: "van surname", text: "van der Berg AB12 CDE"},
 		// Legacy shapes need a registration word, not just "car": "BMW 320D"
 		// is the suffix shape.
 		{name: "car model", text: "the car is a BMW 320D estate"},

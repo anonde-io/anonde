@@ -138,7 +138,21 @@ func TestUKUSEngine_UK(t *testing.T) {
 
 	// The tail of a phone number next to a passport field stays with the
 	// phone finding, which must cover the country code too.
-	ukusExpectWinner(t, "Passport: 512730468 - Telephone: +86 122527522", "en", "+86 122527522", "PHONE_NUMBER")
+	ukusExpectWinner(t, "Passport: 512730468 - Telephone: +999 123456789", "en", "+999 123456789", "PHONE_NUMBER")
+
+	// An L6 value inside a URL, even a wrapped one, leaves the whole URL to
+	// URLRecognizer.
+	ukusExpectWinner(t, "Passport scan (www.example.com/p?id=123456789)", "en",
+		"www.example.com/p?id=123456789", "URL")
+	ukusExpectWinner(t, "Driving licence check <www.example.co.uk/dl?n=WALKE803214JD9AB>", "en",
+		"www.example.co.uk/dl?n=WALKE803214JD9AB", "URL")
+	ukusExpectWinner(t, "Postal code lookup (www.example.co.uk/pc?q=SW1A1AA)", "en",
+		"www.example.co.uk/pc?q=SW1A1AA", "URL")
+	// A URL elsewhere in compact JSON does not switch the others off.
+	ukusExpectWinner(t, `{"reisepass":"512730468","profil":"https://example.com/u/1"}`, "de",
+		"512730468", "UK_PASSPORT")
+	ukusExpectWinner(t, `{"postcode":"SW1A 1AA","profile":"https://example.com/u/1"}`, "en",
+		"SW1A 1AA", "POSTAL_CODE")
 
 	// No cue, no finding.
 	ukusExpectNone(t, "Ticket EC1A 1BB closed, batch AB51 ABC, order 673293803", "en", ukusL6Entities...)

@@ -63,6 +63,8 @@ func TestUSABARoutingRecognizer(t *testing.T) {
 		{name: "electronic", text: "ACH routing 631651569", want: []string{"631651569"}},
 		{name: "travelers checks", text: "routing number 804713412", want: []string{"804713412"}},
 		{name: "German", text: "Routingnummer 019174008", want: []string{"019174008"}},
+		{name: "snake key", text: `{"routing_number":"019174008"}`, want: []string{"019174008"}},
+		{name: "camel key", text: `routingNumber=019174008`, want: []string{"019174008"}},
 		{name: "two numbers", text: "routing 019174008 / 112975502", want: []string{"019174008", "112975502"}},
 
 		// The checksum alone is not enough: a cue must be near.

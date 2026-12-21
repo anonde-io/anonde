@@ -38,12 +38,18 @@ import "regexp"
 
 // ukusAdminSep is the separator Presidio accepts between label and value:
 // "#", "no.", "number" or "id" (optionally followed by a colon), a bare colon,
-// or whitespace.
-const ukusAdminSep = `(?:\s*(?:#|no\.?|number|id)\s*:?\s*|\s*:\s*|\s+)`
+// or whitespace. Extended for key-value data: '_' or nothing before the
+// suffix ("claim_number", "claimId"), '=' as well as ':', and quotes around
+// the key end and the value ("\"rx_number\": \"1234567\"").
+const ukusAdminSep = `(?:[\s_]*(?:#|no\.?|number|id)["']?\s*[:=]?\s*["']?|["']?\s*[:=]\s*["']?|\s+)`
+
+// ukusW separates the words of a multi-word label: blanks, '_' or nothing
+// ("prior authorization", "prior_authorization", "priorAuthorization").
+const ukusW = `[\s_]*`
 
 var (
 	ukusPriorAuthLabelledRE = regexp.MustCompile(
-		`(?i:\b(?:prior\s+authori[sz]ation|prior\s+auth|pre-?authori[sz]ation|pre-?auth|authori[sz]ation)` +
+		`(?i:\b(?:prior` + ukusW + `authori[sz]ation|prior` + ukusW + `auth|pre-?authori[sz]ation|pre-?auth|authori[sz]ation)` +
 			ukusAdminSep + `)((?i:PA-?)?\d{6,12})\b`,
 	)
 	ukusPriorAuthPrefixedRE = regexp.MustCompile(`\b(?i:PA)-?\d{6,12}\b`)
@@ -66,8 +72,8 @@ var (
 	// Provider tax ID labels, from Presidio: "billing provider tax ID",
 	// "rendering provider TIN", "provider EIN", "billing provider", ...
 	ukusProviderTaxIDLabelledRE = regexp.MustCompile(
-		`(?i:\b(?:(?:(?:billing|rendering|healthcare)\s+provider|provider\s+organi[sz]ation|provider)` +
-			`\s+(?:tax\s*(?:id|number|identification\s+number)|tin|ein)|billing\s+provider)` +
+		`(?i:\b(?:(?:(?:billing|rendering|healthcare)` + ukusW + `provider|provider` + ukusW + `organi[sz]ation|provider)` +
+			ukusW + `(?:tax` + ukusW + `(?:id|number|identification` + ukusW + `number)|tin|ein)|billing` + ukusW + `provider)` +
 			ukusAdminSep + `)(\d{2}-\d{7})\b`,
 	)
 	ukusEINRE = regexp.MustCompile(`\b\d{2}-\d{7}\b`)

@@ -100,13 +100,36 @@ func TestUKUS_InURL(t *testing.T) {
 	}{
 		{"see https://bank.example/routing/019174008 now", "019174008", true},
 		{"see www.example.com/a/019174008", "019174008", true},
+		// Wrapped URLs: the token is not whitespace-delimited.
+		{"Passport scan (www.example.com/p?id=123456789)", "123456789", true},
+		{"Passport upload <www.example.co.uk/track?ref=123456789>", "123456789", true},
+		{"lookup [https://example.co.uk/pc?q=SW1A1AA]", "SW1A1AA", true},
 		{"routing number 019174008 now", "019174008", false},
 		{"routing:019174008", "019174008", false},
+		// A URL elsewhere in the same whitespace-free token does not count.
+		{`{"postcode":"SW1A 1AA","profile":"https://example.com/u/1"}`, "SW1A 1AA", false},
+		{"postcode=SW1A1AA&ref=https://example.com", "SW1A1AA", false},
 	}
 	for _, tc := range cases {
 		s := strings.Index(tc.text, tc.sub)
-		if got := ukusInURL(tc.text, s, s+len(tc.sub)); got != tc.want {
-			t.Errorf("ukusInURL(%q, %q) = %v, want %v", tc.text, tc.sub, got, tc.want)
+		urls := urlRE.FindAllStringIndex(tc.text, -1)
+		if got := ukusOverlapsAny(urls, s, s+len(tc.sub)); got != tc.want {
+			t.Errorf("ukusOverlapsAny(urls of %q, %q) = %v, want %v", tc.text, tc.sub, got, tc.want)
+		}
+	}
+}
+
+func TestUKUS_SplitKeys(t *testing.T) {
+	for in, want := range map[string]string{
+		"passport_number":  "passport number",
+		"passportNumber":   "passport number",
+		"PASSPORT_NO":      "passport no",
+		"PostalCode":       "postal code",
+		"Führerschein-Nr.": "führerschein-nr.",
+		"plain words":      "plain words",
+	} {
+		if got := ukusSplitKeys(in); got != want {
+			t.Errorf("ukusSplitKeys(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
@@ -117,9 +140,9 @@ func TestUKUS_Fragment(t *testing.T) {
 		want      bool
 	}{
 		// Parts of longer tokens.
-		{"Telephone: +86 122527522", "122527522", true},
-		{"Telephone: 0080.918965549", "918965549", true},
-		{"tel 0034 613013445", "613013445", true},
+		{"Telephone: +999 123456789", "123456789", true},
+		{"Telephone: 0099.123456789", "123456789", true},
+		{"tel 0099 123456789", "123456789", true},
 		{"call (0) 123456789", "123456789", true},
 		{"call +123456789", "123456789", true},
 		{"ID: XYZ123456789-01", "XYZ123456789", true},

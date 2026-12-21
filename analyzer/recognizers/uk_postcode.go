@@ -29,15 +29,15 @@ var ukusPostcodeRE = regexp.MustCompile(
 
 // ukusPostcodeCues gate the postcode. The format alone is a weak signal (it
 // is a short alphanumeric shape), so a match must sit near an address word.
-// English and German, because the recognizer runs for every language. The
-// one-word field names ("postalcode", "postal_code") cover JSON and XML keys,
-// where the cue boundary rule does not split "PostalCode". ENG, SCT, WLS and
-// NIR are the ISO 3166-2:GB codes of the four countries, which forms and
-// exports use as the region field.
+// English and German, because the recognizer runs for every language. Key
+// names are split into words before matching ("Postal_Code", "PostalCode"
+// read as "postal code"; see ukusHasCue); "postalcode" and "zipcode" cover
+// the all-lower-case keys. ENG, SCT, WLS and NIR are the ISO 3166-2:GB codes
+// of the four countries, which forms and exports use as the region field.
 var ukusPostcodeCues = []string{
 	// en
 	"postcode", "postcodes", "post code", "postal code", "postal", "zip", "zip code", "zipcode",
-	"postalcode", "postal_code", "post_code", "zip_code",
+	"postalcode",
 	"address", "addresses", "addr", "delivery", "deliver to", "mailing", "shipping", "billing",
 	"correspondence", "residence", "resident", "resides", "lives at", "located at", "location",
 	"street", "st", "road", "rd", "lane", "ln", "avenue", "ave", "drive", "close", "crescent",
@@ -55,11 +55,12 @@ var ukusPostcodeCues = []string{
 //
 // Format-only, so the match is hard-gated on an address cue (see
 // ukusPostcodeCues); the other items of a list that starts near a cue count
-// too (ukusChainLists). Score 0.4: at or below every NER span (GLiNER's
-// threshold is 0.40, and an exact tie never replaces the kept span), so a
-// postcode cannot evict a wider NER LOCATION that already covers it. In
-// English the engine boost can still lift it by 0.35, because USZipRecognizer
-// supplies context keywords for POSTAL_CODE.
+// too (ukusChainLists). Score 0.4, GLiNER's default threshold, so in other
+// languages the postcode does not evict a wider NER span at or above that
+// threshold. Two limits: in English the engine boost lifts it to 0.75,
+// because USZipRecognizer supplies context keywords for POSTAL_CODE, and a
+// wider span scored below 0.4 can still lose to it. Preventing that needs a
+// containment rule in RemoveConflicts.
 func NewUKPostcodeRecognizer() *ukusRecognizer {
 	return &ukusRecognizer{
 		name:      "UKPostcodeRecognizer",

@@ -14,6 +14,8 @@ func TestUKDrivingLicenceRecognizer(t *testing.T) {
 		{name: "card spacing", text: "Driving licence WALKE 803214 JD 9AB 35", want: []string{"WALKE 803214 JD 9AB"}},
 		{name: "29 February", text: "licence no WALKE802294JD9AB", want: []string{"WALKE802294JD9AB"}},
 		{name: "German cue", text: "Britischer Führerschein: WALKE803214JD9AB", want: []string{"WALKE803214JD9AB"}},
+		{name: "snake key", text: `{"driver_license": "WALKE803214JD9AB"}`, want: []string{"WALKE803214JD9AB"}},
+		{name: "licence number key", text: `{"licence_number":"WALKE803214JD9AB"}`, want: []string{"WALKE803214JD9AB"}},
 
 		// Group B must be a possible birth date.
 		{name: "month 13", text: "Driving licence WALKE813214JD9AB"},
