@@ -1,0 +1,2381 @@
+{
+ "generator": {
+  "presidio_anonymizer": "2.2.366",
+  "anonymizer_engine_py": "data-privacy-stack/presidio main (whitespace-merge sort fix), app.py from release 2.2.366",
+  "cryptography": "50.0.2",
+  "regex": "2026.12.19",
+  "flask": "3.1.3",
+  "python": "3.14.5",
+  "random_stream": "IVs and salts replaced by byte i = (31*i + 7) mod 256, restarting at i=0 per case"
+ },
+ "encrypt_fixed_iv": [
+  {
+   "key": "anonde-test-k16!",
+   "iv_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8",
+   "plaintext": "John Smith",
+   "ciphertext": "ByZFZIOiweD_Hj1ce5q52AB_9nL5n_OQkjDJ_UwIj64="
+  },
+  {
+   "key": "anonde-test-k16!",
+   "iv_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8",
+   "plaintext": "Müller",
+   "ciphertext": "ByZFZIOiweD_Hj1ce5q52ByZWR_49vqlYag2-NCauPg="
+  },
+  {
+   "key": "anonde-test-k16!",
+   "iv_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8",
+   "plaintext": "王小明",
+   "ciphertext": "ByZFZIOiweD_Hj1ce5q52F6UiFmRY196wtUOdTdbwA0="
+  },
+  {
+   "key": "anonde-test-k16!",
+   "iv_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8",
+   "plaintext": "👍🏽 ok",
+   "ciphertext": "ByZFZIOiweD_Hj1ce5q52CwecfUy1zckv3zkKtgQ0H8="
+  },
+  {
+   "key": "anonde-test-k16!",
+   "iv_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8",
+   "plaintext": "",
+   "ciphertext": "ByZFZIOiweD_Hj1ce5q52MQ-KfxqPhrpJRFDiiG19nI="
+  },
+  {
+   "key": "anonde-test-k16!",
+   "iv_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8",
+   "plaintext": "exactly16bytes!!",
+   "ciphertext": "ByZFZIOiweD_Hj1ce5q52DjZvGG1giojmF12Sg35LQVYo45mzu1qDa-CZun_Vh1Q"
+  },
+  {
+   "key": "anonde-test-k16!",
+   "iv_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8",
+   "plaintext": "Straße İstanbul",
+   "ciphertext": "ByZFZIOiweD_Hj1ce5q52EsV1uq24Civ6_G4Qlu_dEuviy0EJbpJ0bk26J6tu8Nf"
+  },
+  {
+   "key": "anonde-test-key-24-bytes",
+   "iv_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8",
+   "plaintext": "John Smith",
+   "ciphertext": "ByZFZIOiweD_Hj1ce5q52J-NGl9AKnAbmZ_uC8Cr34I="
+  },
+  {
+   "key": "anonde-test-key-24-bytes",
+   "iv_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8",
+   "plaintext": "Müller",
+   "ciphertext": "ByZFZIOiweD_Hj1ce5q52MdH6YuYAODsSP_A3KBL2eo="
+  },
+  {
+   "key": "anonde-test-key-24-bytes",
+   "iv_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8",
+   "plaintext": "王小明",
+   "ciphertext": "ByZFZIOiweD_Hj1ce5q52Ji9Q8eswSBJdknjYn9YXyA="
+  },
+  {
+   "key": "anonde-test-key-24-bytes",
+   "iv_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8",
+   "plaintext": "👍🏽 ok",
+   "ciphertext": "ByZFZIOiweD_Hj1ce5q52KijCd-KdU-BCh1v_6oo3-0="
+  },
+  {
+   "key": "anonde-test-key-24-bytes",
+   "iv_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8",
+   "plaintext": "",
+   "ciphertext": "ByZFZIOiweD_Hj1ce5q52F_AQsfMlg6CfCKaerPcMB8="
+  },
+  {
+   "key": "anonde-test-key-24-bytes",
+   "iv_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8",
+   "plaintext": "exactly16bytes!!",
+   "ciphertext": "ByZFZIOiweD_Hj1ce5q52JjOJkcwJi1YYT9bddz5c5cqBoFUGaDYEOJoKBfce-9s"
+  },
+  {
+   "key": "anonde-test-key-24-bytes",
+   "iv_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8",
+   "plaintext": "Straße İstanbul",
+   "ciphertext": "ByZFZIOiweD_Hj1ce5q52OaID-EEJi3BkSzE1rNRQqN1A-TysNdn7gi8_lWoA18a"
+  },
+  {
+   "key": "anonde-test-key-for-aes-256-ok!!",
+   "iv_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8",
+   "plaintext": "John Smith",
+   "ciphertext": "ByZFZIOiweD_Hj1ce5q52PFrqL1AR0klkKLCUz_Klh8="
+  },
+  {
+   "key": "anonde-test-key-for-aes-256-ok!!",
+   "iv_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8",
+   "plaintext": "Müller",
+   "ciphertext": "ByZFZIOiweD_Hj1ce5q52Ph3uqypfCfb7HjNpdSjis4="
+  },
+  {
+   "key": "anonde-test-key-for-aes-256-ok!!",
+   "iv_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8",
+   "plaintext": "王小明",
+   "ciphertext": "ByZFZIOiweD_Hj1ce5q52LcfE1aJ62ww_N4j0MTekf8="
+  },
+  {
+   "key": "anonde-test-key-for-aes-256-ok!!",
+   "iv_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8",
+   "plaintext": "👍🏽 ok",
+   "ciphertext": "ByZFZIOiweD_Hj1ce5q52DNMfgCYPC1EmONktO6EzQA="
+  },
+  {
+   "key": "anonde-test-key-for-aes-256-ok!!",
+   "iv_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8",
+   "plaintext": "",
+   "ciphertext": "ByZFZIOiweD_Hj1ce5q52CBHzdcO1PqKhC0q5jmKLuo="
+  },
+  {
+   "key": "anonde-test-key-for-aes-256-ok!!",
+   "iv_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8",
+   "plaintext": "exactly16bytes!!",
+   "ciphertext": "ByZFZIOiweD_Hj1ce5q52DZmkFlw8L3Fenc5HVNBFWz3sIiCWbhjt0yr8FFe2PCg"
+  },
+  {
+   "key": "anonde-test-key-for-aes-256-ok!!",
+   "iv_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8",
+   "plaintext": "Straße İstanbul",
+   "ciphertext": "ByZFZIOiweD_Hj1ce5q52GnzjVmh_8Mx_VFqSAeaJteGHMfvrvwuTo2zGp-YKgcF"
+  }
+ ],
+ "presidio_ciphertexts": [
+  {
+   "key": "anonde-test-k16!",
+   "plaintext": "John Smith",
+   "ciphertext": "8x-9K0zEo8_C64DGDnOAHXI22S63Mvvx8QZ6DpGA1w4="
+  },
+  {
+   "key": "anonde-test-k16!",
+   "plaintext": "Müller",
+   "ciphertext": "EEsy45ZrcgmnXd_0-OTmrxwnLLK3-h1WXmhgxxJEFhM="
+  },
+  {
+   "key": "anonde-test-k16!",
+   "plaintext": "王小明",
+   "ciphertext": "C4jplfbb2Y_vZUoF0G6jBWq2Uvh1Iu1_IlKIMaijZ2s="
+  },
+  {
+   "key": "anonde-test-k16!",
+   "plaintext": "👍🏽 ok",
+   "ciphertext": "xyxKtpRUozkmmSrQeUKz_tN5YnJnE8DTUQH0l2tgYBU="
+  },
+  {
+   "key": "anonde-test-k16!",
+   "plaintext": "",
+   "ciphertext": "SCzi_Gk8SjCI3PyFVnsnzUigwSlrHF7Aj_xkL_VGn2c="
+  },
+  {
+   "key": "anonde-test-k16!",
+   "plaintext": "exactly16bytes!!",
+   "ciphertext": "KnAwInVqOj2xz-ZyP3KdJgEQJJaSAQAuB3z5hlHV7M2EMQLjaofnTDGcGndSOkZl"
+  },
+  {
+   "key": "anonde-test-k16!",
+   "plaintext": "Straße İstanbul",
+   "ciphertext": "7f5dWQaAoRT2nL4YSDafVT2hQ2NO7IYmtdggzl0VH3uLSPfsknHh4WdDpFawJHNz"
+  },
+  {
+   "key": "anonde-test-key-24-bytes",
+   "plaintext": "John Smith",
+   "ciphertext": "1FiViQEhW-0RiYX5VlYsjCfM6Aj5xnG2KIyOONTgkkE="
+  },
+  {
+   "key": "anonde-test-key-24-bytes",
+   "plaintext": "Müller",
+   "ciphertext": "dgQ8Jc1dnHJ9JZWOi2xwi7FxBmzD-GMkDQw2VI90Mnw="
+  },
+  {
+   "key": "anonde-test-key-24-bytes",
+   "plaintext": "王小明",
+   "ciphertext": "L6F_eONPIlxhR-I0tSztePStc7S7E6VH0RJB-sSPSaA="
+  },
+  {
+   "key": "anonde-test-key-24-bytes",
+   "plaintext": "👍🏽 ok",
+   "ciphertext": "oH0aIJ6SM3bK4SzUecyUDbgN_YLIf_dHyTNH6T7qX2U="
+  },
+  {
+   "key": "anonde-test-key-24-bytes",
+   "plaintext": "",
+   "ciphertext": "RIKPErPtLLtlWhNcCzPppNbzMkY2bCFXRHU394ggO88="
+  },
+  {
+   "key": "anonde-test-key-24-bytes",
+   "plaintext": "exactly16bytes!!",
+   "ciphertext": "qAdGnQq7IsyxB0HsG820x_-ijYiBMF9YHCdpyOcxNMP2jwM-zZiFef33WZYDBsIm"
+  },
+  {
+   "key": "anonde-test-key-24-bytes",
+   "plaintext": "Straße İstanbul",
+   "ciphertext": "9nh-v4ckU2xvDY8HP4ksMx337ARBYzj9OmlYx8EAwn8uL4BaDgmcJvYGQGuEaTIz"
+  },
+  {
+   "key": "anonde-test-key-for-aes-256-ok!!",
+   "plaintext": "John Smith",
+   "ciphertext": "x8dp5cqFT6bS-2Xm5cylq08ZCwYcYZ2Of94Fm2_sY0o="
+  },
+  {
+   "key": "anonde-test-key-for-aes-256-ok!!",
+   "plaintext": "Müller",
+   "ciphertext": "qmGt40DbZ972Rn8pHkL_fDossvM6KMFL_fteTMnKuMk="
+  },
+  {
+   "key": "anonde-test-key-for-aes-256-ok!!",
+   "plaintext": "王小明",
+   "ciphertext": "hdk1s8ro6nMBZASqaqLIiYT6Y2pTvibl_jsv0cjp6hs="
+  },
+  {
+   "key": "anonde-test-key-for-aes-256-ok!!",
+   "plaintext": "👍🏽 ok",
+   "ciphertext": "OS1ZBcOG6U5hNLaRsILyE4HmrnHg5vr1oisdVPMmJOA="
+  },
+  {
+   "key": "anonde-test-key-for-aes-256-ok!!",
+   "plaintext": "",
+   "ciphertext": "BG3BWFZQqL9Oc3bp2jOYYgDIf84TUapqJ6GNwVOdrTM="
+  },
+  {
+   "key": "anonde-test-key-for-aes-256-ok!!",
+   "plaintext": "exactly16bytes!!",
+   "ciphertext": "xvAGg7d8riqzHd1sDeTB2g7r7mQ8zbwYJADjKenKd6azOhqr14r0vv4j_lPRAYJD"
+  },
+  {
+   "key": "anonde-test-key-for-aes-256-ok!!",
+   "plaintext": "Straße İstanbul",
+   "ciphertext": "RVWAV_A2pAhALQc7R8SQQ7HETi_8vy039EVKtnoUn3CUnj43E0OdTM0XM4KqpAG6"
+  }
+ ],
+ "hash_salted": [
+  {
+   "text": "John Smith",
+   "hash_type": "sha256",
+   "salt": "0123456789abcdef",
+   "hash": "faf7794197a93da914969d7fb7b16ef5a19e4159e4789e551601727e25e28f1a"
+  },
+  {
+   "text": "John Smith",
+   "hash_type": "sha256",
+   "salt": "a-longer-salt-with-ümlaut-é",
+   "hash": "b5d0b404307c56d9f1a40676a62188cf61c44cb322a2291ebdcf4516feea63e9"
+  },
+  {
+   "text": "Müller",
+   "hash_type": "sha256",
+   "salt": "0123456789abcdef",
+   "hash": "cc57b8146ef9ff4cd845d7f3eeb5c6cab355ced6d83f5a6ad15b69b73b33953a"
+  },
+  {
+   "text": "Müller",
+   "hash_type": "sha256",
+   "salt": "a-longer-salt-with-ümlaut-é",
+   "hash": "638f1bccfae68342f4bd44c913dcaedc025d30e6930aee46e5d0f6a511c71f21"
+  },
+  {
+   "text": "王小明",
+   "hash_type": "sha256",
+   "salt": "0123456789abcdef",
+   "hash": "4716d30219418d29ef72eb07052534a3759535e83bf455ee9dfc28dac5d8df8c"
+  },
+  {
+   "text": "王小明",
+   "hash_type": "sha256",
+   "salt": "a-longer-salt-with-ümlaut-é",
+   "hash": "f6ec596d4712207f78154764cacfae4ec582064799ae0f188aedf2a37c621227"
+  },
+  {
+   "text": "👍🏽",
+   "hash_type": "sha256",
+   "salt": "0123456789abcdef",
+   "hash": "7c44706d71b07e609eb367a777ed68f4fbc7550721d4cd126de1e6e6db80a216"
+  },
+  {
+   "text": "👍🏽",
+   "hash_type": "sha256",
+   "salt": "a-longer-salt-with-ümlaut-é",
+   "hash": "1bc249dc15586fb27f448b802a8704b96b64baeffeb14096ff27c44cc47b95a9"
+  },
+  {
+   "text": "",
+   "hash_type": "sha256",
+   "salt": "0123456789abcdef",
+   "hash": "9f9f5111f7b27a781f1f1ddde5ebc2dd2b796bfc7365c9c28b548e564176929f"
+  },
+  {
+   "text": "",
+   "hash_type": "sha256",
+   "salt": "a-longer-salt-with-ümlaut-é",
+   "hash": "7b3c1438f0b42e51eee9e82bc849e5a0513dd2b912f004d4e96df254c3278aef"
+  },
+  {
+   "text": "John Smith",
+   "hash_type": "sha512",
+   "salt": "0123456789abcdef",
+   "hash": "04cfd7e500e317d1bc9aaa3c9c2d618763f50e784414b30c4580aeaa9c70d87720cdb2df945a5837bf5555c92fd371cf02a4c6fcbb8ca312f97866a905654599"
+  },
+  {
+   "text": "John Smith",
+   "hash_type": "sha512",
+   "salt": "a-longer-salt-with-ümlaut-é",
+   "hash": "db7d5bc5f4eaac5d516715e5676653220072234d31098846c424d36c9b532862f4bcfac5ac0e204508052e4672433b98ea9e0cc2cb202d00d503b54bb9665497"
+  },
+  {
+   "text": "Müller",
+   "hash_type": "sha512",
+   "salt": "0123456789abcdef",
+   "hash": "960903d1f1763cba9048b6b03eb47b831ddb17c67d1f70ba1a5118629d44ee31eb66987ca530432bfeb805686047fc53bdb23c1e1ecd24de6d56653b585d9fc1"
+  },
+  {
+   "text": "Müller",
+   "hash_type": "sha512",
+   "salt": "a-longer-salt-with-ümlaut-é",
+   "hash": "d51f93b9ed7b741a22380cb132857b977809218d78abd73593cd2eabd0ac566d66fb627be694bfdf20b544d505f8e914a1450e4d44716f1716e274871608afc4"
+  },
+  {
+   "text": "王小明",
+   "hash_type": "sha512",
+   "salt": "0123456789abcdef",
+   "hash": "9419c31f77dbc6a31ad7f536653f811de9293206d0cb673b90f6e7232ec1ee3a8dd85bd29a8d711deb454ccc36b0a8c3efa4730d6e870d664a1d6eac73535243"
+  },
+  {
+   "text": "王小明",
+   "hash_type": "sha512",
+   "salt": "a-longer-salt-with-ümlaut-é",
+   "hash": "df8422c8d809329406cbd52e241f75a550fcbe71f9e1a2a9b77a7f64d6dc0021b19e6f7b2b9bc3f6dc384d4a7e280db3365f42baa7d29834568323c8ffa78e95"
+  },
+  {
+   "text": "👍🏽",
+   "hash_type": "sha512",
+   "salt": "0123456789abcdef",
+   "hash": "d945c726a40f1a91a141fdd9bd973e5de9816a011a7b6dbf30ce17d6213d0ec7b616b89aab2cfa0f3eaf041bf23dd1cf395ae0c106d7ffab7d0df068547fcca1"
+  },
+  {
+   "text": "👍🏽",
+   "hash_type": "sha512",
+   "salt": "a-longer-salt-with-ümlaut-é",
+   "hash": "9f10623302689e3e59a917a9ad284280538a58856a9cd4eb553f4d89d878eb8e090e75d039b8936cbf32ea16f988f25c184678e9fa0671eafe9b2d2506cdb609"
+  },
+  {
+   "text": "",
+   "hash_type": "sha512",
+   "salt": "0123456789abcdef",
+   "hash": "1c043fbe4bca7c7920dae536c680fd44c15d71ec12cd82a2a9491b0043b57f4d0b8905985e85ad13831ee6d39e55a54e8f808cc82c41a0582931bbc0c0221d60"
+  },
+  {
+   "text": "",
+   "hash_type": "sha512",
+   "salt": "a-longer-salt-with-ümlaut-é",
+   "hash": "36e4c8bfef9feac6f03c5311dae4325c8f8a5ff9ee7af435f3a61f53688990281435dfee594e17d8b9feffa8c5cf2e30f4377a91396dee01200ca8931cdf5644"
+  }
+ ],
+ "hash_random_salt": [
+  {
+   "text": "John Smith",
+   "hash_type": "sha256",
+   "salt_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8",
+   "hash": "754d1ca1a927b16e29136e26a39e33e3cd9f27428cdce8c4821d4c4f70bd37e5"
+  },
+  {
+   "text": "Müller",
+   "hash_type": "sha256",
+   "salt_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8",
+   "hash": "004a8796e419175de89006c3cac9a2e672c9082f9a868f135701a4e54720e01d"
+  },
+  {
+   "text": "👍🏽",
+   "hash_type": "sha256",
+   "salt_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8",
+   "hash": "f8385fe93ddf9157008a38a5533b3295ba9e769469a7c26e2a25ec62223bfdde"
+  },
+  {
+   "text": "John Smith",
+   "hash_type": "sha512",
+   "salt_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8",
+   "hash": "8c2592ea503c34e29600185ba767e7599d7969c3220958fa83c6eb3e1f9409b3f8e350faa78973e530e67ccc939062af758661ee09f040ed4be1de5762a192ef"
+  },
+  {
+   "text": "Müller",
+   "hash_type": "sha512",
+   "salt_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8",
+   "hash": "3b8975f07345a9a690049839d88033a096fe0b4d2c508792c4a1294fd62b09bbce4786403e4eb2f59dcd77b85f91fc90ed9ba7875a066d2afaae0270ad83ae08"
+  },
+  {
+   "text": "👍🏽",
+   "hash_type": "sha512",
+   "salt_hex": "0726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6b8aa9c8",
+   "hash": "b57528136fda4451978259c6d19c5248eb11291da14a01c1b7fec0f3e0539cb8a3740210d624d063e6508329763e60d2881b8467feb54ff74eb4d4899cffc77c"
+  }
+ ],
+ "anonymize_rest": [
+  {
+   "name": "apidoc_replace_and_redact",
+   "path": "/anonymize",
+   "status": 200,
+   "response": {
+    "text": "hello world, my name is . My number is: ANONYMIZED",
+    "items": [
+     {
+      "start": 40,
+      "end": 50,
+      "entity_type": "PHONE_NUMBER",
+      "text": "ANONYMIZED",
+      "operator": "replace",
+      "score": 0.95
+     },
+     {
+      "start": 24,
+      "end": 24,
+      "entity_type": "PERSON",
+      "text": "",
+      "operator": "redact",
+      "score": 0.8
+     }
+    ]
+   },
+   "request": {
+    "text": "hello world, my name is Jane Doe. My number is: 034453334",
+    "anonymizers": {
+     "PERSON": {
+      "type": "redact"
+     },
+     "PHONE_NUMBER": {
+      "type": "replace",
+      "new_value": "ANONYMIZED"
+     }
+    },
+    "analyzer_results": [
+     {
+      "start": 24,
+      "end": 32,
+      "score": 0.8,
+      "entity_type": "PERSON"
+     },
+     {
+      "start": 48,
+      "end": 57,
+      "score": 0.95,
+      "entity_type": "PHONE_NUMBER"
+     }
+    ]
+   }
+  },
+  {
+   "name": "apidoc_default_replace",
+   "path": "/anonymize",
+   "status": 200,
+   "response": {
+    "text": "hello world, my name is ANONYMIZED.",
+    "items": [
+     {
+      "start": 24,
+      "end": 34,
+      "entity_type": "PERSON",
+      "text": "ANONYMIZED",
+      "operator": "replace",
+      "score": 0.8
+     }
+    ]
+   },
+   "request": {
+    "text": "hello world, my name is Jane Doe.",
+    "anonymizers": {
+     "DEFAULT": {
+      "type": "replace",
+      "new_value": "ANONYMIZED"
+     }
+    },
+    "analyzer_results": [
+     {
+      "start": 24,
+      "end": 32,
+      "score": 0.8,
+      "entity_type": "PERSON"
+     }
+    ]
+   }
+  },
+  {
+   "name": "no_anonymizers_default_replace",
+   "path": "/anonymize",
+   "status": 200,
+   "response": {
+    "text": "Herr <PERSON> (<PERSON>) <EMOJI> schrieb an <EMAIL_ADDRESS>, Tel <PHONE_NUMBER>.",
+    "items": [
+     {
+      "start": 65,
+      "end": 79,
+      "entity_type": "PHONE_NUMBER",
+      "text": "<PHONE_NUMBER>",
+      "operator": "replace",
+      "score": 0.75
+     },
+     {
+      "start": 44,
+      "end": 59,
+      "entity_type": "EMAIL_ADDRESS",
+      "text": "<EMAIL_ADDRESS>",
+      "operator": "replace",
+      "score": 1.0
+     },
+     {
+      "start": 25,
+      "end": 32,
+      "entity_type": "EMOJI",
+      "text": "<EMOJI>",
+      "operator": "replace",
+      "score": 0.5
+     },
+     {
+      "start": 15,
+      "end": 23,
+      "entity_type": "PERSON",
+      "text": "<PERSON>",
+      "operator": "replace",
+      "score": 0.8
+     },
+     {
+      "start": 5,
+      "end": 13,
+      "entity_type": "PERSON",
+      "text": "<PERSON>",
+      "operator": "replace",
+      "score": 0.85
+     }
+    ]
+   },
+   "request": {
+    "text": "Herr Müller (王小明) 👍🏽 schrieb an jane@example.com, Tel 030 1234567.",
+    "analyzer_results": [
+     {
+      "start": 5,
+      "end": 11,
+      "score": 0.85,
+      "entity_type": "PERSON"
+     },
+     {
+      "start": 13,
+      "end": 16,
+      "score": 0.8,
+      "entity_type": "PERSON"
+     },
+     {
+      "start": 18,
+      "end": 20,
+      "score": 0.5,
+      "entity_type": "EMOJI"
+     },
+     {
+      "start": 32,
+      "end": 48,
+      "score": 1.0,
+      "entity_type": "EMAIL_ADDRESS"
+     },
+     {
+      "start": 54,
+      "end": 65,
+      "score": 0.75,
+      "entity_type": "PHONE_NUMBER"
+     }
+    ]
+   }
+  },
+  {
+   "name": "multibyte_operator_matrix",
+   "path": "/anonymize",
+   "status": 200,
+   "response": {
+    "text": "Herr ****er (***)  schrieb an 80a7b3cd32049a1fc83dade5c7e1dcde3387183ef91128fab38a52609d21a5a2, Tel 030 1234567.",
+    "items": [
+     {
+      "start": 100,
+      "end": 111,
+      "entity_type": "PHONE_NUMBER",
+      "text": "030 1234567",
+      "operator": "keep",
+      "score": 0.75
+     },
+     {
+      "start": 30,
+      "end": 94,
+      "entity_type": "EMAIL_ADDRESS",
+      "text": "80a7b3cd32049a1fc83dade5c7e1dcde3387183ef91128fab38a52609d21a5a2",
+      "operator": "hash",
+      "score": 1.0
+     },
+     {
+      "start": 18,
+      "end": 18,
+      "entity_type": "EMOJI",
+      "text": "",
+      "operator": "redact",
+      "score": 0.5
+     },
+     {
+      "start": 13,
+      "end": 16,
+      "entity_type": "PERSON",
+      "text": "***",
+      "operator": "mask",
+      "score": 0.8
+     },
+     {
+      "start": 5,
+      "end": 11,
+      "entity_type": "PERSON",
+      "text": "****er",
+      "operator": "mask",
+      "score": 0.85
+     }
+    ]
+   },
+   "request": {
+    "text": "Herr Müller (王小明) 👍🏽 schrieb an jane@example.com, Tel 030 1234567.",
+    "anonymizers": {
+     "PERSON": {
+      "type": "mask",
+      "masking_char": "*",
+      "chars_to_mask": 4,
+      "from_end": false
+     },
+     "EMOJI": {
+      "type": "redact"
+     },
+     "EMAIL_ADDRESS": {
+      "type": "hash",
+      "hash_type": "sha256",
+      "salt": "0123456789abcdef"
+     },
+     "PHONE_NUMBER": {
+      "type": "keep"
+     },
+     "DEFAULT": {
+      "type": "replace",
+      "new_value": "X"
+     }
+    },
+    "analyzer_results": [
+     {
+      "start": 5,
+      "end": 11,
+      "score": 0.85,
+      "entity_type": "PERSON"
+     },
+     {
+      "start": 13,
+      "end": 16,
+      "score": 0.8,
+      "entity_type": "PERSON"
+     },
+     {
+      "start": 18,
+      "end": 20,
+      "score": 0.5,
+      "entity_type": "EMOJI"
+     },
+     {
+      "start": 32,
+      "end": 48,
+      "score": 1.0,
+      "entity_type": "EMAIL_ADDRESS"
+     },
+     {
+      "start": 54,
+      "end": 65,
+      "score": 0.75,
+      "entity_type": "PHONE_NUMBER"
+     }
+    ]
+   }
+  },
+  {
+   "name": "multibyte_encrypt_default",
+   "path": "/anonymize",
+   "status": 200,
+   "response": {
+    "text": "Herr x-YFJENigaC_3v0cO1p5mLen9-bjVRe0Wc-3XtngrE8= (1_YVNFNykbDP7g0sS2qJqM7j5CRqyhzuGixCfjQ-_7Q=) 5wYlRGOCocDf_h08W3qZuE56d3eL5iedIusmS5-tDCA= schrieb an 9xY1VHOSsdDvDi1Ma4qpyOmYEGNGYCUggDKcTw_QYVL8Pl6DP2p85hUh6ebXkw1x, Tel ByZFZIOiweD_Hj1ce5q52Huj3ipNuq5dtmluzPRWN-s=.",
+    "items": [
+     {
+      "start": 223,
+      "end": 267,
+      "entity_type": "PHONE_NUMBER",
+      "text": "ByZFZIOiweD_Hj1ce5q52Huj3ipNuq5dtmluzPRWN-s=",
+      "operator": "encrypt",
+      "score": 0.75
+     },
+     {
+      "start": 153,
+      "end": 217,
+      "entity_type": "EMAIL_ADDRESS",
+      "text": "9xY1VHOSsdDvDi1Ma4qpyOmYEGNGYCUggDKcTw_QYVL8Pl6DP2p85hUh6ebXkw1x",
+      "operator": "encrypt",
+      "score": 1.0
+     },
+     {
+      "start": 97,
+      "end": 141,
+      "entity_type": "EMOJI",
+      "text": "5wYlRGOCocDf_h08W3qZuE56d3eL5iedIusmS5-tDCA=",
+      "operator": "encrypt",
+      "score": 0.5
+     },
+     {
+      "start": 51,
+      "end": 95,
+      "entity_type": "PERSON",
+      "text": "1_YVNFNykbDP7g0sS2qJqM7j5CRqyhzuGixCfjQ-_7Q=",
+      "operator": "encrypt",
+      "score": 0.8
+     },
+     {
+      "start": 5,
+      "end": 49,
+      "entity_type": "PERSON",
+      "text": "x-YFJENigaC_3v0cO1p5mLen9-bjVRe0Wc-3XtngrE8=",
+      "operator": "encrypt",
+      "score": 0.85
+     }
+    ]
+   },
+   "request": {
+    "text": "Herr Müller (王小明) 👍🏽 schrieb an jane@example.com, Tel 030 1234567.",
+    "anonymizers": {
+     "DEFAULT": {
+      "type": "encrypt",
+      "key": "anonde-test-k16!"
+     }
+    },
+    "analyzer_results": [
+     {
+      "start": 5,
+      "end": 11,
+      "score": 0.85,
+      "entity_type": "PERSON"
+     },
+     {
+      "start": 13,
+      "end": 16,
+      "score": 0.8,
+      "entity_type": "PERSON"
+     },
+     {
+      "start": 18,
+      "end": 20,
+      "score": 0.5,
+      "entity_type": "EMOJI"
+     },
+     {
+      "start": 32,
+      "end": 48,
+      "score": 1.0,
+      "entity_type": "EMAIL_ADDRESS"
+     },
+     {
+      "start": 54,
+      "end": 65,
+      "score": 0.75,
+      "entity_type": "PHONE_NUMBER"
+     }
+    ]
+   }
+  },
+  {
+   "name": "multibyte_hash_random_salt",
+   "path": "/anonymize",
+   "status": 200,
+   "response": {
+    "text": "Herr f5c824dc5b6d221e1ccdce40eb08c6cf52bb6545bcd034fbf49b45afe04ca8fc11d6b5989965512ab8403391593ab687fb6b0e132fb1edf6ec018b4290cc4a24 (565b1a73706dbc2e0942fbab4f72d6be8a73281de179b3c62310be175ed05ed42518875f8d91a786a672607b22325c1c877e75b88f2bc6a8a56a153a1f3a096e) acd937407ff55652e0bdb63fdf8dbe10b592f2848922bc7d9638c298c481f7d9 schrieb an 8a4505a7774f6e830531c2aab6e46a5b0370ba3ed924655a543ac29fec0d0077, Tel f9c5d44d997c5cad2e34a1b84aa950b9ea15f0476b94fe97d1b55854884fbaf0.",
+    "items": [
+     {
+      "start": 411,
+      "end": 475,
+      "entity_type": "PHONE_NUMBER",
+      "text": "f9c5d44d997c5cad2e34a1b84aa950b9ea15f0476b94fe97d1b55854884fbaf0",
+      "operator": "hash",
+      "score": 0.75
+     },
+     {
+      "start": 341,
+      "end": 405,
+      "entity_type": "EMAIL_ADDRESS",
+      "text": "8a4505a7774f6e830531c2aab6e46a5b0370ba3ed924655a543ac29fec0d0077",
+      "operator": "hash",
+      "score": 1.0
+     },
+     {
+      "start": 265,
+      "end": 329,
+      "entity_type": "EMOJI",
+      "text": "acd937407ff55652e0bdb63fdf8dbe10b592f2848922bc7d9638c298c481f7d9",
+      "operator": "hash",
+      "score": 0.5
+     },
+     {
+      "start": 135,
+      "end": 263,
+      "entity_type": "PERSON",
+      "text": "565b1a73706dbc2e0942fbab4f72d6be8a73281de179b3c62310be175ed05ed42518875f8d91a786a672607b22325c1c877e75b88f2bc6a8a56a153a1f3a096e",
+      "operator": "hash",
+      "score": 0.8
+     },
+     {
+      "start": 5,
+      "end": 133,
+      "entity_type": "PERSON",
+      "text": "f5c824dc5b6d221e1ccdce40eb08c6cf52bb6545bcd034fbf49b45afe04ca8fc11d6b5989965512ab8403391593ab687fb6b0e132fb1edf6ec018b4290cc4a24",
+      "operator": "hash",
+      "score": 0.85
+     }
+    ]
+   },
+   "request": {
+    "text": "Herr Müller (王小明) 👍🏽 schrieb an jane@example.com, Tel 030 1234567.",
+    "anonymizers": {
+     "DEFAULT": {
+      "type": "hash"
+     },
+     "PERSON": {
+      "type": "hash",
+      "hash_type": "sha512"
+     }
+    },
+    "analyzer_results": [
+     {
+      "start": 5,
+      "end": 11,
+      "score": 0.85,
+      "entity_type": "PERSON"
+     },
+     {
+      "start": 13,
+      "end": 16,
+      "score": 0.8,
+      "entity_type": "PERSON"
+     },
+     {
+      "start": 18,
+      "end": 20,
+      "score": 0.5,
+      "entity_type": "EMOJI"
+     },
+     {
+      "start": 32,
+      "end": 48,
+      "score": 1.0,
+      "entity_type": "EMAIL_ADDRESS"
+     },
+     {
+      "start": 54,
+      "end": 65,
+      "score": 0.75,
+      "entity_type": "PHONE_NUMBER"
+     }
+    ]
+   }
+  },
+  {
+   "name": "mask_variants",
+   "path": "/anonymize",
+   "status": 200,
+   "response": {
+    "text": "aa## #### cccc dd eeee <F>",
+    "items": [
+     {
+      "start": 23,
+      "end": 26,
+      "entity_type": "F",
+      "text": "<F>",
+      "operator": "replace",
+      "score": 1
+     },
+     {
+      "start": 18,
+      "end": 22,
+      "entity_type": "E",
+      "text": "eeee",
+      "operator": "mask",
+      "score": 1
+     },
+     {
+      "start": 15,
+      "end": 17,
+      "entity_type": "D",
+      "text": "dd",
+      "operator": "mask",
+      "score": 1
+     },
+     {
+      "start": 10,
+      "end": 14,
+      "entity_type": "C",
+      "text": "cccc",
+      "operator": "mask",
+      "score": 1
+     },
+     {
+      "start": 5,
+      "end": 9,
+      "entity_type": "B",
+      "text": "####",
+      "operator": "mask",
+      "score": 1
+     },
+     {
+      "start": 0,
+      "end": 4,
+      "entity_type": "A",
+      "text": "aa##",
+      "operator": "mask",
+      "score": 1
+     }
+    ]
+   },
+   "request": {
+    "text": "aaaa bbbb cccc dddd eeee ffff",
+    "anonymizers": {
+     "A": {
+      "type": "mask",
+      "masking_char": "#",
+      "chars_to_mask": 2,
+      "from_end": true
+     },
+     "B": {
+      "type": "mask",
+      "masking_char": "#",
+      "chars_to_mask": 99,
+      "from_end": false
+     },
+     "C": {
+      "type": "mask",
+      "masking_char": "#",
+      "chars_to_mask": -3,
+      "from_end": false
+     },
+     "D": {
+      "type": "mask",
+      "masking_char": "",
+      "chars_to_mask": 2,
+      "from_end": false
+     },
+     "E": {
+      "type": "mask",
+      "masking_char": "é",
+      "chars_to_mask": 0,
+      "from_end": true
+     },
+     "F": {
+      "type": "replace",
+      "new_value": ""
+     }
+    },
+    "analyzer_results": [
+     {
+      "start": 0,
+      "end": 4,
+      "score": 1,
+      "entity_type": "A"
+     },
+     {
+      "start": 5,
+      "end": 9,
+      "score": 1,
+      "entity_type": "B"
+     },
+     {
+      "start": 10,
+      "end": 14,
+      "score": 1,
+      "entity_type": "C"
+     },
+     {
+      "start": 15,
+      "end": 19,
+      "score": 1,
+      "entity_type": "D"
+     },
+     {
+      "start": 20,
+      "end": 24,
+      "score": 1,
+      "entity_type": "E"
+     },
+     {
+      "start": 25,
+      "end": 29,
+      "score": 1,
+      "entity_type": "F"
+     }
+    ]
+   }
+  },
+  {
+   "name": "overlap_different_types",
+   "path": "/anonymize",
+   "status": 200,
+   "response": {
+    "text": "Call <P>******** today",
+    "items": [
+     {
+      "start": 8,
+      "end": 16,
+      "entity_type": "PHONE_NUMBER",
+      "text": "********",
+      "operator": "mask",
+      "score": 0.9
+     },
+     {
+      "start": 5,
+      "end": 8,
+      "entity_type": "PERSON",
+      "text": "<P>",
+      "operator": "replace",
+      "score": 0.6
+     }
+    ]
+   },
+   "request": {
+    "text": "Call Bob at 555-1234 today",
+    "anonymizers": {
+     "PERSON": {
+      "type": "replace",
+      "new_value": "<P>"
+     },
+     "PHONE_NUMBER": {
+      "type": "mask",
+      "masking_char": "*",
+      "chars_to_mask": 20,
+      "from_end": false
+     }
+    },
+    "analyzer_results": [
+     {
+      "start": 5,
+      "end": 14,
+      "score": 0.6,
+      "entity_type": "PERSON"
+     },
+     {
+      "start": 12,
+      "end": 20,
+      "score": 0.9,
+      "entity_type": "PHONE_NUMBER"
+     }
+    ]
+   }
+  },
+  {
+   "name": "contained_and_ties",
+   "path": "/anonymize",
+   "status": 200,
+   "response": {
+    "text": "Dr. <PERSON> lives in <CITY>",
+    "items": [
+     {
+      "start": 22,
+      "end": 28,
+      "entity_type": "CITY",
+      "text": "<CITY>",
+      "operator": "replace",
+      "score": 0.5
+     },
+     {
+      "start": 4,
+      "end": 12,
+      "entity_type": "PERSON",
+      "text": "<PERSON>",
+      "operator": "replace",
+      "score": 0.7
+     }
+    ]
+   },
+   "request": {
+    "text": "Dr. Jane Q. Public lives in Springfield",
+    "analyzer_results": [
+     {
+      "start": 4,
+      "end": 18,
+      "score": 0.7,
+      "entity_type": "PERSON"
+     },
+     {
+      "start": 4,
+      "end": 8,
+      "score": 0.99,
+      "entity_type": "FIRST"
+     },
+     {
+      "start": 28,
+      "end": 39,
+      "score": 0.5,
+      "entity_type": "LOCATION"
+     },
+     {
+      "start": 28,
+      "end": 39,
+      "score": 0.5,
+      "entity_type": "CITY"
+     },
+     {
+      "start": 28,
+      "end": 39,
+      "score": 0.4,
+      "entity_type": "TOWN"
+     }
+    ]
+   }
+  },
+  {
+   "name": "same_type_intersections",
+   "path": "/anonymize",
+   "status": 200,
+   "response": {
+    "text": "account xxxxxxxxxxxxxxxxxxx end",
+    "items": [
+     {
+      "start": 8,
+      "end": 27,
+      "entity_type": "NUM",
+      "text": "xxxxxxxxxxxxxxxxxxx",
+      "operator": "mask",
+      "score": 0.6
+     }
+    ]
+   },
+   "request": {
+    "text": "account 1234 5678 9012 3456 end",
+    "anonymizers": {
+     "DEFAULT": {
+      "type": "mask",
+      "masking_char": "x",
+      "chars_to_mask": 100,
+      "from_end": false
+     }
+    },
+    "analyzer_results": [
+     {
+      "start": 8,
+      "end": 17,
+      "score": 0.4,
+      "entity_type": "NUM"
+     },
+     {
+      "start": 13,
+      "end": 22,
+      "score": 0.6,
+      "entity_type": "NUM"
+     },
+     {
+      "start": 18,
+      "end": 27,
+      "score": 0.3,
+      "entity_type": "NUM"
+     }
+    ]
+   }
+  },
+  {
+   "name": "whitespace_merge",
+   "path": "/anonymize",
+   "status": 200,
+   "response": {
+    "text": "<PERSON>\t<PERSON> and <PERSON> and <PERSON> \n\n<PERSON>",
+    "items": [
+     {
+      "start": 46,
+      "end": 54,
+      "entity_type": "PERSON",
+      "text": "<PERSON>",
+      "operator": "replace",
+      "score": 0.9
+     },
+     {
+      "start": 35,
+      "end": 43,
+      "entity_type": "PERSON",
+      "text": "<PERSON>",
+      "operator": "replace",
+      "score": 0.9
+     },
+     {
+      "start": 22,
+      "end": 30,
+      "entity_type": "PERSON",
+      "text": "<PERSON>",
+      "operator": "replace",
+      "score": 0.9
+     },
+     {
+      "start": 9,
+      "end": 17,
+      "entity_type": "PERSON",
+      "text": "<PERSON>",
+      "operator": "replace",
+      "score": 0.9
+     },
+     {
+      "start": 0,
+      "end": 8,
+      "entity_type": "PERSON",
+      "text": "<PERSON>",
+      "operator": "replace",
+      "score": 0.7
+     }
+    ]
+   },
+   "request": {
+    "text": "John  Smith\tDoe and Ann \nLee and Max \n\nPayne",
+    "analyzer_results": [
+     {
+      "start": 0,
+      "end": 4,
+      "score": 0.8,
+      "entity_type": "PERSON"
+     },
+     {
+      "start": 6,
+      "end": 11,
+      "score": 0.7,
+      "entity_type": "PERSON"
+     },
+     {
+      "start": 12,
+      "end": 15,
+      "score": 0.9,
+      "entity_type": "PERSON"
+     },
+     {
+      "start": 20,
+      "end": 23,
+      "score": 0.9,
+      "entity_type": "PERSON"
+     },
+     {
+      "start": 25,
+      "end": 28,
+      "score": 0.9,
+      "entity_type": "PERSON"
+     },
+     {
+      "start": 33,
+      "end": 36,
+      "score": 0.9,
+      "entity_type": "PERSON"
+     },
+     {
+      "start": 39,
+      "end": 44,
+      "score": 0.9,
+      "entity_type": "PERSON"
+     }
+    ]
+   }
+  },
+  {
+   "name": "unsorted_input_and_extra_keys",
+   "path": "/anonymize",
+   "status": 200,
+   "response": {
+    "text": "<PERSON> met <PERSON> in <LOCATION>",
+    "items": [
+     {
+      "start": 25,
+      "end": 35,
+      "entity_type": "LOCATION",
+      "text": "<LOCATION>",
+      "operator": "replace",
+      "score": 0.9
+     },
+     {
+      "start": 13,
+      "end": 21,
+      "entity_type": "PERSON",
+      "text": "<PERSON>",
+      "operator": "replace",
+      "score": 0.9
+     },
+     {
+      "start": 0,
+      "end": 8,
+      "entity_type": "PERSON",
+      "text": "<PERSON>",
+      "operator": "replace",
+      "score": 0.9
+     }
+    ]
+   },
+   "request": {
+    "text": "Ann met Bob in Rome",
+    "analyzer_results": [
+     {
+      "start": 15,
+      "end": 19,
+      "score": 0.9,
+      "entity_type": "LOCATION",
+      "analysis_explanation": null,
+      "recognition_metadata": {
+       "recognizer_name": "X"
+      }
+     },
+     {
+      "start": 0,
+      "end": 3,
+      "score": 0.9,
+      "entity_type": "PERSON",
+      "analysis_explanation": null
+     },
+     {
+      "start": 8,
+      "end": 11,
+      "score": 0.9,
+      "entity_type": "PERSON"
+     }
+    ]
+   }
+  },
+  {
+   "name": "empty_span",
+   "path": "/anonymize",
+   "status": 200,
+   "response": {
+    "text": "a<GAP>bc",
+    "items": [
+     {
+      "start": 1,
+      "end": 6,
+      "entity_type": "GAP",
+      "text": "<GAP>",
+      "operator": "replace",
+      "score": 0.5
+     }
+    ]
+   },
+   "request": {
+    "text": "abc",
+    "analyzer_results": [
+     {
+      "start": 1,
+      "end": 1,
+      "score": 0.5,
+      "entity_type": "GAP"
+     }
+    ]
+   }
+  },
+  {
+   "name": "empty_results",
+   "path": "/anonymize",
+   "status": 200,
+   "response": {
+    "text": "nothing here",
+    "items": []
+   },
+   "request": {
+    "text": "nothing here",
+    "analyzer_results": []
+   }
+  },
+  {
+   "name": "err_empty_object",
+   "path": "/anonymize",
+   "status": 400,
+   "response": {
+    "error": "Invalid request json"
+   },
+   "raw_request": "{}"
+  },
+  {
+   "name": "err_not_json",
+   "path": "/anonymize",
+   "status": 400,
+   "response": {
+    "error": "The browser (or proxy) sent a request that this server could not understand."
+   },
+   "raw_request": "not json"
+  },
+  {
+   "name": "err_missing_results",
+   "path": "/anonymize",
+   "status": 422,
+   "response": {
+    "error": "Invalid input, request must contain analyzer results"
+   },
+   "request": {
+    "text": "abc"
+   }
+  },
+  {
+   "name": "err_custom",
+   "path": "/anonymize",
+   "status": 400,
+   "response": {
+    "error": "Custom type anonymizer is not supported"
+   },
+   "request": {
+    "text": "abc",
+    "anonymizers": {
+     "DEFAULT": {
+      "type": "custom",
+      "lambda": "x"
+     }
+    },
+    "analyzer_results": []
+   }
+  },
+  {
+   "name": "err_key_length",
+   "path": "/anonymize",
+   "status": 422,
+   "response": {
+    "error": "Invalid input, key must be of length 128, 192 or 256 bits"
+   },
+   "request": {
+    "text": "abc",
+    "anonymizers": {
+     "DEFAULT": {
+      "type": "encrypt",
+      "key": "short"
+     }
+    },
+    "analyzer_results": [
+     {
+      "start": 0,
+      "end": 1,
+      "score": 1,
+      "entity_type": "A"
+     }
+    ]
+   }
+  },
+  {
+   "name": "err_out_of_range",
+   "path": "/anonymize",
+   "status": 422,
+   "response": {
+    "error": "Invalid analyzer result, start: 0 and end: 7, while text length is only 6."
+   },
+   "request": {
+    "text": "Müller",
+    "analyzer_results": [
+     {
+      "start": 0,
+      "end": 7,
+      "score": 1,
+      "entity_type": "A"
+     }
+    ]
+   }
+  },
+  {
+   "name": "err_start_after_end",
+   "path": "/anonymize",
+   "status": 422,
+   "response": {
+    "error": "Invalid input, start index '5' must be smaller than end index '3'"
+   },
+   "request": {
+    "text": "abcdef",
+    "analyzer_results": [
+     {
+      "start": 5,
+      "end": 3,
+      "score": 1,
+      "entity_type": "A"
+     }
+    ]
+   }
+  },
+  {
+   "name": "err_missing_score",
+   "path": "/anonymize",
+   "status": 422,
+   "response": {
+    "error": "Invalid input, analyzer result must contain score"
+   },
+   "request": {
+    "text": "abcdef",
+    "analyzer_results": [
+     {
+      "start": 0,
+      "end": 3,
+      "entity_type": "A"
+     }
+    ]
+   }
+  },
+  {
+   "name": "err_unknown_operator",
+   "path": "/anonymize",
+   "status": 422,
+   "response": {
+    "error": "Invalid operator class 'scramble'."
+   },
+   "request": {
+    "text": "abc",
+    "anonymizers": {
+     "DEFAULT": {
+      "type": "scramble"
+     }
+    },
+    "analyzer_results": [
+     {
+      "start": 0,
+      "end": 1,
+      "score": 1,
+      "entity_type": "A"
+     }
+    ]
+   }
+  },
+  {
+   "name": "err_masking_char",
+   "path": "/anonymize",
+   "status": 422,
+   "response": {
+    "error": "Invalid input, masking_char must be a character"
+   },
+   "request": {
+    "text": "abc",
+    "anonymizers": {
+     "DEFAULT": {
+      "type": "mask",
+      "masking_char": "**",
+      "chars_to_mask": 1,
+      "from_end": false
+     }
+    },
+    "analyzer_results": [
+     {
+      "start": 0,
+      "end": 1,
+      "score": 1,
+      "entity_type": "A"
+     }
+    ]
+   }
+  },
+  {
+   "name": "err_hash_type",
+   "path": "/anonymize",
+   "status": 422,
+   "response": {
+    "error": "Parameter hash_type value md5 is not in range of values ['sha256', 'sha512']"
+   },
+   "request": {
+    "text": "abc",
+    "anonymizers": {
+     "DEFAULT": {
+      "type": "hash",
+      "hash_type": "md5"
+     }
+    },
+    "analyzer_results": [
+     {
+      "start": 0,
+      "end": 1,
+      "score": 1,
+      "entity_type": "A"
+     }
+    ]
+   }
+  },
+  {
+   "name": "err_short_salt",
+   "path": "/anonymize",
+   "status": 422,
+   "response": {
+    "error": "Salt must be at least 16 bytes (128 bits). Provided salt is 5 bytes."
+   },
+   "request": {
+    "text": "abc",
+    "anonymizers": {
+     "DEFAULT": {
+      "type": "hash",
+      "salt": "short"
+     }
+    },
+    "analyzer_results": [
+     {
+      "start": 0,
+      "end": 1,
+      "score": 1,
+      "entity_type": "A"
+     }
+    ]
+   }
+  }
+ ],
+ "deanonymize_rest": [
+  {
+   "name": "roundtrip_presidio_encrypt",
+   "path": "/deanonymize",
+   "status": 200,
+   "response": {
+    "text": "Herr Müller (王小明) 👍🏽 schrieb an jane@example.com, Tel 030 1234567.",
+    "items": [
+     {
+      "start": 54,
+      "end": 65,
+      "entity_type": "PHONE_NUMBER",
+      "text": "030 1234567",
+      "operator": "decrypt",
+      "score": 0.75
+     },
+     {
+      "start": 32,
+      "end": 48,
+      "entity_type": "EMAIL_ADDRESS",
+      "text": "jane@example.com",
+      "operator": "decrypt",
+      "score": 1.0
+     },
+     {
+      "start": 18,
+      "end": 20,
+      "entity_type": "EMOJI",
+      "text": "👍🏽",
+      "operator": "decrypt",
+      "score": 0.5
+     },
+     {
+      "start": 13,
+      "end": 16,
+      "entity_type": "PERSON",
+      "text": "王小明",
+      "operator": "decrypt",
+      "score": 0.8
+     },
+     {
+      "start": 5,
+      "end": 11,
+      "entity_type": "PERSON",
+      "text": "Müller",
+      "operator": "decrypt",
+      "score": 0.85
+     }
+    ]
+   },
+   "request": {
+    "text": "Herr C-M445KRQyGDhSrQVeRgwIaJrpMdH-aVY_2pTforj-s= (_YeeJRHTzZ8vUOR5amzyLwt2l5bjtfNsAYTQzwybFFE=) v68-wHOmdMfw9MtYqCZN_r0AQgkbZAAqGNVtn45W3Dk= schrieb an AbDQ3nIrK48kq0ezwVSmNFYKxEZESM4cmEapnm8TrExOsxJ4f70CIOZgflJpYpNy, Tel uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=.",
+    "deanonymizers": {
+     "DEFAULT": {
+      "type": "decrypt",
+      "key": "anonde-test-key-for-aes-256-ok!!"
+     }
+    },
+    "anonymizer_results": [
+     {
+      "start": 223,
+      "end": 267,
+      "entity_type": "PHONE_NUMBER",
+      "text": "uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=",
+      "operator": "encrypt",
+      "score": 0.75
+     },
+     {
+      "start": 153,
+      "end": 217,
+      "entity_type": "EMAIL_ADDRESS",
+      "text": "AbDQ3nIrK48kq0ezwVSmNFYKxEZESM4cmEapnm8TrExOsxJ4f70CIOZgflJpYpNy",
+      "operator": "encrypt",
+      "score": 1.0
+     },
+     {
+      "start": 97,
+      "end": 141,
+      "entity_type": "EMOJI",
+      "text": "v68-wHOmdMfw9MtYqCZN_r0AQgkbZAAqGNVtn45W3Dk=",
+      "operator": "encrypt",
+      "score": 0.5
+     },
+     {
+      "start": 51,
+      "end": 95,
+      "entity_type": "PERSON",
+      "text": "_YeeJRHTzZ8vUOR5amzyLwt2l5bjtfNsAYTQzwybFFE=",
+      "operator": "encrypt",
+      "score": 0.8
+     },
+     {
+      "start": 5,
+      "end": 49,
+      "entity_type": "PERSON",
+      "text": "C-M445KRQyGDhSrQVeRgwIaJrpMdH-aVY_2pTforj-s=",
+      "operator": "encrypt",
+      "score": 0.85
+     }
+    ]
+   }
+  },
+  {
+   "name": "roundtrip_keep_one_type",
+   "path": "/deanonymize",
+   "status": 200,
+   "response": {
+    "text": "Herr Müller (王小明) 👍🏽 schrieb an jane@example.com, Tel uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=.",
+    "items": [
+     {
+      "start": 54,
+      "end": 98,
+      "entity_type": "PHONE_NUMBER",
+      "text": "uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=",
+      "operator": "deanonymize_keep",
+      "score": 0.75
+     },
+     {
+      "start": 32,
+      "end": 48,
+      "entity_type": "EMAIL_ADDRESS",
+      "text": "jane@example.com",
+      "operator": "decrypt",
+      "score": 1.0
+     },
+     {
+      "start": 18,
+      "end": 20,
+      "entity_type": "EMOJI",
+      "text": "👍🏽",
+      "operator": "decrypt",
+      "score": 0.5
+     },
+     {
+      "start": 13,
+      "end": 16,
+      "entity_type": "PERSON",
+      "text": "王小明",
+      "operator": "decrypt",
+      "score": 0.8
+     },
+     {
+      "start": 5,
+      "end": 11,
+      "entity_type": "PERSON",
+      "text": "Müller",
+      "operator": "decrypt",
+      "score": 0.85
+     }
+    ]
+   },
+   "request": {
+    "text": "Herr C-M445KRQyGDhSrQVeRgwIaJrpMdH-aVY_2pTforj-s= (_YeeJRHTzZ8vUOR5amzyLwt2l5bjtfNsAYTQzwybFFE=) v68-wHOmdMfw9MtYqCZN_r0AQgkbZAAqGNVtn45W3Dk= schrieb an AbDQ3nIrK48kq0ezwVSmNFYKxEZESM4cmEapnm8TrExOsxJ4f70CIOZgflJpYpNy, Tel uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=.",
+    "deanonymizers": {
+     "DEFAULT": {
+      "type": "decrypt",
+      "key": "anonde-test-key-for-aes-256-ok!!"
+     },
+     "PHONE_NUMBER": {
+      "type": "deanonymize_keep"
+     }
+    },
+    "anonymizer_results": [
+     {
+      "start": 223,
+      "end": 267,
+      "entity_type": "PHONE_NUMBER",
+      "text": "uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=",
+      "operator": "encrypt",
+      "score": 0.75
+     },
+     {
+      "start": 153,
+      "end": 217,
+      "entity_type": "EMAIL_ADDRESS",
+      "text": "AbDQ3nIrK48kq0ezwVSmNFYKxEZESM4cmEapnm8TrExOsxJ4f70CIOZgflJpYpNy",
+      "operator": "encrypt",
+      "score": 1.0
+     },
+     {
+      "start": 97,
+      "end": 141,
+      "entity_type": "EMOJI",
+      "text": "v68-wHOmdMfw9MtYqCZN_r0AQgkbZAAqGNVtn45W3Dk=",
+      "operator": "encrypt",
+      "score": 0.5
+     },
+     {
+      "start": 51,
+      "end": 95,
+      "entity_type": "PERSON",
+      "text": "_YeeJRHTzZ8vUOR5amzyLwt2l5bjtfNsAYTQzwybFFE=",
+      "operator": "encrypt",
+      "score": 0.8
+     },
+     {
+      "start": 5,
+      "end": 49,
+      "entity_type": "PERSON",
+      "text": "C-M445KRQyGDhSrQVeRgwIaJrpMdH-aVY_2pTforj-s=",
+      "operator": "encrypt",
+      "score": 0.85
+     }
+    ]
+   }
+  },
+  {
+   "name": "apidoc_example",
+   "path": "/deanonymize",
+   "status": 200,
+   "response": {
+    "text": "My name is Chloë",
+    "items": [
+     {
+      "start": 11,
+      "end": 16,
+      "entity_type": "PERSON",
+      "text": "Chloë",
+      "operator": "decrypt",
+      "score": null
+     }
+    ]
+   },
+   "request": {
+    "text": "My name is S184CMt9Drj7QaKQ21JTrpYzghnboTF9pn/neN8JME0=",
+    "deanonymizers": {
+     "PERSON": {
+      "type": "decrypt",
+      "key": "WmZq4t7w!z%C&F)J"
+     }
+    },
+    "anonymizer_results": [
+     {
+      "start": 11,
+      "end": 55,
+      "entity_type": "PERSON"
+     }
+    ]
+   }
+  },
+  {
+   "name": "err_wrong_key",
+   "path": "/deanonymize",
+   "status": 500,
+   "response": {
+    "error": "Internal server error"
+   },
+   "request": {
+    "text": "Herr C-M445KRQyGDhSrQVeRgwIaJrpMdH-aVY_2pTforj-s= (_YeeJRHTzZ8vUOR5amzyLwt2l5bjtfNsAYTQzwybFFE=) v68-wHOmdMfw9MtYqCZN_r0AQgkbZAAqGNVtn45W3Dk= schrieb an AbDQ3nIrK48kq0ezwVSmNFYKxEZESM4cmEapnm8TrExOsxJ4f70CIOZgflJpYpNy, Tel uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=.",
+    "deanonymizers": {
+     "DEFAULT": {
+      "type": "decrypt",
+      "key": "anonde-test-k16!"
+     }
+    },
+    "anonymizer_results": [
+     {
+      "start": 223,
+      "end": 267,
+      "entity_type": "PHONE_NUMBER",
+      "text": "uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=",
+      "operator": "encrypt",
+      "score": 0.75
+     },
+     {
+      "start": 153,
+      "end": 217,
+      "entity_type": "EMAIL_ADDRESS",
+      "text": "AbDQ3nIrK48kq0ezwVSmNFYKxEZESM4cmEapnm8TrExOsxJ4f70CIOZgflJpYpNy",
+      "operator": "encrypt",
+      "score": 1.0
+     },
+     {
+      "start": 97,
+      "end": 141,
+      "entity_type": "EMOJI",
+      "text": "v68-wHOmdMfw9MtYqCZN_r0AQgkbZAAqGNVtn45W3Dk=",
+      "operator": "encrypt",
+      "score": 0.5
+     },
+     {
+      "start": 51,
+      "end": 95,
+      "entity_type": "PERSON",
+      "text": "_YeeJRHTzZ8vUOR5amzyLwt2l5bjtfNsAYTQzwybFFE=",
+      "operator": "encrypt",
+      "score": 0.8
+     },
+     {
+      "start": 5,
+      "end": 49,
+      "entity_type": "PERSON",
+      "text": "C-M445KRQyGDhSrQVeRgwIaJrpMdH-aVY_2pTforj-s=",
+      "operator": "encrypt",
+      "score": 0.85
+     }
+    ]
+   }
+  },
+  {
+   "name": "err_no_deanonymizer",
+   "path": "/deanonymize",
+   "status": 500,
+   "response": {
+    "error": "Internal server error"
+   },
+   "request": {
+    "text": "Herr C-M445KRQyGDhSrQVeRgwIaJrpMdH-aVY_2pTforj-s= (_YeeJRHTzZ8vUOR5amzyLwt2l5bjtfNsAYTQzwybFFE=) v68-wHOmdMfw9MtYqCZN_r0AQgkbZAAqGNVtn45W3Dk= schrieb an AbDQ3nIrK48kq0ezwVSmNFYKxEZESM4cmEapnm8TrExOsxJ4f70CIOZgflJpYpNy, Tel uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=.",
+    "anonymizer_results": [
+     {
+      "start": 223,
+      "end": 267,
+      "entity_type": "PHONE_NUMBER",
+      "text": "uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=",
+      "operator": "encrypt",
+      "score": 0.75
+     },
+     {
+      "start": 153,
+      "end": 217,
+      "entity_type": "EMAIL_ADDRESS",
+      "text": "AbDQ3nIrK48kq0ezwVSmNFYKxEZESM4cmEapnm8TrExOsxJ4f70CIOZgflJpYpNy",
+      "operator": "encrypt",
+      "score": 1.0
+     },
+     {
+      "start": 97,
+      "end": 141,
+      "entity_type": "EMOJI",
+      "text": "v68-wHOmdMfw9MtYqCZN_r0AQgkbZAAqGNVtn45W3Dk=",
+      "operator": "encrypt",
+      "score": 0.5
+     },
+     {
+      "start": 51,
+      "end": 95,
+      "entity_type": "PERSON",
+      "text": "_YeeJRHTzZ8vUOR5amzyLwt2l5bjtfNsAYTQzwybFFE=",
+      "operator": "encrypt",
+      "score": 0.8
+     },
+     {
+      "start": 5,
+      "end": 49,
+      "entity_type": "PERSON",
+      "text": "C-M445KRQyGDhSrQVeRgwIaJrpMdH-aVY_2pTforj-s=",
+      "operator": "encrypt",
+      "score": 0.85
+     }
+    ]
+   }
+  },
+  {
+   "name": "err_bad_key_length",
+   "path": "/deanonymize",
+   "status": 422,
+   "response": {
+    "error": "Invalid input, key must be of length 128, 192 or 256 bits"
+   },
+   "request": {
+    "text": "Herr C-M445KRQyGDhSrQVeRgwIaJrpMdH-aVY_2pTforj-s= (_YeeJRHTzZ8vUOR5amzyLwt2l5bjtfNsAYTQzwybFFE=) v68-wHOmdMfw9MtYqCZN_r0AQgkbZAAqGNVtn45W3Dk= schrieb an AbDQ3nIrK48kq0ezwVSmNFYKxEZESM4cmEapnm8TrExOsxJ4f70CIOZgflJpYpNy, Tel uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=.",
+    "deanonymizers": {
+     "DEFAULT": {
+      "type": "decrypt",
+      "key": "k"
+     }
+    },
+    "anonymizer_results": [
+     {
+      "start": 223,
+      "end": 267,
+      "entity_type": "PHONE_NUMBER",
+      "text": "uuCCcoY8O4WDTgTUR1AU4HwZdQHah8pvO2NnqIUzeBg=",
+      "operator": "encrypt",
+      "score": 0.75
+     },
+     {
+      "start": 153,
+      "end": 217,
+      "entity_type": "EMAIL_ADDRESS",
+      "text": "AbDQ3nIrK48kq0ezwVSmNFYKxEZESM4cmEapnm8TrExOsxJ4f70CIOZgflJpYpNy",
+      "operator": "encrypt",
+      "score": 1.0
+     },
+     {
+      "start": 97,
+      "end": 141,
+      "entity_type": "EMOJI",
+      "text": "v68-wHOmdMfw9MtYqCZN_r0AQgkbZAAqGNVtn45W3Dk=",
+      "operator": "encrypt",
+      "score": 0.5
+     },
+     {
+      "start": 51,
+      "end": 95,
+      "entity_type": "PERSON",
+      "text": "_YeeJRHTzZ8vUOR5amzyLwt2l5bjtfNsAYTQzwybFFE=",
+      "operator": "encrypt",
+      "score": 0.8
+     },
+     {
+      "start": 5,
+      "end": 49,
+      "entity_type": "PERSON",
+      "text": "C-M445KRQyGDhSrQVeRgwIaJrpMdH-aVY_2pTforj-s=",
+      "operator": "encrypt",
+      "score": 0.85
+     }
+    ]
+   }
+  },
+  {
+   "name": "err_empty_object",
+   "path": "/deanonymize",
+   "status": 400,
+   "response": {
+    "error": "Invalid request json"
+   },
+   "raw_request": "{}"
+  }
+ ],
+ "deny_list": [
+  {
+   "text": "Straẞe, STRASSE, straße und Straßenbahn",
+   "terms": [
+    "straße"
+   ],
+   "flags": 26,
+   "spans": [
+    [
+     0,
+     6
+    ],
+    [
+     17,
+     23
+    ]
+   ]
+  },
+  {
+   "text": "İstanbul Müller and istanbul müller, MÜLLER",
+   "terms": [
+    "müller",
+    "istanbul"
+   ],
+   "flags": 26,
+   "spans": [
+    [
+     0,
+     8
+    ],
+    [
+     9,
+     15
+    ],
+    [
+     20,
+     28
+    ],
+    [
+     29,
+     35
+    ],
+    [
+     37,
+     43
+    ]
+   ]
+  },
+  {
+   "text": "a,b a b ab b,a",
+   "terms": [
+    "a",
+    "b"
+   ],
+   "flags": 26,
+   "spans": [
+    [
+     0,
+     1
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     11,
+     12
+    ],
+    [
+     13,
+     14
+    ]
+   ]
+  },
+  {
+   "text": "New York and new york city, NewYork, New",
+   "terms": [
+    "New",
+    "New York"
+   ],
+   "flags": 26,
+   "spans": [
+    [
+     0,
+     3
+    ],
+    [
+     13,
+     16
+    ],
+    [
+     37,
+     40
+    ]
+   ]
+  },
+  {
+   "text": "New York and new york city, NewYork, New",
+   "terms": [
+    "New York",
+    "New"
+   ],
+   "flags": 26,
+   "spans": [
+    [
+     0,
+     8
+    ],
+    [
+     13,
+     21
+    ],
+    [
+     37,
+     40
+    ]
+   ]
+  },
+  {
+   "text": "我叫王小明，王小明是演员 王小明",
+   "terms": [
+    "王小明"
+   ],
+   "flags": 26,
+   "spans": [
+    [
+     13,
+     16
+    ]
+   ]
+  },
+  {
+   "text": "👍john👍 john_doe john-doe JOHN",
+   "terms": [
+    "john"
+   ],
+   "flags": 26,
+   "spans": [
+    [
+     1,
+     5
+    ],
+    [
+     16,
+     20
+    ],
+    [
+     25,
+     29
+    ]
+   ]
+  },
+  {
+   "text": "John john JOHN",
+   "terms": [
+    "john"
+   ],
+   "flags": 0,
+   "spans": [
+    [
+     5,
+     9
+    ]
+   ]
+  },
+  {
+   "text": "Kelvin 5K and 5k",
+   "terms": [
+    "5k"
+   ],
+   "flags": 26,
+   "spans": [
+    [
+     7,
+     9
+    ],
+    [
+     14,
+     16
+    ]
+   ]
+  },
+  {
+   "text": "x.y*z (x.y*z) xay*z",
+   "terms": [
+    "x.y*z"
+   ],
+   "flags": 26,
+   "spans": [
+    [
+     0,
+     5
+    ],
+    [
+     7,
+     12
+    ]
+   ]
+  },
+  {
+   "text": "ẞẞ ß ss",
+   "terms": [
+    "ẞ",
+    "ß"
+   ],
+   "flags": 26,
+   "spans": [
+    [
+     3,
+     4
+    ]
+   ]
+  },
+  {
+   "text": "line one\nsecret\nsecret2 secret",
+   "terms": [
+    "secret"
+   ],
+   "flags": 26,
+   "spans": [
+    [
+     9,
+     15
+    ],
+    [
+     24,
+     30
+    ]
+   ]
+  },
+  {
+   "text": "İSTANBUL Istanbul ıstanbul istanbul İstanbul",
+   "terms": [
+    "istanbul"
+   ],
+   "flags": 26,
+   "spans": [
+    [
+     0,
+     8
+    ],
+    [
+     9,
+     17
+    ],
+    [
+     27,
+     35
+    ],
+    [
+     36,
+     44
+    ]
+   ]
+  },
+  {
+   "text": "İSTANBUL Istanbul ıstanbul istanbul İstanbul",
+   "terms": [
+    "ISTANBUL"
+   ],
+   "flags": 26,
+   "spans": [
+    [
+     9,
+     17
+    ],
+    [
+     18,
+     26
+    ],
+    [
+     27,
+     35
+    ]
+   ]
+  },
+  {
+   "text": "İSTANBUL Istanbul ıstanbul istanbul İstanbul",
+   "terms": [
+    "İstanbul"
+   ],
+   "flags": 26,
+   "spans": [
+    [
+     0,
+     8
+    ],
+    [
+     27,
+     35
+    ],
+    [
+     36,
+     44
+    ]
+   ]
+  },
+  {
+   "text": "İSTANBUL Istanbul ıstanbul istanbul İstanbul",
+   "terms": [
+    "ıstanbul"
+   ],
+   "flags": 26,
+   "spans": [
+    [
+     9,
+     17
+    ],
+    [
+     18,
+     26
+    ]
+   ]
+  },
+  {
+   "text": "İSTANBUL Istanbul ıstanbul istanbul İstanbul",
+   "terms": [
+    "istanbul"
+   ],
+   "flags": 0,
+   "spans": [
+    [
+     27,
+     35
+    ]
+   ]
+  },
+  {
+   "text": "Σίσυφος ΣΊΣΥΦΟΣ σίσυφοσ",
+   "terms": [
+    "σίσυφος"
+   ],
+   "flags": 26,
+   "spans": [
+    [
+     0,
+     7
+    ],
+    [
+     8,
+     15
+    ],
+    [
+     16,
+     23
+    ]
+   ]
+  }
+ ]
+}
