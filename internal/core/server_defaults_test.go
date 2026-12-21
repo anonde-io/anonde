@@ -253,13 +253,12 @@ func TestUUIDDetectOnly_DenyListWins(t *testing.T) {
 
 	// The override is per finding: in JSON, the leaf that holds the deny
 	// term has its UUID tokenized, another leaf's UUID stays detect-only.
-	const other = "5eed1e55-aaaa-4bbb-9ccc-dddddddddddd"
-	jdoc := `{"a":"` + testUUID + `","b":"` + other + `"}`
+	jdoc := `{"a":"` + testUUID + `","b":"` + otherUUID + `"}`
 	resp, err = svc.Ingest(ctx, IngestRequest{TenantID: "acme", Content: jdoc, ContentFormat: "json", Language: "en", DenyList: []string{"c0ffee42"}})
 	if err != nil {
 		t.Fatalf("Ingest json: %v", err)
 	}
-	if strings.Contains(resp.AnonymizedContent, "c0ffee42") || !strings.Contains(resp.AnonymizedContent, other) {
+	if strings.Contains(resp.AnonymizedContent, "c0ffee42") || !strings.Contains(resp.AnonymizedContent, otherUUID) {
 		t.Fatalf("json: %q; want the first UUID tokenized and the second verbatim", resp.AnonymizedContent)
 	}
 }
@@ -354,7 +353,9 @@ func TestUUIDDetectOnly_EntitiesOverride(t *testing.T) {
 		})
 	}
 
-	// No entities list, or one without UUID: the UUID stays verbatim.
+	// No entities list, or one without UUID: the UUID stays verbatim. (With
+	// a list without UUID the analyzer does not look for UUIDs at all; nil
+	// is the case that exercises the detect-only default.)
 	for _, entities := range [][]string{nil, {"EMAIL_ADDRESS"}} {
 		vault := newTestVault()
 		svc := NewService(anonde.DefaultAnalyzerEngine(), anonde.DefaultAnonymizerEngine(),
@@ -377,6 +378,86 @@ func TestUUIDDetectOnly_EntitiesOverride(t *testing.T) {
 		}
 		if !strings.Contains(syn.Content, testUUID) {
 			t.Fatalf("entities %v: Synthesize replaced the UUID: %q", entities, syn.Content)
+		}
+	}
+}
+
+// thirdUUID is a third synthetic version-4 UUID.
+const thirdUUID = "d00dfeed-1234-4abc-8def-123456789abc"
+
+// TestUUIDDetectOnly_DenyListWhitespaceNeighbours: UUIDs separated only by
+// whitespace (one per line, as in a log) are judged one by one: the
+// same-type merge must not fold the kept ones into the denied one.
+func TestUUIDDetectOnly_DenyListWhitespaceNeighbours(t *testing.T) {
+	ctx := context.Background()
+	for _, doc := range []string{
+		testUUID + "\n" + otherUUID + "\n" + thirdUUID + "\n",
+		otherUUID + " " + testUUID + "\t" + thirdUUID,
+	} {
+		vault := newTestVault()
+		svc := NewService(anonde.DefaultAnalyzerEngine(), anonde.DefaultAnonymizerEngine(),
+			vault, newTestStore(), allowAllPolicy{}, metrics.NewNoop())
+		resp, err := svc.Ingest(ctx, IngestRequest{TenantID: "acme", Content: doc, Language: "en", DenyList: []string{"c0ffee42"}})
+		if err != nil {
+			t.Fatalf("Ingest: %v", err)
+		}
+		if strings.Contains(resp.AnonymizedContent, "c0ffee42") ||
+			!strings.Contains(resp.AnonymizedContent, otherUUID) || !strings.Contains(resp.AnonymizedContent, thirdUUID) {
+			t.Fatalf("Ingest(%q) = %q; want only the denied UUID tokenized", doc, resp.AnonymizedContent)
+		}
+		if len(resp.Tokens) != 1 || vault.Stats().Entries != 1 {
+			t.Fatalf("tokens %+v, vault %d; want one token for the denied UUID", resp.Tokens, vault.Stats().Entries)
+		}
+		if e := vault.m; len(e) == 1 {
+			for _, entry := range e {
+				if entry.Cleartext != testUUID {
+					t.Fatalf("vault cleartext %q, want only the denied UUID", entry.Cleartext)
+				}
+			}
+		}
+		rev, err := svc.Reveal(ctx, RevealRequest{TenantID: "acme", ID: resp.ID, Actor: "test", Purpose: "test", Content: resp.AnonymizedContent})
+		if err != nil || rev.DeanonymizedContent != doc {
+			t.Fatalf("Reveal = %q, %v; want the original", rev.DeanonymizedContent, err)
+		}
+
+		syn, err := newListsTestService().Synthesize(ctx, SynthesizeRequest{Content: doc, Language: "en", DenyList: []string{"c0ffee42"}})
+		if err != nil {
+			t.Fatalf("Synthesize: %v", err)
+		}
+		if strings.Contains(syn.Content, "c0ffee42") || !strings.Contains(syn.Content, otherUUID) || !strings.Contains(syn.Content, thirdUUID) {
+			t.Fatalf("Synthesize(%q) = %q; want only the denied UUID replaced", doc, syn.Content)
+		}
+	}
+}
+
+// spanRecognizer emits one UUID finding at a fixed, possibly invalid, span.
+type spanRecognizer struct{ start, end int }
+
+func (r spanRecognizer) Name() string                 { return "SpanRecognizer" }
+func (r spanRecognizer) SupportedEntities() []string  { return []string{"UUID"} }
+func (r spanRecognizer) SupportedLanguages() []string { return []string{"*"} }
+func (r spanRecognizer) Analyze(context.Context, string, []string, string) ([]analyzer.RecognizerResult, error) {
+	return []analyzer.RecognizerResult{{EntityType: "UUID", Start: r.start, End: r.end, Score: 0.9, RecognizerName: r.Name()}}, nil
+}
+
+// TestUUIDDetectOnly_InvalidSpanStillRejected: a detect-only finding with
+// an impossible span is not silently kept; Ingest and Synthesize reject it
+// as they reject any invalid span, with or without a deny list.
+func TestUUIDDetectOnly_InvalidSpanStillRejected(t *testing.T) {
+	ctx := context.Background()
+	doc := "sixteen bytes ok"
+	for _, span := range [][2]int{{3, 1}, {0, 500}} {
+		for _, deny := range [][]string{nil, {"zzz"}} {
+			reg := analyzer.NewRecognizerRegistry()
+			reg.Add(spanRecognizer{span[0], span[1]})
+			svc := NewService(analyzer.NewAnalyzerEngine(reg), anonde.DefaultAnonymizerEngine(),
+				newTestVault(), newTestStore(), allowAllPolicy{}, metrics.NewNoop())
+			if _, err := svc.Ingest(ctx, IngestRequest{TenantID: "acme", Content: doc, Language: "en", DenyList: deny}); err == nil {
+				t.Errorf("Ingest with UUID span %v, deny %v: no error", span, deny)
+			}
+			if _, err := svc.Synthesize(ctx, SynthesizeRequest{Content: doc, Language: "en", DenyList: deny}); err == nil {
+				t.Errorf("Synthesize with UUID span %v, deny %v: no error", span, deny)
+			}
 		}
 	}
 }

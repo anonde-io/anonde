@@ -90,16 +90,17 @@ func newDetectOnlyPolicy(entities, denyList, allowList []string) detectOnlyPolic
 }
 
 // keep reports whether f, a span into text, stays verbatim. An invalid
-// span or a deny probe error is not kept: redact.
+// span is not kept, so the caller's span check sees it; a deny probe
+// error is not kept either: redact.
 func (p detectOnlyPolicy) keep(text string, f analyzer.RecognizerResult) bool {
 	if !p.types[f.EntityType] {
 		return false
 	}
-	if p.deny == nil {
-		return true
-	}
 	if f.Start < 0 || f.Start > f.End || f.End > len(text) {
 		return false
+	}
+	if p.deny == nil {
+		return true
 	}
 	hits, err := p.deny.Find(text[f.Start:f.End])
 	return err == nil && len(hits) == 0
@@ -553,14 +554,19 @@ func (s *Service) Ingest(ctx context.Context, req IngestRequest) (_ *IngestRespo
 		// with what the anonymizer ends up requesting from the
 		// tokenize operator. Without this, post-merge lookups miss
 		// and produce "no token mapped for X" errors.
+		//
+		// Detect-only findings stay in localFindings (reported) but get no
+		// token and are left out of the anonymizer's input (verbatim). They
+		// are picked out BEFORE the merge, so a kept UUID is never folded
+		// into a redacted neighbour it shares only whitespace with.
+		// anonymizable returns a fresh slice; MergeAdjacentSameType
+		// reorders its argument in place, so pick first, then merge each.
+		// An invalid span is never left out, so the check below sees it.
+		toAnonymize := anonymizer.MergeAdjacentSameType(detectOnly.anonymizable(input, localFindings), input)
 		localFindings = anonymizer.MergeAdjacentSameType(localFindings, input)
 
 		cfg := anonymizer.AnonymizerConfig{Operators: anonymizer.OperatorMap{}}
 		entityOperators := map[string]*tokenOperator{}
-		// Detect-only findings stay in localFindings (reported) but get no
-		// token and are left out of the anonymizer's input (verbatim). An
-		// invalid span is never left out, so the check below sees it.
-		toAnonymize := detectOnly.anonymizable(input, localFindings)
 		for _, finding := range toAnonymize {
 			if finding.Start < 0 || finding.End < 0 || finding.Start > finding.End || finding.End > len(input) {
 				return "", nil, fmt.Errorf(
