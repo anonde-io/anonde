@@ -1,0 +1,31 @@
+# A custom recognizer file in the layout of Presidio's ad-hoc recognizer
+# YAML. Porting such a file to anonde takes these edits:
+#   1. add "version: 1" at the top;
+#   2. keep every regex valid Go RE2 (no lookahead, lookbehind or
+#      backreferences);
+#   3. make sure each recognizer has supported_language (anonde does not
+#      default it to "en").
+# See "Differences from Presidio" in docs/CONFIG.md.
+version: 1
+recognizers:
+  -
+    name: "Order number recognizer"
+    supported_language: "en"
+    patterns:
+      -
+        name: "order number (weak)"
+        regex: "\\bORD\\d{7}\\b"
+        score: 0.1
+    context:
+      - order
+      - purchase
+    supported_entity: "ORDER_NUMBER"
+  -
+    name: "Honorifics recognizer"
+    supported_language: "en"
+    supported_entity: "HONORIFIC"
+    deny_list:
+      - Mr.
+      - Mrs.
+      - Ms.
+      - Mx.

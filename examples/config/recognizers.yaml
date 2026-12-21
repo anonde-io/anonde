@@ -1,0 +1,51 @@
+# anonde recognizer config, schema version 1. Reference: docs/CONFIG.md.
+#
+# Point ANONDE_RECOGNIZERS_CONFIG at this file. The server checks the
+# whole file at boot, refuses to start if anything in it is invalid
+# (with file:line for every problem), and logs what it applied.
+version: 1
+
+recognizers:
+  # A regex recognizer. Regexes use Go RE2 syntax with Presidio's default
+  # flags: case-insensitive, multi-line, dot matches newline. Switch a
+  # flag off inside the regex, e.g. (?-i) for case-sensitive.
+  - name: Acme employee ID
+    supported_entity: EMPLOYEE_ID      # the token becomes <EMPLOYEE_ID_...>
+    supported_language: "*"            # every language; quote the star
+    patterns:
+      - name: employee id
+        regex: '\bEMP-\d{6}\b'
+        score: 0.9
+    context: [employee, badge, personnel]
+
+  # A weak pattern that only counts next to a context word. Its score
+  # (0.2) is below the default request threshold (0.3); a context word
+  # within 80 characters adds 0.35, which lifts it over.
+  - name: Contract number
+    supported_entity: CONTRACT_NUMBER
+    supported_languages: [en, de]
+    patterns:
+      - name: contract number (weak)
+        regex: '\b[A-Z]{2}\d{8}\b'
+        score: 0.2
+    context: [contract, vertrag, vertragsnummer]
+
+  # A deny list: every occurrence of these terms is flagged,
+  # case-insensitive, as a whole word. The score stays at 0.6 (the URL
+  # recognizer's score) so a codename inside a URL does not take over
+  # the URL finding and leave the rest of the URL in clear; see
+  # "Overlapping findings" in docs/CONFIG.md.
+  - name: Project codenames
+    supported_entity: PROJECT_CODENAME
+    supported_language: "*"
+    deny_list:
+      - Bluebird
+      - Nordlicht
+    deny_list_score: 0.6
+
+# Built-in recognizers to turn off, by name (see docs/CONFIG.md). A
+# disabled recognizer no longer detects anything: only turn one off for a
+# type you do not treat as PII, or one that misfires on your traffic.
+# Uncomment to turn username detection off:
+# disable:
+#   - UsernameRecognizer
