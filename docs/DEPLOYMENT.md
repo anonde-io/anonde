@@ -173,7 +173,7 @@ same default for `--threshold`.
 |---|---|---|
 | `ANONDE_VAULT_TTL` | `0` (no expiry) | token ↔ cleartext retention. `0` means entries never auto-expire — they live until you `DELETE` them or the process restarts (in-memory backend) / are evicted. Set e.g. `30m` to bound retention. |
 | `ANONDE_STORE_TTL` | `0` (no expiry) | anonymized-document retention. Same `0` = no auto-expiry semantics as above. |
-| `MAX_CONTENT_BYTES` | 10 MiB | request body cap |
+| `MAX_CONTENT_BYTES` | 10 MiB | request body cap. `0` turns the cap off, and then nothing bounds the memory one request can take. |
 
 ### Persistent data directory
 

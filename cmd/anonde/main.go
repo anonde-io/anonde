@@ -124,18 +124,7 @@ func main() {
 	// together must fit the host's RAM: see concurrencyPeakMiB and
 	// docs/DEPLOYMENT.md "HTTP concurrency budget".
 	concurrencyCap := concurrencyCapFromEnv()
-	if concurrencyCap > 0 {
-		log.Printf("concurrency budget: max %d in-flight requests; worst-case in-flight memory "+
-			"≈ %d MiB at a %d MiB body cap (64 MiB + body MiB × (40 + 20 × (cap − 1)), ×1.5 with bbolt, "+
-			"before any NER model); see docs/DEPLOYMENT.md \"HTTP concurrency budget\"",
-			concurrencyCap, concurrencyPeakMiB(maxBytes, concurrencyCap), bodyMiB(maxBytes))
-	} else {
-		log.Printf("concurrency budget: UNLIMITED (ANONDE_MAX_CONCURRENT_REQUESTS unset): "+
-			"set a cap on any internet-facing or memory-constrained deployment "+
-			"(patterns-only ~8×vCPU, NER ~1.5×GLINER_POOL_SIZE); at a %d MiB body cap "+
-			"each concurrent request can add about %d MiB; see docs/DEPLOYMENT.md \"HTTP concurrency budget\"",
-			bodyMiB(maxBytes), 20*bodyMiB(maxBytes))
-	}
+	log.Print(concurrencyBudgetLine(maxBytes, concurrencyCap, storeName == "bbolt"))
 
 	// OpenAI-compatible proxy (POST /v1/chat/completions). Always
 	// mounted; upstream defaults to OpenAI. The upstream provider is
@@ -387,8 +376,8 @@ const textNormalizationEnv = "ANONDE_TEXT_NORMALIZATION"
 func textNormalizationFromEnv() bool {
 	on := boolFromEnv(textNormalizationEnv, true)
 	if !on {
-		log.Printf("text normalization DISABLED (%s=off): identifiers split by zero-width characters "+
-			"or typed in full-width form are not detected", textNormalizationEnv)
+		log.Printf("text normalization DISABLED (%s=%s): identifiers split by zero-width characters "+
+			"or typed in full-width form are not detected", textNormalizationEnv, strings.TrimSpace(os.Getenv(textNormalizationEnv)))
 	}
 	return on
 }
@@ -752,6 +741,35 @@ func (l *concurrencyLimiter) wrap(next http.Handler) http.Handler {
 			_, _ = w.Write([]byte(`{"error":"max concurrent requests reached, retry"}`))
 		}
 	})
+}
+
+// concurrencyBudgetLine is the boot log line on the HTTP layer's memory
+// budget for the body cap maxBytes (0: none), the concurrency cap (< 1:
+// none) and whether the store is bbolt. Without a body cap nothing bounds
+// one request, so no figure is given.
+func concurrencyBudgetLine(maxBytes int64, cap int, bbolt bool) string {
+	const see = `; see docs/DEPLOYMENT.md "HTTP concurrency budget"`
+	if maxBytes <= 0 {
+		return "concurrency budget: NO BODY CAP (MAX_CONTENT_BYTES=0): a single request can use memory " +
+			"without bound; set MAX_CONTENT_BYTES on any internet-facing or memory-constrained deployment" + see
+	}
+	store, scale := "", func(mib int64) int64 { return mib }
+	if bbolt {
+		store = ", ×1.5 for the bbolt store"
+		scale = func(mib int64) int64 { return mib * 3 / 2 }
+	}
+	body := bodyMiB(maxBytes)
+	if cap > 0 {
+		return fmt.Sprintf("concurrency budget: max %d in-flight requests; worst-case in-flight memory "+
+			"≈ %d MiB at a %d MiB body cap (64 MiB + body MiB × (40 + 20 × (cap − 1))%s, "+
+			"before any NER model)"+see,
+			cap, scale(concurrencyPeakMiB(maxBytes, cap)), body, store)
+	}
+	return fmt.Sprintf("concurrency budget: UNLIMITED (ANONDE_MAX_CONCURRENT_REQUESTS not a positive number): "+
+		"set a cap on any internet-facing or memory-constrained deployment "+
+		"(patterns-only ~8×vCPU, NER ~1.5×GLINER_POOL_SIZE); at a %d MiB body cap one request can take "+
+		"about %d MiB and each further concurrent one about %d MiB more%s, before any NER model"+see,
+		body, scale(concurrencyPeakMiB(maxBytes, 1)), scale(20*body), store)
 }
 
 // concurrencyPeakMiB is the worst-case in-flight memory of the HTTP layer,
