@@ -108,7 +108,8 @@ config:
 gliner:
   # -- GLINER_POOL_SIZE. Each instance serves one inference at a time and
   # costs ~900 MiB with the FP32 model the image ships (measured on
-  # 0.2.0). The automatic memory and concurrency cap grow with it.
+  # 0.2.0). The automatic memory and concurrency cap grow with it. At
+  # least 1: 0 is treated as 1.
   poolSize: 1
   # -- WARMUP_ON_START=1: load the model before the pod reports ready, so
   # the first real request does not pay the 5-30 s cold start.
