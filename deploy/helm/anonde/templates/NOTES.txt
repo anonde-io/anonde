@@ -30,7 +30,14 @@ unauthenticated API outside the cluster.
 
 Vault: in-memory. Tokens cannot be revealed after the pod restarts.
 Set persistence.enabled=true for a bbolt vault on a PersistentVolumeClaim.
-{{- else if .Values.vault.allowPlaintext }}
+{{- if and (not .Values.config.vaultTTL) (not .Values.config.storeTTL) }}
+
+WARNING: no vault or store TTL. Every anonymization stays in memory
+until the pod restarts, so memory grows with traffic until the pod hits
+its limit and is restarted, which empties the vault. Set
+config.vaultTTL / config.storeTTL (e.g. 24h) or enable persistence.
+{{- end }}
+{{- else if and .Values.vault.allowPlaintext (not .Values.vault.encryptionKey.existingSecret) }}
 
 WARNING: the bbolt vault on the volume is NOT encrypted
 (vault.allowPlaintext=true). It holds the original PII.
@@ -44,18 +51,23 @@ if clients change IP between the anonymize and the reveal call.
 {{- end }}
 {{- if eq $cap 0 }}
 
-WARNING: config.maxConcurrentRequests=0 (unlimited). In-flight memory is
-roughly concurrent requests x MAX_CONTENT_BYTES and can exceed the pod's
-memory limit. See docs/DEPLOYMENT.md "HTTP concurrency budget".
+WARNING: config.maxConcurrentRequests=0 (unlimited). In-flight memory
+grows with every concurrent request (a PII-dense request can peak at
+tens of times its body size) and can exceed the pod's memory limit.
+See docs/DEPLOYMENT.md "HTTP concurrency budget".
 {{- end }}
 {{- if .Values.recognizersConfig.enabled }}
 
 Custom recognizers: ANONDE_RECOGNIZERS_CONFIG={{ printf "%s/%s" (.Values.recognizersConfig.mountPath | trimSuffix "/") .Values.recognizersConfig.key }}
-Images built before ANONDE_RECOGNIZERS_CONFIG support ignore this file.
-Check the server log for the config being loaded.
+Images up to 0.2.0 ignore this file (the chart refuses those tags; it
+cannot check "latest", "sha-..." tags or digests). Check the server log
+for the config being loaded.
 {{- end }}
 {{- if .Values.telemetry.enabled }}
 
 Telemetry: anonymous 24 h heartbeat is on (docs/TELEMETRY.md).
 Disable with telemetry.enabled=false.
+{{- if not .Values.persistence.enabled }} Without persistence the
+install id lives in an emptyDir, so each new pod reports as a new install.
+{{- end }}
 {{- end }}

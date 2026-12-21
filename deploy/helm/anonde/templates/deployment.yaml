@@ -90,9 +90,13 @@ spec:
             {{- end }}
             - name: ANONDE_MAX_CONCURRENT_REQUESTS
               value: {{ include "anonde.maxConcurrentRequests" . | quote }}
-            {{- if ne (include "anonde.isAuto" .Values.config.maxContentBytes) "true" }}
             - name: MAX_CONTENT_BYTES
               value: {{ include "anonde.maxContentBytes" . | quote }}
+            {{- if not .Values.resources }}
+            # Keeps the Go heap inside the chart's memory plan, so GC runs
+            # before the kernel OOM-kills the pod (and its in-memory vault).
+            - name: GOMEMLIMIT
+              value: {{ printf "%sMiB" (include "anonde.goMemLimitMiB" .) | quote }}
             {{- end }}
             {{- with .Values.config.vaultTTL }}
             - name: ANONDE_VAULT_TTL

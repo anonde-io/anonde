@@ -117,6 +117,30 @@ image default: on in the NER image, off in the patterns image.
 {{- end }}
 
 {{/*
+Non-negative integer from (list "<value name>" <value>). Numbers must be
+integral; strings must be plain digits. Anything else (e.g. "10Mi")
+fails the render instead of silently becoming 0, which the server reads
+as "no limit".
+*/}}
+{{- define "anonde.uint" -}}
+{{- $name := index . 0 }}
+{{- $v := index . 1 }}
+{{- if kindIs "string" $v }}
+{{- if not (regexMatch "^[0-9]+$" $v) }}
+{{- fail (printf "%s must be a non-negative integer, got %q" $name $v) }}
+{{- end }}
+{{- $v }}
+{{- else if or (kindIs "float64" $v) (kindIs "int" $v) (kindIs "int64" $v) }}
+{{- if or (lt (float64 $v) 0.0) (ne (float64 $v) (floor $v)) }}
+{{- fail (printf "%s must be a non-negative integer, got %v" $name $v) }}
+{{- end }}
+{{- int64 $v }}
+{{- else }}
+{{- fail (printf "%s must be a non-negative integer, got %v" $name $v) }}
+{{- end }}
+{{- end }}
+
+{{/*
 Effective ANONDE_MAX_CONCURRENT_REQUESTS. "" = docs/DEPLOYMENT.md
 "HTTP concurrency budget": 16 for patterns, ceil(1.5 x pool) for ner.
 0 = unlimited.
@@ -131,56 +155,91 @@ Effective ANONDE_MAX_CONCURRENT_REQUESTS. "" = docs/DEPLOYMENT.md
 {{- 16 }}
 {{- end }}
 {{- else }}
-{{- $n := int $c }}
-{{- if lt $n 0 }}
-{{- fail (printf "config.maxConcurrentRequests must be >= 0, got %d" $n) }}
-{{- end }}
-{{- $n }}
+{{- include "anonde.uint" (list "config.maxConcurrentRequests" $c) }}
 {{- end }}
 {{- end }}
 
 {{/*
-Request body cap in bytes (server default 10 MiB).
+Effective MAX_CONTENT_BYTES. "" = 1 MiB for patterns (so 16 concurrent
+worst-case bodies fit the 512Mi pod), 10 MiB (the server default) for
+ner, where PDFs need the room. 0 = no body cap.
 */}}
 {{- define "anonde.maxContentBytes" -}}
 {{- $b := .Values.config.maxContentBytes }}
 {{- if eq (include "anonde.isAuto" $b) "true" }}
-{{- 10485760 }}
+{{- ternary 10485760 1048576 (eq (include "anonde.variant" .) "ner") }}
 {{- else }}
-{{- int64 $b }}
+{{- include "anonde.uint" (list "config.maxContentBytes" $b) }}
 {{- end }}
 {{- end }}
 
 {{/*
-Container resources. User values win; otherwise sized from
-docs/DEPLOYMENT.md (see the "resources" comment in values.yaml).
+Go-heap budget in MiB for in-flight requests, measured on the 0.2.0
+patterns image with a PII-dense body (every few bytes an entity) and
+GOMEMLIMIT at 90% of the container limit: one request peaks at about
+40x its body size, and each further concurrent request adds about 20x
+(16 x 1 MiB fit in 320Mi; 1 x 10 MiB needed 448Mi). Only used when the
+chart sizes resources itself.
+*/}}
+{{- define "anonde.requestBudgetMiB" -}}
+{{- $cap := int64 (include "anonde.maxConcurrentRequests" .) }}
+{{- $body := int64 (include "anonde.maxContentBytes" .) }}
+{{- if or (lt $cap 1) (lt $body 1) }}
+{{- fail "automatic resources need config.maxConcurrentRequests >= 1 and config.maxContentBytes >= 1: with no cap the chart cannot bound memory. Set resources (and GOMEMLIMIT via extraEnv) yourself to run uncapped" }}
+{{- end }}
+{{- $bodyMiB := div (add $body 1048575) 1048576 }}
+{{- add 64 (mul $bodyMiB (add 40 (mul 20 (sub $cap 1)))) }}
+{{- end }}
+
+{{/*
+GOMEMLIMIT in MiB (Go-managed memory only). patterns: 90% of the
+limit. ner: the request budget plus 256 MiB of Go-side analyzer state;
+ONNX Runtime and model memory is outside the Go heap.
+*/}}
+{{- define "anonde.goMemLimitMiB" -}}
+{{- if eq (include "anonde.variant" .) "ner" }}
+{{- add (int64 (include "anonde.requestBudgetMiB" .)) 256 }}
+{{- else }}
+{{- div (mul (int64 (include "anonde.memoryLimitMiB" .)) 9) 10 }}
+{{- end }}
+{{- end }}
+
+{{/*
+Container memory limit in MiB (request = limit).
+patterns: request budget + 10% GC headroom, at least 512Mi
+  (docs/DEPLOYMENT.md "256-512 MiB VM").
+ner: GOMEMLIMIT + 10% headroom, plus measured native memory on the
+  0.2.0 NER image (FP32): ~900 MiB per GLiNER pool instance, and when
+  the PDF endpoint is on ~540 MiB for the YOLOS signature detector plus
+  300 MiB for tesseract (docs/DEPLOYMENT.md: 6 languages x 30-50 MB).
+*/}}
+{{- define "anonde.memoryLimitMiB" -}}
+{{- if eq (include "anonde.variant" .) "ner" }}
+{{- $pool := int64 (include "anonde.poolSize" .) }}
+{{- $mib := add (div (mul (int64 (include "anonde.goMemLimitMiB" .)) 10) 9) (mul 900 $pool) }}
+{{- if eq (include "anonde.pdfEnabled" .) "true" }}
+{{- $mib = add $mib 840 }}
+{{- end }}
+{{- $mib }}
+{{- else }}
+{{- max 512 (div (mul (int64 (include "anonde.requestBudgetMiB" .)) 10) 9) }}
+{{- end }}
+{{- end }}
+
+{{/*
+Container resources. User values win; otherwise the memory plan above.
+No CPU limit: throttling stalls inference.
 */}}
 {{- define "anonde.resources" -}}
 {{- if .Values.resources }}
 {{- toYaml .Values.resources }}
-{{- else if eq (include "anonde.variant" .) "ner" }}
-{{- $pool := int (include "anonde.poolSize" .) }}
-{{- /* 500 MB per BASE instance + 500 MB overhead + 300 MB OCR langs (6 x ~50 MB) */}}
-{{- $mib := add (mul 500 $pool) 500 300 }}
-{{- if eq (include "anonde.pdfEnabled" .) "true" }}
-{{- /* YOLOS signature detector, ~500 MB resident */}}
-{{- $mib = add $mib 500 }}
-{{- end }}
-{{- $bodyMiB := div (add (int64 (include "anonde.maxContentBytes" .)) 1048575) 1048576 }}
-{{- $mib = add $mib (mul (int (include "anonde.maxConcurrentRequests" .)) $bodyMiB) }}
-{{- /* 4/3 headroom: the documented "2 GB VM for a 1.5 GB peak" */}}
-{{- $mib = div (mul $mib 4) 3 }}
-requests:
-  cpu: "1"
-  memory: {{ printf "%dMi" (int64 $mib) }}
-limits:
-  memory: {{ printf "%dMi" (int64 $mib) }}
 {{- else }}
+{{- $mem := printf "%dMi" (int64 (include "anonde.memoryLimitMiB" .)) }}
 requests:
-  cpu: 250m
-  memory: 256Mi
+  cpu: {{ ternary "1" "250m" (eq (include "anonde.variant" .) "ner") | quote }}
+  memory: {{ $mem }}
 limits:
-  memory: 512Mi
+  memory: {{ $mem }}
 {{- end }}
 {{- end }}
 
@@ -189,7 +248,7 @@ limits:
 {{- if eq (include "anonde.isAuto" $f) "true" }}
 {{- ternary 132 12 (eq (include "anonde.variant" .) "ner") }}
 {{- else }}
-{{- int $f }}
+{{- include "anonde.uint" (list "probes.startup.failureThreshold" $f) }}
 {{- end }}
 {{- end }}
 
@@ -230,10 +289,22 @@ install and upgrade runs them.
 {{- fail "recognizersConfig.key must not be empty" }}
 {{- end }}
 {{- end }}
+{{- if .Values.recognizersConfig.enabled }}
+{{- $tag := include "anonde.imageTag" . }}
+{{- if and (not .Values.image.digest) (regexMatch "^v?[0-9]+\\.[0-9]+(\\.[0-9]+)?$" $tag) }}
+{{- if semverCompare "<=0.2.0" $tag }}
+{{- fail (printf "recognizersConfig.enabled: image tag %s predates ANONDE_RECOGNIZERS_CONFIG support and would ignore the file. Set image.tag (or image.digest) to a release that supports it" $tag) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- if not (has (toString .Values.probes.liveness.type) (list "tcp" "http")) }}
 {{- fail (printf "probes.liveness.type must be \"tcp\" or \"http\", got %q" (toString .Values.probes.liveness.type)) }}
 {{- end }}
 {{- $_ := include "anonde.pdfEnabled" . }}
 {{- $_ = include "anonde.maxConcurrentRequests" . }}
+{{- $_ = include "anonde.maxContentBytes" . }}
 {{- $_ = include "anonde.poolSize" . }}
+{{- if not .Values.resources }}
+{{- $_ = include "anonde.memoryLimitMiB" . }}
+{{- end }}
 {{- end }}
