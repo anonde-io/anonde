@@ -352,9 +352,22 @@ func (s *scanner) scanTarget(ctx context.Context, t target) ([]finding, *skipEnt
 		return nil, &skipEntry{Path: t.path, Reason: skipBinary, Size: int64(len(data))}, nil
 	}
 	text := src.text
-	results, err := s.analyze(ctx, text)
+	// A leading byte order mark (UTF-8, or the one the UTF-16 transcoding
+	// keeps) is encoding metadata, not text. The analyzer's normalizer
+	// removes U+FEFF and would then run its second, un-normalized pass on
+	// every such file; analyze what follows the mark and shift the spans
+	// back, so offsets and positions still refer to the whole text.
+	bom := 0
+	if strings.HasPrefix(text, utf8BOM) {
+		bom = len(utf8BOM)
+	}
+	results, err := s.analyze(ctx, text[bom:])
 	if err != nil {
 		return nil, nil, err
+	}
+	for i := range results {
+		results[i].Start += bom
+		results[i].End += bom
 	}
 	// results are sorted by start and do not overlap, so the line index
 	// cursor makes this loop linear in the text length.

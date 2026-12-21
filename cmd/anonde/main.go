@@ -10,6 +10,7 @@ import (
 	"os"
 	"runtime"
 	"runtime/debug"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -44,10 +45,20 @@ func main() {
 		downloadModelsAndExit(analyzerEngine)
 	}
 
+	// The entity types the built-in recognizers report, read before the
+	// recognizer config file can add any: the telemetry heartbeat names
+	// only these and counts every other type as CUSTOM.
+	builtinEntityTypes := supportedEntityTypes(analyzerEngine)
+
 	// Custom recognizers and disabled built-ins from the YAML file in
 	// ANONDE_RECOGNIZERS_CONFIG. Applied to the engine's registry, so it
 	// holds for every ANALYZER_BACKEND, and before anything serves.
 	customRecognizers := applyRecognizersConfigFromEnv(analyzerEngine)
+
+	// Zero-width / full-width text normalization, on unless
+	// ANONDE_TEXT_NORMALIZATION turns it off. Applies to every surface
+	// that analyzes text: the native API, /presidio/ and the PDF path.
+	textNormalization := textNormalizationFromEnv()
 
 	vaultTTL := durationFromEnv("ANONDE_VAULT_TTL", 0)
 	storeTTL := durationFromEnv("ANONDE_STORE_TTL", 0)
@@ -81,25 +92,17 @@ func main() {
 	// is resolved here so the Service layer never sees telemetry.
 	telemetryCfg, telemetryCollector := buildTelemetryConfig(backendName)
 	if telemetryCollector != nil {
-		recorder = wrapTelemetry(recorder, telemetryCollector, customRecognizers)
+		recorder = teeTelemetry(recorder, telemetryCollector, builtinEntityTypes, customRecognizers)
 	}
 	analyzerEngine.SetMetrics(recorder)
 
-	svc := core.NewService(
-		analyzerEngine,
-		anonde.DefaultAnonymizerEngine(),
-		vault,
-		anonStore,
-		&policy.Static{},
-		recorder,
-	)
-	svc.SetVersionInfo(core.VersionInfo{
+	svc := newService(analyzerEngine, vault, anonStore, recorder, core.VersionInfo{
 		AnalyzerBackend: backendName,
 		Model:           modelName,
 		BuildSHA:        buildSHA(),
 		GoVersion:       runtime.Version(),
 		APIVersion:      "v1",
-	})
+	}, textNormalization)
 
 	// Register the scrape-time gauges collector now that vault / store
 	// / analyzer are all known. Each callback is a thin adapter to keep
@@ -107,28 +110,12 @@ func main() {
 	// dependencies (and vice versa). Wired only when metrics are on,
 	// otherwise the registry doesn't exist.
 	if metricsEnabled {
-		metrics.RegisterGauges(metricsReg, metrics.GaugesConfig{
-			Vault: func() metrics.Stats {
-				s := vault.Stats()
-				return metrics.Stats{Entries: s.Entries, Bytes: s.Bytes}
-			},
-			Store: func() metrics.Stats {
-				s := anonStore.Stats()
-				return metrics.Stats{Entries: s.Entries, Bytes: s.Bytes}
-			},
-			CustomRecognizers: func() int { return len(analyzerEngine.Registry.All()) },
-			NEREnabled:        func() bool { return backendName != "patterns" && backendName != "" },
-			Build: metrics.BuildInfo{
-				Version:   buildSHA(),
-				BuildTags: buildTagsLabel(),
-				Backend:   backendName,
-			},
-		})
+		metrics.RegisterGauges(metricsReg, gaugesConfig(vault, anonStore, analyzerEngine, customRecognizers, backendName))
 	}
 
 	httpAPI := api.NewHTTPServer(svc)
 	httpAPI.SetMaxRequestBytes(maxBytes)
-	httpAPI.SetPresidioCompat(presidioCompatDeps(analyzerEngine, recorder, backendName))
+	mountPresidioCompat(httpAPI, compatDepsFor(analyzerEngine, recorder, backendName, textNormalization))
 
 	// ANONDE_MAX_CONCURRENT_REQUESTS gates total in-flight HTTP work.
 	// Unset / 0 / negative = unlimited (current behaviour). Recommended
@@ -179,7 +166,7 @@ func main() {
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("ANONDE_PDF_ENABLED")), "1") {
 		opts := content.RedactPDFOptions{
 			Engine:          analyzerEngine,
-			AnalysisCfg:     analyzer.AnalysisConfig{ScoreThreshold: 0.30, RemoveConflicts: true},
+			AnalysisCfg:     pdfAnalysisConfig(textNormalization),
 			DPI:             200,
 			BoxPadding:      2,
 			VisualHeuristic: true,
@@ -297,7 +284,7 @@ func applyRecognizersConfig(engine *analyzer.AnalyzerEngine, path string) (map[s
 	}
 	lines := []string{fmt.Sprintf("recognizers config %s: added %d custom recognizer(s) %s, disabled %d built-in(s) %s",
 		path, len(added), quotedList(added), len(cfg.Disabled()), quotedList(cfg.Disabled()))}
-	for _, w := range cfg.Warnings(presidioCompatDefaultScoreThreshold) {
+	for _, w := range cfg.Warnings(core.DefaultScoreThreshold) {
 		lines = append(lines, fmt.Sprintf("recognizers config: WARNING: %s:%s", path, w))
 	}
 	return custom, lines, nil
@@ -313,92 +300,121 @@ func quotedList(names []string) string {
 	return "[" + strings.Join(q, ", ") + "]"
 }
 
-// customTelemetryEntity is the entity type the telemetry heartbeat counts
-// a custom recognizer's findings under.
-const customTelemetryEntity = "CUSTOM"
+// newService builds the core service the transports share, with the
+// server's version info and text normalization setting.
+func newService(engine *analyzer.AnalyzerEngine, vault core.Vault, anonStore core.Store, recorder metrics.Recorder, version core.VersionInfo, textNormalization bool) *core.Service {
+	svc := core.NewService(engine, anonde.DefaultAnonymizerEngine(), vault, anonStore, &policy.Static{}, recorder)
+	svc.SetVersionInfo(version)
+	svc.SetTextNormalization(textNormalization)
+	return svc
+}
+
+// gaugesConfig adapts the vault, store and registry to the scrape-time
+// gauges, keeping the metrics package free of internal/core and
+// internal/store dependencies (and vice versa). custom is the set of
+// recognizers the recognizer config file added.
+func gaugesConfig(vault core.Vault, anonStore core.Store, engine *analyzer.AnalyzerEngine, custom map[string]bool, backend string) metrics.GaugesConfig {
+	return metrics.GaugesConfig{
+		Vault: func() metrics.Stats {
+			s := vault.Stats()
+			return metrics.Stats{Entries: s.Entries, Bytes: s.Bytes}
+		},
+		Store: func() metrics.Stats {
+			s := anonStore.Stats()
+			return metrics.Stats{Entries: s.Entries, Bytes: s.Bytes}
+		},
+		CustomRecognizers: func() int { return len(engine.Registry.All()) },
+		ConfigRecognizers: func() int { return len(custom) },
+		NEREnabled:        func() bool { return backend != "patterns" && backend != "" },
+		Build: metrics.BuildInfo{
+			Version:   buildSHA(),
+			BuildTags: buildTagsLabel(),
+			Backend:   backend,
+		},
+	}
+}
+
+// teeTelemetry limits the heartbeat to builtins, the entity types of the
+// built-in recognizers (any other name is counted as CUSTOM), and tees
+// recorder observations into the collector through wrapTelemetry.
+func teeTelemetry(local metrics.Recorder, c *telemetry.Collector, builtins []string, custom map[string]bool) metrics.Recorder {
+	c.KnownEntityTypes(builtins)
+	return wrapTelemetry(local, c, custom)
+}
 
 // wrapTelemetry tees recorder observations into the telemetry collector.
 // Findings from the custom recognizers of the recognizer config file are
-// counted under customTelemetryEntity in the heartbeat: the operator's
-// own type names (EMPLOYEE_ID, ACME_PROJECT_...) never leave the host.
-// The local recorder (Prometheus /metrics, or no-op) still sees the real
-// type and recognizer names. Without custom recognizers this is exactly
-// telemetry.WrapRecorder.
+// counted under metrics.CustomEntityType ("CUSTOM") in the heartbeat: the
+// operator's own type names (EMPLOYEE_ID, ACME_PROJECT_...) never leave
+// the host. The local recorder (Prometheus /metrics, or no-op) still sees
+// the real type and recognizer names. Without custom recognizers this is
+// exactly telemetry.WrapRecorder.
 func wrapTelemetry(local metrics.Recorder, c *telemetry.Collector, custom map[string]bool) metrics.Recorder {
-	if len(custom) == 0 {
-		return telemetry.WrapRecorder(local, c)
+	return telemetry.WrapRecorderCustom(local, c, custom)
+}
+
+// supportedEntityTypes lists, sorted and once each, every entity type a
+// recognizer in engine's registry declares.
+func supportedEntityTypes(engine *analyzer.AnalyzerEngine) []string {
+	set := map[string]bool{}
+	for _, r := range engine.Registry.All() {
+		for _, e := range r.SupportedEntities() {
+			if e != "" {
+				set[e] = true
+			}
+		}
 	}
-	if local == nil {
-		local = metrics.NewNoop()
+	out := make([]string, 0, len(set))
+	for e := range set {
+		out = append(out, e)
 	}
-	return &customTelemetryRecorder{
-		local:  local,
-		remote: telemetry.WrapRecorder(metrics.NewNoop(), c),
-		custom: custom,
+	sort.Strings(out)
+	return out
+}
+
+// textNormalizationEnv turns the analyzer's zero-width / full-width text
+// normalization off server-wide when set to off, 0 or false.
+const textNormalizationEnv = "ANONDE_TEXT_NORMALIZATION"
+
+// textNormalizationFromEnv reports whether text normalization is on: yes
+// unless textNormalizationEnv says off (off|0|false|no). An unrecognised
+// value is logged and keeps it on, the safe side for a redaction tool.
+// Turning it off is logged, since it lets obfuscated identifiers through.
+func textNormalizationFromEnv() bool {
+	on := boolFromEnv(textNormalizationEnv, true)
+	if !on {
+		log.Printf("text normalization DISABLED (%s=off): identifiers split by zero-width characters "+
+			"or typed in full-width form are not detected", textNormalizationEnv)
+	}
+	return on
+}
+
+// pdfAnalysisConfig is the boot-time analyzer config of the PDF endpoint:
+// the server's default threshold and normalization setting, conflicts
+// resolved. Per-request PDF options are merged on top (core.RedactOptions).
+func pdfAnalysisConfig(textNormalization bool) analyzer.AnalysisConfig {
+	return analyzer.AnalysisConfig{
+		ScoreThreshold:           core.DefaultScoreThreshold,
+		RemoveConflicts:          true,
+		DisableTextNormalization: !textNormalization,
 	}
 }
 
-// customTelemetryRecorder sends every observation to local unchanged and
-// to remote (the telemetry tee) with custom entity types collapsed.
-type customTelemetryRecorder struct {
-	local, remote metrics.Recorder
-	custom        map[string]bool
+// compatDepsFor is presidioCompatDeps plus the server's text
+// normalization setting, so ANONDE_TEXT_NORMALIZATION covers /presidio/
+// as it covers the native API.
+func compatDepsFor(engine *analyzer.AnalyzerEngine, recorder metrics.Recorder, backend string, textNormalization bool) presidiocompat.Deps {
+	d := presidioCompatDeps(engine, recorder, backend)
+	d.DisableTextNormalization = !textNormalization
+	return d
 }
 
-func (r *customTelemetryRecorder) Request(op string) metrics.RequestSpan {
-	return splitSpan{r.local.Request(op), r.remote.Request(op)}
+// mountPresidioCompat serves the Presidio-compatible surface at
+// /presidio/ and says so in the boot log, next to the other mounts.
+func mountPresidioCompat(httpAPI *api.HTTPServer, d presidiocompat.Deps) {
+	httpAPI.SetPresidioCompat(d)
+	log.Printf("presidio-compatible REST enabled at /presidio/ (stateless: no vault or store writes, no tokens)")
 }
-
-func (r *customTelemetryRecorder) EntityDetected(entityType, recognizer string, score float64) {
-	r.local.EntityDetected(entityType, recognizer, score)
-	if r.custom[recognizer] {
-		entityType, recognizer = customTelemetryEntity, customTelemetryEntity
-	}
-	r.remote.EntityDetected(entityType, recognizer, score)
-}
-
-func (r *customTelemetryRecorder) ConflictResolved(winnerKind, loserKind string) {
-	r.local.ConflictResolved(winnerKind, loserKind)
-	r.remote.ConflictResolved(winnerKind, loserKind)
-}
-
-func (r *customTelemetryRecorder) VaultOp(op string) {
-	r.local.VaultOp(op)
-	r.remote.VaultOp(op)
-}
-
-func (r *customTelemetryRecorder) PolicyDenied(reason string) {
-	r.local.PolicyDenied(reason)
-	r.remote.PolicyDenied(reason)
-}
-
-// splitSpan forwards one request span to two recorders.
-type splitSpan [2]metrics.RequestSpan
-
-func (s splitSpan) BytesIn(n int) {
-	s[0].BytesIn(n)
-	s[1].BytesIn(n)
-}
-
-func (s splitSpan) BytesOut(n int) {
-	s[0].BytesOut(n)
-	s[1].BytesOut(n)
-}
-
-func (s splitSpan) AnalyzeDuration(backend string, seconds float64) {
-	s[0].AnalyzeDuration(backend, seconds)
-	s[1].AnalyzeDuration(backend, seconds)
-}
-
-func (s splitSpan) Done(status string) {
-	s[0].Done(status)
-	s[1].Done(status)
-}
-
-// presidioCompatDefaultScoreThreshold is the minimum score the
-// Presidio-compatible surface applies when a request sends none. It
-// matches the native API's default (core.Service's defaultScore).
-const presidioCompatDefaultScoreThreshold = 0.3
 
 // presidioCompatDeps wires the Presidio-compatible surface (/presidio/)
 // to the engine this server booted, so compat requests see the same
@@ -411,7 +427,7 @@ func presidioCompatDeps(engine *analyzer.AnalyzerEngine, recorder metrics.Record
 		// A closure, not engine.Registry.All, so a registry swapped in
 		// after this call is still the one read at request time.
 		Recognizers:           func() []analyzer.EntityRecognizer { return engine.Registry.All() },
-		DefaultScoreThreshold: presidioCompatDefaultScoreThreshold,
+		DefaultScoreThreshold: core.DefaultScoreThreshold,
 		// Run NER when the backend has it, like the native API's
 		// disable_ner default.
 		DisableNER:      false,

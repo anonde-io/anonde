@@ -36,6 +36,88 @@ type Service struct {
 	// returns ErrPDFRedactorUnconfigured (HTTP 501). Wired by cmd/anonde
 	// when ANONDE_PDF_ENABLED=1.
 	pdfRedactor PDFRedactor
+	// disableTextNormalization is copied into every AnalysisConfig the
+	// service builds (see SetTextNormalization). The zero value keeps
+	// normalization on, the analyzer's default.
+	disableTextNormalization bool
+}
+
+// DefaultScoreThreshold is the minimum score a finding needs when a
+// request sends no score_threshold (or 0). It is the one default every
+// server surface shares: the native API (NewService), the
+// Presidio-compatible surface and the recognizer-config boot warnings in
+// cmd/anonde.
+const DefaultScoreThreshold = 0.3
+
+// detectOnlyEntityTypes are reported in findings but left in clear text
+// by Ingest and Synthesize: the anonymizer never sees them, and Ingest
+// mints no vault token for them. UUIDs are operational identifiers
+// (request, trace and object IDs) that fill logs and JSON; tokenizing
+// each one would flood the reversible vault with low-value entries.
+// Callers that treat a UUID as PII see it in the findings and can act on
+// it there, or redact it: see detectOnlyPolicy for the per-request
+// overrides.
+var detectOnlyEntityTypes = map[string]bool{"UUID": true}
+
+// detectOnlyPolicy decides, for one request, which findings stay verbatim
+// under detectOnlyEntityTypes. Two request options override the default:
+//   - a type named in the request's entities list is anonymized as any
+//     other finding: the caller asked for it;
+//   - a finding that holds one of the request's deny_list terms is
+//     anonymized. When every deny hit lies inside one finding,
+//     content.MergeDenyListFindings keeps that finding and its type, so a
+//     deny term inside a UUID arrives typed UUID; the caller asked for
+//     the term to be redacted.
+type detectOnlyPolicy struct {
+	types map[string]bool // detect-only for this request
+	// deny is a matcher of the request's deny terms of its own (nil
+	// without deny terms), so probing a finding does not count against
+	// the analysis matcher's hit cap. Not safe for concurrent use, like
+	// the request's other per-segment state.
+	deny *content.DenyListMatcher
+}
+
+func newDetectOnlyPolicy(entities, denyList, allowList []string) detectOnlyPolicy {
+	types := make(map[string]bool, len(detectOnlyEntityTypes))
+	for t := range detectOnlyEntityTypes {
+		types[t] = true
+	}
+	// Upper-cased as the analyzer matches the entities list.
+	for _, e := range entities {
+		delete(types, strings.ToUpper(e))
+	}
+	return detectOnlyPolicy{types: types, deny: content.NewDenyListMatcher(denyList, allowList)}
+}
+
+// keep reports whether f, a span into text, stays verbatim. An invalid
+// span is not kept, so the caller's span check sees it; a deny probe
+// error is not kept either: redact.
+func (p detectOnlyPolicy) keep(text string, f analyzer.RecognizerResult) bool {
+	if !p.types[f.EntityType] {
+		return false
+	}
+	if f.Start < 0 || f.Start > f.End || f.End > len(text) {
+		return false
+	}
+	if p.deny == nil {
+		return true
+	}
+	hits, err := p.deny.Find(text[f.Start:f.End])
+	return err == nil && len(hits) == 0
+}
+
+// anonymizable returns the findings to hand the anonymizer: all but the
+// kept ones, whose text the anonymizer then copies through unchanged.
+// The findings are non-overlapping (conflicts and deny hits resolved), so
+// leaving one out changes no other finding. findings is not modified.
+func (p detectOnlyPolicy) anonymizable(text string, findings []analyzer.RecognizerResult) []analyzer.RecognizerResult {
+	out := make([]analyzer.RecognizerResult, 0, len(findings))
+	for _, f := range findings {
+		if !p.keep(text, f) {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 var ErrPolicyDenied = errors.New("policy denied")
@@ -82,10 +164,20 @@ func NewService(
 		store:            store,
 		policy:           policy,
 		metrics:          recorder,
-		defaultScore:     0.3,
+		defaultScore:     DefaultScoreThreshold,
 		defaultLang:      "en",
 		tokenSeqByTenant: map[string]int{},
 	}
+}
+
+// SetTextNormalization turns the analyzer's zero-width / full-width text
+// normalization on (the default) or off for every request the service
+// analyzes: Ingest, Synthesize and Analyze. Off means an identifier split
+// by invisible characters or typed in full-width form is not detected;
+// cmd/anonde exposes it as ANONDE_TEXT_NORMALIZATION. Call it once at
+// boot, before the service handles requests.
+func (s *Service) SetTextNormalization(enabled bool) {
+	s.disableTextNormalization = !enabled
 }
 
 // SetVersionInfo records the build metadata GetVersion returns. Called
@@ -285,6 +377,7 @@ func (s *Service) Synthesize(ctx context.Context, req SynthesizeRequest) (_ *Syn
 		DocumentScoped: req.DocScoped,
 	}
 	anonCfg := anonymizer.AnonymizerConfig{Operators: anonymizer.OperatorMap{"*": syn}}
+	detectOnly := newDetectOnlyPolicy(req.Entities, req.DenyList, req.AllowList)
 	allFindings := make([]analyzer.RecognizerResult, 0, 8)
 
 	// base is the byte offset of input within the submitted document; it
@@ -314,7 +407,8 @@ func (s *Service) Synthesize(ctx context.Context, req SynthesizeRequest) (_ *Syn
 		}
 		// Anonymize needs the input-local spans, so pass the unshifted
 		// findings here — only the response copy above is document-relative.
-		out, err := s.anonymize.Anonymize(input, findings, anonCfg)
+		// Detect-only findings are reported above and left out here.
+		out, err := s.anonymize.Anonymize(input, detectOnly.anonymizable(input, findings), anonCfg)
 		if err != nil {
 			return "", fmt.Errorf("synthesize: %w", err)
 		}
@@ -426,6 +520,7 @@ func (s *Service) Ingest(ctx context.Context, req IngestRequest) (_ *IngestRespo
 		AllowList:      req.AllowList,
 		DenyList:       req.DenyList,
 	}, analyzableContent)
+	detectOnly := newDetectOnlyPolicy(req.Entities, req.DenyList, req.AllowList)
 
 	// anonymizeText anonymizes one input segment. base is the byte offset of
 	// that segment within the submitted document, used to translate the
@@ -459,11 +554,20 @@ func (s *Service) Ingest(ctx context.Context, req IngestRequest) (_ *IngestRespo
 		// with what the anonymizer ends up requesting from the
 		// tokenize operator. Without this, post-merge lookups miss
 		// and produce "no token mapped for X" errors.
+		//
+		// Detect-only findings stay in localFindings (reported) but get no
+		// token and are left out of the anonymizer's input (verbatim). They
+		// are picked out BEFORE the merge, so a kept UUID is never folded
+		// into a redacted neighbour it shares only whitespace with.
+		// anonymizable returns a fresh slice; MergeAdjacentSameType
+		// reorders its argument in place, so pick first, then merge each.
+		// An invalid span is never left out, so the check below sees it.
+		toAnonymize := anonymizer.MergeAdjacentSameType(detectOnly.anonymizable(input, localFindings), input)
 		localFindings = anonymizer.MergeAdjacentSameType(localFindings, input)
 
 		cfg := anonymizer.AnonymizerConfig{Operators: anonymizer.OperatorMap{}}
 		entityOperators := map[string]*tokenOperator{}
-		for _, finding := range localFindings {
+		for _, finding := range toAnonymize {
 			if finding.Start < 0 || finding.End < 0 || finding.Start > finding.End || finding.End > len(input) {
 				return "", nil, fmt.Errorf(
 					"invalid finding span start=%d end=%d text_bytes=%d entity=%q",
@@ -497,9 +601,10 @@ func (s *Service) Ingest(ctx context.Context, req IngestRequest) (_ *IngestRespo
 				End:        base + finding.End,
 			})
 		}
-		// Anonymize needs the input-local spans; keep localFindings unshifted
-		// for it and hand the caller a document-relative copy for the response.
-		result, err := s.anonymize.Anonymize(input, localFindings, cfg)
+		// Anonymize needs the input-local spans, so toAnonymize goes in
+		// unshifted; the caller gets a document-relative copy of every
+		// finding, detect-only ones included.
+		result, err := s.anonymize.Anonymize(input, toAnonymize, cfg)
 		if err != nil {
 			return "", nil, fmt.Errorf("anonymize content: %w", err)
 		}

@@ -46,6 +46,12 @@ type Deps struct {
 	// server booted. Nil when the HTTPServer was built without
 	// SetPresidioCompat (an embedder or a test); handlers that need it
 	// must then answer an error, never an empty result.
+	//
+	// When it is an *analyzer.AnalyzerEngine, /analyze runs it through a
+	// per-call view of the same registry that does not record per-finding
+	// metrics: the handler records each finding it returns exactly once
+	// on Metrics (see analyzeText), however many engine calls a request
+	// needs.
 	Analyzer Analyzer
 
 	// Recognizers returns a snapshot of the live recognizer registry,
@@ -64,15 +70,23 @@ type Deps struct {
 	// the backend has it), the native API's default.
 	DisableNER bool
 
+	// DisableTextNormalization turns off the analyzer's zero-width /
+	// full-width text normalization for compat requests, like the
+	// native API. cmd/anonde sets it from ANONDE_TEXT_NORMALIZATION
+	// (default: normalization on).
+	DisableTextNormalization bool
+
 	// Logger receives the handlers' logs. New substitutes slog.Default()
 	// when it is nil.
 	Logger *slog.Logger
 
 	// Metrics is the server's Recorder, the one core.Service records
-	// request spans on (and that telemetry wraps). The engine already
-	// records per-finding counters; handlers should open a Request span
-	// per call so compat traffic shows up in request metrics too. New
-	// substitutes metrics.NewNoop() when it is nil.
+	// request spans on (and that telemetry wraps). Handlers open a
+	// Request span per call and /analyze records every finding it
+	// returns once, with the engine's conflict counts; findings of
+	// ad-hoc recognizers are recorded as metrics.CustomEntityType so a
+	// request cannot create label values. New substitutes
+	// metrics.NewNoop() when it is nil.
 	Metrics metrics.Recorder
 
 	// AnalyzerBackend names the booted backend ("patterns", "gliner",

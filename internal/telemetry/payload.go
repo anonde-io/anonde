@@ -84,17 +84,17 @@ type Heartbeat struct {
 // here in the same commit — that's the explicit speed bump the
 // telemetry section of the launch plan calls for.
 var HeartbeatAllowedFields = map[string]struct{}{
-	"install_id":      {},
-	"version":         {},
-	"build_tag":       {},
-	"os":              {},
-	"arch":            {},
-	"backend":         {},
-	"uptime_seconds":  {},
-	"request_count":   {},
-	"error_count":     {},
-	"entity_counts":   {},
-	"p95_latency_ms":  {},
+	"install_id":          {},
+	"version":             {},
+	"build_tag":           {},
+	"os":                  {},
+	"arch":                {},
+	"backend":             {},
+	"uptime_seconds":      {},
+	"request_count":       {},
+	"error_count":         {},
+	"entity_counts":       {},
+	"p95_latency_ms":      {},
 	"activated_anonymize": {},
 	"activated_reveal":    {},
 }

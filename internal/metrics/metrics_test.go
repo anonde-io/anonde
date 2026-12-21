@@ -323,3 +323,49 @@ func TestGauges_StatsProviderShape(t *testing.T) {
 		t.Errorf("missing gauge %s", k)
 	}
 }
+
+// TestGauges_ConfigRecognizersSeparate: the config-file count has its own
+// gauge, and anonde_custom_recognizers keeps reporting its own source (the
+// registry size) unchanged.
+func TestGauges_ConfigRecognizersSeparate(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	RegisterGauges(reg, GaugesConfig{
+		CustomRecognizers: func() int { return 76 },
+		ConfigRecognizers: func() int { return 2 },
+		Build:             BuildInfo{Version: "vtest"},
+	})
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatalf("gather: %v", err)
+	}
+	want := map[string]float64{
+		"anonde_custom_recognizers": 76,
+		"anonde_config_recognizers": 2,
+	}
+	for _, mf := range families {
+		w, ok := want[mf.GetName()]
+		if !ok {
+			continue
+		}
+		if got := mf.Metric[0].GetGauge().GetValue(); got != w {
+			t.Errorf("%s = %v, want %v", mf.GetName(), got, w)
+		}
+		delete(want, mf.GetName())
+	}
+	for k := range want {
+		t.Errorf("missing gauge %s", k)
+	}
+
+	// Left unset, the gauge is omitted rather than reported as 0.
+	reg = prometheus.NewRegistry()
+	RegisterGauges(reg, GaugesConfig{Build: BuildInfo{Version: "vtest"}})
+	families, err = reg.Gather()
+	if err != nil {
+		t.Fatalf("gather: %v", err)
+	}
+	for _, mf := range families {
+		if mf.GetName() == "anonde_config_recognizers" {
+			t.Fatal("anonde_config_recognizers emitted without a source")
+		}
+	}
+}
