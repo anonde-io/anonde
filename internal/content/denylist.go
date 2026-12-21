@@ -40,7 +40,7 @@ const (
 var (
 	// ErrDenyListTooManyHits is returned once a request's deny_list has
 	// produced more than MaxDenyListHits findings.
-	ErrDenyListTooManyHits = fmt.Errorf("deny_list matched more than %d times; use longer, more specific terms", MaxDenyListHits)
+	ErrDenyListTooManyHits = fmt.Errorf("deny_list produced more than %d findings (overlapping matches of a term count once); use longer, more specific terms", MaxDenyListHits)
 	// ErrDenyListNestedEscapes is returned when text nests ANSI escape
 	// sequences too deeply to match deny_list terms through them.
 	ErrDenyListNestedEscapes = errors.New("deny_list: content nests ANSI escape sequences too deeply to match terms through them")

@@ -204,7 +204,7 @@
           },
           {
             "name": "allowList",
-            "description": "allow_list / deny_list: same semantics and limits as\nAnalyzerOptions.allow_list / deny_list, applied to the text the PDF\npipeline extracts (OCR words in visual mode). Over REST pass them as\nrepeated query parameters: ?allow_list=ACME%20GmbH\u0026allow_list=...\nThey add to any server-side default list; they never replace it.",
+            "description": "allow_list / deny_list: same semantics and limits as\nAnalyzerOptions.allow_list / deny_list, applied to the text the PDF\npipeline extracts (OCR words in visual mode). Over REST pass them as\nrepeated query parameters: ?allow_list=ACME%20GmbH\u0026allow_list=...\nProxies and load balancers often log query strings, and deny terms\nare often the very names to hide: when they are sensitive, call\nAnonymizePDF over Connect or gRPC, where the lists travel in the\nrequest body. They add to any server-side default list; they never\nreplace it.",
             "in": "query",
             "required": false,
             "type": "array",
@@ -654,7 +654,7 @@
           "items": {
             "type": "string"
           },
-          "description": "deny_list forces a finding for every occurrence of each value, even\nwhere no recognizer fires. Matching is case-insensitive and by\nsubstring (no word boundary: \"ann\" also hits \"Hannover\", so use\ndistinctive terms), overlapping occurrences included, and sees\nthrough ANSI escape sequences. Blank and duplicate entries are\nignored. A match is reported as entity_type DENY_LIST, score 1.0,\nrecognizer DenyListScanner, unless it lies inside another finding,\nwhich then stays as detected; a match that partly overlaps other\nfindings is merged with them into one DENY_LIST span covering all of\nthem. Adding a term therefore never redacts less. Same limits as\nallow_list, plus at most 100000 matches per request; more is\nrejected with InvalidArgument (HTTP 400)."
+          "description": "deny_list forces a finding for every occurrence of each value, even\nwhere no recognizer fires. Matching is case-insensitive and by\nsubstring (no word boundary: \"ann\" also hits \"Hannover\", so use\ndistinctive terms), overlapping occurrences included, and sees\nthrough ANSI escape sequences. Blank and duplicate entries are\nignored. A match is reported as entity_type DENY_LIST, score 1.0,\nrecognizer DenyListScanner, unless it lies inside another finding,\nwhich then stays as detected; a match that partly overlaps other\nfindings is merged with them into one DENY_LIST span covering all of\nthem. Adding a term therefore never redacts less. Same limits as\nallow_list, plus at most 100000 deny_list findings per request:\noverlapping matches of one term are one finding, matches that only\ntouch are separate ones. More is rejected with InvalidArgument\n(HTTP 400). A term is matched within one line of logs and ndjson\ncontent, so a term holding a line break never matches there."
         }
       },
       "description": "AnalyzerOptions are optional overrides for the analyzer pipeline.\nEmpty values fall back to service defaults."

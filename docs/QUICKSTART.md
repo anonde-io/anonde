@@ -250,7 +250,10 @@ curl -s -X POST http://localhost:8081/v1/anonymizations \
 
 The same `options` work on `/v1/synthesize` and `/v1/analyses`. The PDF
 endpoint takes them as repeated query parameters
-(`?allow_list=ACME%20GmbH&allow_list=...`). How they differ from the Go
+(`?allow_list=ACME%20GmbH&allow_list=...`). Proxies and load balancers
+often log query strings, so when the terms themselves are sensitive, call
+`AnonymizePDF` over Connect or gRPC instead, where the lists travel in the
+request body. How they differ from the Go
 library's `AnonymizerConfig.AllowList` is in
 [OPERATORS.md](OPERATORS.md#allow-lists-anonymizer-analyzer-and-request).
 

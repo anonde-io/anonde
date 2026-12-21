@@ -300,8 +300,11 @@ type AnalyzerOptions struct {
 	// which then stays as detected; a match that partly overlaps other
 	// findings is merged with them into one DENY_LIST span covering all of
 	// them. Adding a term therefore never redacts less. Same limits as
-	// allow_list, plus at most 100000 matches per request; more is
-	// rejected with InvalidArgument (HTTP 400).
+	// allow_list, plus at most 100000 deny_list findings per request:
+	// overlapping matches of one term are one finding, matches that only
+	// touch are separate ones. More is rejected with InvalidArgument
+	// (HTTP 400). A term is matched within one line of logs and ndjson
+	// content, so a term holding a line break never matches there.
 	DenyList []string `protobuf:"bytes,7,rep,name=deny_list,json=denyList,proto3" json:"deny_list,omitempty"`
 }
 
@@ -1726,7 +1729,11 @@ type AnonymizePDFRequest struct {
 	// AnalyzerOptions.allow_list / deny_list, applied to the text the PDF
 	// pipeline extracts (OCR words in visual mode). Over REST pass them as
 	// repeated query parameters: ?allow_list=ACME%20GmbH&allow_list=...
-	// They add to any server-side default list; they never replace it.
+	// Proxies and load balancers often log query strings, and deny terms
+	// are often the very names to hide: when they are sensitive, call
+	// AnonymizePDF over Connect or gRPC, where the lists travel in the
+	// request body. They add to any server-side default list; they never
+	// replace it.
 	AllowList []string `protobuf:"bytes,14,rep,name=allow_list,json=allowList,proto3" json:"allow_list,omitempty"`
 	DenyList  []string `protobuf:"bytes,15,rep,name=deny_list,json=denyList,proto3" json:"deny_list,omitempty"`
 }
