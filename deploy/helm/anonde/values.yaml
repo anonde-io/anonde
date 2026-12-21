@@ -9,8 +9,8 @@
 #             recognizers, no NER, no PDF endpoint. Small and cheap.
 #   ner:      ghcr.io/anonde-io/anonde-ner. Adds the GLiNER PII model
 #             (person / organization / location detection), PDF
-#             redaction and OCR. Needs ~2.7 GiB RAM with the defaults
-#             below (see "resources").
+#             redaction and OCR. Needs ~4.9 GiB RAM with the defaults
+#             below, ~2.4 GiB with pdf.enabled=false (see "resources").
 variant: patterns
 
 image:
@@ -48,7 +48,7 @@ serviceAccount:
 podAnnotations: {}
 podLabels: {}
 
-# The images declare no USER, so the chart sets one. 65532 is the
+# The images run as root by default, so the chart sets a user. 65532 is the
 # "nonroot" user of the distroless base used by the patterns image; the
 # NER image (debian-slim) needs no passwd entry for it. fsGroup makes the
 # data and /tmp volumes writable for that user.
@@ -97,10 +97,8 @@ config:
   # needs your own "resources".
   maxContentBytes: ""
   # -- ANONDE_VAULT_TTL (Go duration, e.g. 30m). "" = server default (0,
-  # no expiry). With the in-memory vault and no TTL, every request's
-  # mapping stays in memory until the pod restarts, so memory grows
-  # with traffic until the pod hits its limit. Set a TTL, or enable
-  # persistence, for long-running pods.
+  # no expiry). With the in-memory vault every request's mapping stays in
+  # memory until it expires or the pod restarts; see retainedMemoryMiB.
   vaultTTL: ""
   # -- ANONDE_STORE_TTL (Go duration). "" = server default (0, no
   # expiry). Same memory note as vaultTTL.
@@ -166,7 +164,11 @@ recognizersConfig:
   # Directory the ConfigMap is mounted at. The env var points at
   # <mountPath>/<key>.
   mountPath: /etc/anonde/recognizers
-  # Inline YAML, written verbatim into the chart's ConfigMap.
+  # Inline YAML, written verbatim into the chart's ConfigMap. Must hold
+  # at least "version: 1"; the chart refuses empty or comments-only
+  # content and content without a top-level version key, which would
+  # stop the server at boot. The server reads the file once at boot:
+  # with existingConfigMap, restart the pod after editing it.
   content: ""
 
 metrics:
@@ -226,22 +228,35 @@ probes:
     timeoutSeconds: 3
     failureThreshold: 3
 
-# -- Container resources. {} = automatic: the chart sizes memory so that
-# the concurrency cap filled with worst-case (PII-dense) bodies fits,
-# and sets GOMEMLIMIT so the Go GC works inside that budget. Measured on
-# the 0.2.0 images:
-#   request budget = 64 MiB + body MiB x (40 + 20 x (cap - 1))
-#   patterns: limit = max(512Mi, budget x 10/9); GOMEMLIMIT = 90%.
-#             Defaults (cap 16, 1 MiB body): 512Mi.
-#   ner:      GOMEMLIMIT = budget + 256 MiB; limit = GOMEMLIMIT x 10/9
-#             + 900 MiB per gliner.poolSize instance
-#             + 840 MiB when the PDF endpoint is on (signature model
-#             and tesseract). Defaults (pool 1, cap 2, 10 MiB): 2762Mi.
-# Memory request = limit. CPU request 250m (patterns) / 1 (ner); no CPU
-# limit, because throttling stalls inference.
-# Anything set here replaces the automatic values entirely, and the
-# chart then sets no GOMEMLIMIT (add one via extraEnv, ~90% of the
-# limit for patterns).
+# -- Memory (MiB) reserved for state the server keeps between requests:
+# vault and store entries, and the bbolt cache. "" = 256 for patterns,
+# 512 for ner. The in-memory store has no size bound and a TTL only
+# drops entries older than it, so without persistence this reserve is
+# what the pod can hold before it is OOM-killed (measured: a 256 MiB
+# reserve held 96 PII-dense 1 MiB requests). Raise it to match your
+# traffic x TTL, or enable persistence (bbolt keeps entries on disk).
+retainedMemoryMiB: ""
+
+# -- Container resources. Without a memory request or limit here the
+# chart plans memory so that the concurrency cap filled with worst-case
+# (PII-dense) requests fits next to the retained reserve, and sets
+# GOMEMLIMIT so the Go GC works inside the plan. Factors measured on the
+# 0.2.0 images, limits load-tested without swap:
+#   in-flight = 64 MiB + body MiB x (40 + 20 x (cap - 1)), x 1.5 with
+#               persistence (bbolt)
+#   GOMEMLIMIT = in-flight + retainedMemoryMiB + 32 MiB (patterns) or
+#               256 MiB (ner)
+#   limit      = GOMEMLIMIT x 10/9 (patterns: at least 512Mi)
+#   ner adds   900 MiB per gliner.poolSize instance, and with the PDF
+#              endpoint on 840 MiB (signature model + tesseract)
+#              + 1100 MiB (ONNX Runtime arena kept after the first PDF)
+#              + 550 MiB per further concurrent request.
+# Defaults: patterns 768Mi (993Mi with persistence); ner 4981Mi, or
+# 2491Mi with pdf.enabled=false. Memory request = limit. CPU request
+# 250m (patterns) / 1 (ner), no CPU limit: throttling stalls inference.
+# Keys set here are merged over the plan; a memory request or limit here
+# turns the memory plan and GOMEMLIMIT off (add GOMEMLIMIT via extraEnv,
+# ~90% of the Go share of the limit).
 resources: {}
 
 # /tmp emptyDir size limit (PDF rasterisation scratch). "" = no limit.

@@ -30,13 +30,14 @@ unauthenticated API outside the cluster.
 
 Vault: in-memory. Tokens cannot be revealed after the pod restarts.
 Set persistence.enabled=true for a bbolt vault on a PersistentVolumeClaim.
-{{- if and (not .Values.config.vaultTTL) (not .Values.config.storeTTL) }}
 
-WARNING: no vault or store TTL. Every anonymization stays in memory
-until the pod restarts, so memory grows with traffic until the pod hits
-its limit and is restarted, which empties the vault. Set
-config.vaultTTL / config.storeTTL (e.g. 24h) or enable persistence.
+WARNING: the in-memory vault and store have no size bound. Once the state
+they keep outgrows {{ if eq (include "anonde.planMemory" .) "true" }}the {{ include "anonde.retainedMiB" . }} MiB reserve (retainedMemoryMiB){{ else }}the room your memory limit leaves{{ end }}, the
+pod is OOM-killed, which empties the vault.
+{{- if or (not .Values.config.vaultTTL) (not .Values.config.storeTTL) }}
+config.vaultTTL / config.storeTTL are not both set, so entries never expire.
 {{- end }}
+Size the reserve for your traffic x TTL, or enable persistence.
 {{- else if and .Values.vault.allowPlaintext (not .Values.vault.encryptionKey.existingSecret) }}
 
 WARNING: the bbolt vault on the volume is NOT encrypted

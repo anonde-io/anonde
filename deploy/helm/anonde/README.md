@@ -5,8 +5,8 @@ ClusterIP Service. The same chart deploys either release image:
 
 | `variant` | Image | What you get |
 |---|---|---|
-| `patterns` (default) | `ghcr.io/anonde-io/anonde` | Pure Go, regex + checksum recognizers. No NER, no PDF endpoint. 512 Mi with the defaults. |
-| `ner` | `ghcr.io/anonde-io/anonde-ner` | Adds the GLiNER PII model (person, organization, location), PDF redaction and OCR. ~2.7 Gi with the defaults. |
+| `patterns` (default) | `ghcr.io/anonde-io/anonde` | Pure Go, regex + checksum recognizers. No NER, no PDF endpoint. 768 Mi with the defaults. |
+| `ner` | `ghcr.io/anonde-io/anonde-ner` | Adds the GLiNER PII model (person, organization, location), PDF redaction and OCR. ~4.9 Gi with the defaults, ~2.4 Gi with `pdf.enabled=false`. |
 
 The default image tag is the chart's `appVersion`. Release tags carry no
 `v` prefix (`0.2.0`, `0.2`, `latest`, `sha-<short>`).
@@ -46,40 +46,50 @@ patterns image.
 
 ## Sizing
 
-`resources: {}` (the default) lets the chart size memory so that the
-concurrency cap, filled with worst-case bodies, fits in the pod. The
-factors were measured on the 0.2.0 images with PII-dense input (an
-entity every few bytes) and the limits below were then load-tested
-without swap:
+Unless `resources` sets a memory request or limit, the chart plans the
+pod's memory so that the concurrency cap filled with worst-case requests
+fits next to a reserve for retained state, and sets `GOMEMLIMIT` so the
+Go GC works inside that plan. The factors were measured on the 0.2.0
+images with PII-dense input (an entity every few bytes), and the
+resulting limits were load-tested without swap over repeated rounds:
 
-- Request budget = 64 MiB + body MiB x (40 + 20 x (cap - 1)). One
-  request peaks at about 40x its body size; each further concurrent one
-  adds about 20x.
-- `patterns`: limit = max(512Mi, budget x 10/9), `GOMEMLIMIT` = 90% of
-  it. Defaults: cap 16, **1 MiB body cap**, 512Mi.
-- `ner`: `GOMEMLIMIT` = budget + 256 MiB; limit = `GOMEMLIMIT` x 10/9 +
-  900 MiB per `gliner.poolSize` instance (FP32 model) + 840 MiB when the
-  PDF endpoint is on. Defaults: cap 2 (`ceil(1.5 x poolSize)`), 10 MiB
-  body cap, 2762Mi.
+| Term | Value |
+|---|---|
+| In-flight requests | 64 MiB + body MiB x (40 + 20 x (cap - 1)); x 1.5 with persistence (bbolt) |
+| Retained state | `retainedMemoryMiB`: 256 (patterns) / 512 (ner) |
+| Go runtime / analyzer | 32 MiB (patterns) / 256 MiB (ner) |
+| `GOMEMLIMIT` | sum of the three rows above |
+| Limit | `GOMEMLIMIT` x 10/9 (patterns: at least 512Mi) |
+| NER model | + 900 MiB per `gliner.poolSize` instance (FP32) |
+| NER PDF endpoint | + 840 MiB (signature model + tesseract) + 1100 MiB (ONNX Runtime arena kept after the first PDF) + 550 MiB per further concurrent request |
+
+Defaults: patterns 768Mi (993Mi with persistence), cap 16, **1 MiB body
+cap**; ner 4981Mi (2491Mi with `pdf.enabled=false`), cap
+`ceil(1.5 x poolSize)`, 10 MiB body cap. Raising the body cap, the
+concurrency cap, the pool size or the reserve raises the memory
+automatically.
 
 The patterns default body cap (`config.maxContentBytes`) is 1 MiB, not
 the server's 10 MiB: sixteen 10 MiB worst-case requests would need
-several GiB. Raising the body cap, the concurrency cap or the pool size
-raises the memory automatically. `maxContentBytes` takes bytes (an
-integer), not `10Mi`.
+several GiB. `maxContentBytes` takes bytes (an integer), not `10Mi`.
 
 Memory request = limit. CPU request `250m` (patterns) or `1` (ner); no
-CPU limit, because throttling stalls inference. Setting `resources`
-yourself replaces all of this, and the chart then sets no `GOMEMLIMIT`
-(add one with `extraEnv`).
+CPU limit, because throttling stalls inference. Keys you set in
+`resources` are merged over the plan (raising `requests.cpu` keeps the
+memory plan); a memory request or limit of your own turns the plan and
+`GOMEMLIMIT` off.
 
 ### Retention
 
-With the in-memory vault and no TTL (the server default), every
-anonymization stays in memory until the pod restarts, so memory grows
-with traffic until the pod reaches its limit and is restarted, which
-empties the vault. For long-running pods set `config.vaultTTL` and
-`config.storeTTL` (Go durations such as `24h`), or enable persistence.
+The in-memory vault and store have no size bound: every anonymization
+stays in memory until its TTL passes or the pod restarts (the server
+default is no TTL). Once that state outgrows `retainedMemoryMiB`, the pod
+is OOM-killed, which empties the vault. Measured on 0.2.0, the 256 MiB
+patterns reserve held 96 PII-dense 1 MiB requests. Size the reserve for
+your traffic over the TTL window (`config.vaultTTL`, `config.storeTTL`,
+Go durations such as `24h`), or enable persistence: with bbolt the
+entries live on disk and the same load test ran ten rounds without
+growth trouble.
 
 ## Persistence
 
@@ -127,8 +137,12 @@ recognizersConfig:
 ```
 
 The chart writes the file to a ConfigMap, mounts it read-only and points
-`ANONDE_RECOGNIZERS_CONFIG` at it. Changing the content rolls the pod.
-Use `recognizersConfig.existingConfigMap` to bring your own. Images up to
+`ANONDE_RECOGNIZERS_CONFIG` at it. The server exits at boot on an empty
+file or one without `version: 1`, so the chart refuses to render either.
+Changing `content` rolls the pod. Use
+`recognizersConfig.existingConfigMap` to bring your own; the server
+reads the file once at boot, so restart the pod after editing that
+ConfigMap. Images up to
 0.2.0 do not read the variable, so the chart refuses to render with such
 a tag rather than silently dropping your recognizers. It cannot check
 `latest`, `sha-...` tags or digests; confirm the config is loaded in the
@@ -144,7 +158,7 @@ port 9090 and a separate `<release>-metrics` ClusterIP Service, so
 
 ## Security context
 
-The images declare no user. The chart runs the container as UID/GID
+The images run as root by default. The chart runs the container as UID/GID
 65532 with a read-only root filesystem, no capabilities, no privilege
 escalation and the `RuntimeDefault` seccomp profile. The server writes to
 two volumes only: the data dir (`/var/lib/anonde`, an emptyDir unless
