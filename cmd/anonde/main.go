@@ -119,18 +119,22 @@ func main() {
 
 	// ANONDE_MAX_CONCURRENT_REQUESTS gates total in-flight HTTP work.
 	// Unset / 0 / negative = unlimited (current behaviour). Recommended
-	// values: patterns-only ~8×vCPU, NER ~1.5×GLINER_POOL_SIZE, and never
-	// above available_RAM/MAX_CONTENT_BYTES so a burst of max-size bodies
-	// can't OOM the host. Full rationale in docs/DEPLOYMENT.md under
-	// "HTTP concurrency budget".
+	// values: patterns-only ~8×vCPU, NER ~1.5×GLINER_POOL_SIZE. A request
+	// holds many times its body in memory, so the cap and MAX_CONTENT_BYTES
+	// together must fit the host's RAM: see concurrencyPeakMiB and
+	// docs/DEPLOYMENT.md "HTTP concurrency budget".
 	concurrencyCap := concurrencyCapFromEnv()
 	if concurrencyCap > 0 {
-		log.Printf("concurrency budget: max %d in-flight requests", concurrencyCap)
+		log.Printf("concurrency budget: max %d in-flight requests; worst-case in-flight memory "+
+			"≈ %d MiB at a %d MiB body cap (64 MiB + body MiB × (40 + 20 × (cap − 1)), ×1.5 with bbolt, "+
+			"before any NER model); see docs/DEPLOYMENT.md \"HTTP concurrency budget\"",
+			concurrencyCap, concurrencyPeakMiB(maxBytes, concurrencyCap), bodyMiB(maxBytes))
 	} else {
-		log.Printf("concurrency budget: UNLIMITED (ANONDE_MAX_CONCURRENT_REQUESTS unset) — " +
-			"set a cap on any internet-facing or memory-constrained deployment: " +
-			"patterns-only ~8×vCPU, NER ~1.5×GLINER_POOL_SIZE, never above " +
-			"available_RAM/MAX_CONTENT_BYTES; see docs/DEPLOYMENT.md")
+		log.Printf("concurrency budget: UNLIMITED (ANONDE_MAX_CONCURRENT_REQUESTS unset): "+
+			"set a cap on any internet-facing or memory-constrained deployment "+
+			"(patterns-only ~8×vCPU, NER ~1.5×GLINER_POOL_SIZE); at a %d MiB body cap "+
+			"each concurrent request can add about %d MiB; see docs/DEPLOYMENT.md \"HTTP concurrency budget\"",
+			bodyMiB(maxBytes), 20*bodyMiB(maxBytes))
 	}
 
 	// OpenAI-compatible proxy (POST /v1/chat/completions). Always
@@ -748,6 +752,24 @@ func (l *concurrencyLimiter) wrap(next http.Handler) http.Handler {
 			_, _ = w.Write([]byte(`{"error":"max concurrent requests reached, retry"}`))
 		}
 	})
+}
+
+// concurrencyPeakMiB is the worst-case in-flight memory of the HTTP layer,
+// in MiB, for cap concurrent requests whose bodies reach maxBytes:
+// 64 MiB + body MiB × (40 + 20 × (cap − 1)). The formula was measured on the
+// 0.2.0 images with PII-dense input (deploy/helm/anonde/README.md "Sizing");
+// the bbolt store adds about half again, and NER model instances come on top.
+func concurrencyPeakMiB(maxBytes int64, cap int) int64 {
+	if cap < 1 {
+		cap = 1
+	}
+	return 64 + bodyMiB(maxBytes)*(40+20*int64(cap-1))
+}
+
+// bodyMiB is maxBytes in MiB, rounded up.
+func bodyMiB(maxBytes int64) int64 {
+	const mib = 1 << 20
+	return (maxBytes + mib - 1) / mib
 }
 
 // concurrencyCapFromEnv parses ANONDE_MAX_CONCURRENT_REQUESTS. Unset /
