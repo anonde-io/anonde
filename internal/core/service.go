@@ -36,7 +36,27 @@ type Service struct {
 	// returns ErrPDFRedactorUnconfigured (HTTP 501). Wired by cmd/anonde
 	// when ANONDE_PDF_ENABLED=1.
 	pdfRedactor PDFRedactor
+	// disableTextNormalization is copied into every AnalysisConfig the
+	// service builds (see SetTextNormalization). The zero value keeps
+	// normalization on, the analyzer's default.
+	disableTextNormalization bool
 }
+
+// DefaultScoreThreshold is the minimum score a finding needs when a
+// request sends no score_threshold (or 0). It is the one default every
+// server surface shares: the native API (NewService), the
+// Presidio-compatible surface and the recognizer-config boot warnings in
+// cmd/anonde.
+const DefaultScoreThreshold = 0.3
+
+// detectOnlyEntityTypes are reported in findings but left in clear text
+// by Ingest and Synthesize: the anonymizer applies the Keep operator, and
+// Ingest mints no vault token for them. UUIDs are operational identifiers
+// (request, trace and object IDs) that fill logs and JSON; tokenizing
+// each one would flood the reversible vault with low-value entries.
+// Callers that treat a UUID as PII see it in the findings and can act on
+// it there.
+var detectOnlyEntityTypes = map[string]bool{"UUID": true}
 
 var ErrPolicyDenied = errors.New("policy denied")
 
@@ -82,10 +102,20 @@ func NewService(
 		store:            store,
 		policy:           policy,
 		metrics:          recorder,
-		defaultScore:     0.3,
+		defaultScore:     DefaultScoreThreshold,
 		defaultLang:      "en",
 		tokenSeqByTenant: map[string]int{},
 	}
+}
+
+// SetTextNormalization turns the analyzer's zero-width / full-width text
+// normalization on (the default) or off for every request the service
+// analyzes: Ingest, Synthesize and Analyze. Off means an identifier split
+// by invisible characters or typed in full-width form is not detected;
+// cmd/anonde exposes it as ANONDE_TEXT_NORMALIZATION. Call it once at
+// boot, before the service handles requests.
+func (s *Service) SetTextNormalization(enabled bool) {
+	s.disableTextNormalization = !enabled
 }
 
 // SetVersionInfo records the build metadata GetVersion returns. Called
@@ -285,6 +315,9 @@ func (s *Service) Synthesize(ctx context.Context, req SynthesizeRequest) (_ *Syn
 		DocumentScoped: req.DocScoped,
 	}
 	anonCfg := anonymizer.AnonymizerConfig{Operators: anonymizer.OperatorMap{"*": syn}}
+	for entityType := range detectOnlyEntityTypes {
+		anonCfg.Operators[entityType] = &operators.Keep{}
+	}
 	allFindings := make([]analyzer.RecognizerResult, 0, 8)
 
 	// base is the byte offset of input within the submitted document; it
@@ -469,6 +502,11 @@ func (s *Service) Ingest(ctx context.Context, req IngestRequest) (_ *IngestRespo
 					"invalid finding span start=%d end=%d text_bytes=%d entity=%q",
 					finding.Start, finding.End, len(input), finding.EntityType,
 				)
+			}
+			if detectOnlyEntityTypes[finding.EntityType] {
+				// Reported in Findings, kept verbatim, no vault token.
+				cfg.Operators[finding.EntityType] = &operators.Keep{}
+				continue
 			}
 			cleartext := input[finding.Start:finding.End]
 			entityOp := entityOperators[finding.EntityType]

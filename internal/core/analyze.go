@@ -84,6 +84,8 @@ func (s *Service) analysisConfigFor(o analyzerOverrides, analyzable string) (ana
 		Entities:        o.Entities,
 		DisableNER:      o.DisableNER,
 		AllowList:       o.AllowList,
+		// Server-wide (ANONDE_TEXT_NORMALIZATION), never per request.
+		DisableTextNormalization: s.disableTextNormalization,
 	}
 	if o.ScoreThreshold == 0 {
 		cfg.ScoreThreshold = s.defaultScore
