@@ -4,6 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"regexp"
+	"strings"
+
+	"golang.org/x/crypto/blake2b"
 
 	"github.com/anonde-io/anonde/analyzer"
 )
@@ -15,6 +18,9 @@ var (
 	bech32RE = regexp.MustCompile(`\bbc1[ac-hj-np-z02-9]{6,87}\b`)
 	// Ethereum addresses; fixed-length hex.
 	ethRE = regexp.MustCompile(`\b0x[0-9a-fA-F]{40}\b`)
+	// Nano (XNO) addresses; "nano_" (or legacy "xrb_") then 60 chars of
+	// Nano's base32 alphabet (no 0, 2, l, v).
+	nanoRE = regexp.MustCompile(`\b(?:nano|xrb)_[13][13-9a-km-uw-z]{59}\b`)
 )
 
 // CryptoRecognizer detects cryptocurrency wallet addresses with format-aware
@@ -28,6 +34,8 @@ var (
 //     finding dropped on fail. This eliminates the bulk of false positives,
 //     the 25–34 base58 character pattern is otherwise loose enough to match
 //     random hashes / IDs that aren't real Bitcoin addresses.
+//   - Nano (XNO) "nano_" / "xrb_" addresses: Blake2b-40 checksum validated.
+//     Score 1.0 on pass, finding dropped on fail.
 type CryptoRecognizer struct{}
 
 func NewCryptoRecognizer() *CryptoRecognizer { return &CryptoRecognizer{} }
@@ -39,7 +47,7 @@ func (c *CryptoRecognizer) SupportedLanguages() []string { return []string{"*"} 
 // ContextKeywords implements analyzer.ContextProvider.
 func (c *CryptoRecognizer) ContextKeywords() map[string][]string {
 	return map[string][]string{
-		"CRYPTO": {"wallet", "btc", "bitcoin", "eth", "ethereum", "crypto", "address"},
+		"CRYPTO": {"wallet", "btc", "bitcoin", "eth", "ethereum", "nano", "xno", "crypto", "address"},
 	}
 }
 
@@ -68,7 +76,65 @@ func (c *CryptoRecognizer) Analyze(_ context.Context, text string, _ []string, _
 			EntityType: "CRYPTO", RecognizerName: "CryptoRecognizer",
 		})
 	}
+	for _, m := range nanoRE.FindAllStringIndex(text, -1) {
+		if !validateNanoChecksum(text[m[0]:m[1]]) {
+			continue
+		}
+		results = append(results, analyzer.RecognizerResult{
+			Start: m[0], End: m[1], Score: 1.0,
+			EntityType: "CRYPTO", RecognizerName: "CryptoRecognizer",
+		})
+	}
 	return results, nil
+}
+
+// nanoAlphabet is Nano's base32 alphabet.
+const nanoAlphabet = "13456789abcdefghijkmnopqrstuwxyz"
+
+// validateNanoChecksum returns true if `s` ("nano_" or "xrb_" + 60 chars)
+// carries a valid Nano checksum. The 60 characters encode 4 zero padding
+// bits, the 256-bit public key and a 40-bit checksum, which is the
+// Blake2b-40 digest of the public key in reversed byte order.
+func validateNanoChecksum(s string) bool {
+	body, ok := strings.CutPrefix(s, "nano_")
+	if !ok {
+		body, ok = strings.CutPrefix(s, "xrb_")
+	}
+	if !ok || len(body) != 60 {
+		return false
+	}
+	// 4 padding bits + 60*5 bits = 304 bits = 38 bytes.
+	var raw [38]byte
+	acc, bits, n := uint32(0), uint(4), 0
+	for i := 0; i < len(body); i++ {
+		v := strings.IndexByte(nanoAlphabet, body[i])
+		if v < 0 {
+			return false
+		}
+		acc = acc<<5 | uint32(v)
+		bits += 5
+		for bits >= 8 {
+			bits -= 8
+			raw[n] = byte(acc >> bits)
+			n++
+		}
+		acc &= 1<<bits - 1
+	}
+	if raw[0] != 0 { // padding bits must be zero
+		return false
+	}
+	h, err := blake2b.New(5, nil)
+	if err != nil {
+		return false
+	}
+	h.Write(raw[1:33])
+	sum := h.Sum(nil)
+	for i := 0; i < 5; i++ {
+		if raw[33+i] != sum[4-i] {
+			return false
+		}
+	}
+	return true
 }
 
 // validateBase58Check returns true if `s` is a valid base58-encoded payload
