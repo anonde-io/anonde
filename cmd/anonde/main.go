@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"runtime"
@@ -20,6 +21,7 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 	"github.com/anonde-io/anonde/analyzer/recognizers"
 	"github.com/anonde-io/anonde/internal/api"
+	"github.com/anonde-io/anonde/internal/api/presidiocompat"
 	"github.com/anonde-io/anonde/internal/content"
 	"github.com/anonde-io/anonde/internal/core"
 	"github.com/anonde-io/anonde/internal/metrics"
@@ -120,6 +122,7 @@ func main() {
 
 	httpAPI := api.NewHTTPServer(svc)
 	httpAPI.SetMaxRequestBytes(maxBytes)
+	httpAPI.SetPresidioCompat(presidioCompatDeps(analyzerEngine, recorder, backendName))
 
 	// ANONDE_MAX_CONCURRENT_REQUESTS gates total in-flight HTTP work.
 	// Unset / 0 / negative = unlimited (current behaviour). Recommended
@@ -242,6 +245,24 @@ func main() {
 		addr, maxBytes, backendName, modelName, storeName)
 	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
+	}
+}
+
+// presidioCompatDefaultScoreThreshold matches core.Service's defaultScore.
+const presidioCompatDefaultScoreThreshold = 0.3
+
+// presidioCompatDeps wires /presidio/ to the booted engine and recorder.
+// The surface is stateless: it never gets the vault or the store.
+func presidioCompatDeps(engine *analyzer.AnalyzerEngine, recorder metrics.Recorder, backend string) presidiocompat.Deps {
+	return presidiocompat.Deps{
+		Analyzer: engine,
+		// Closure so a registry swapped in later is the one read per request.
+		Recognizers:           func() []analyzer.EntityRecognizer { return engine.Registry.All() },
+		DefaultScoreThreshold: presidioCompatDefaultScoreThreshold,
+		DisableNER:            false,
+		Logger:                slog.Default(),
+		Metrics:               recorder,
+		AnalyzerBackend:       backend,
 	}
 }
 

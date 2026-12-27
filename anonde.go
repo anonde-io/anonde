@@ -13,7 +13,7 @@ import (
 // Recognizers are grouped by region. Adding a new region: append below the
 // existing block and add a one-line comment delimiter.
 func patternRecognizers() []analyzer.EntityRecognizer {
-	return []analyzer.EntityRecognizer{
+	recs := []analyzer.EntityRecognizer{
 		// Generic / international
 		recognizers.NewEmailRecognizer(),
 		recognizers.NewPhoneRecognizer(),
@@ -135,6 +135,15 @@ func patternRecognizers() []analyzer.EntityRecognizer {
 		recognizers.NewDEProfessionRecognizer(),
 		recognizers.NewDEAnomalyRecognizer(),
 	}
+
+	// Per-region hooks (analyzer/recognizers/parity_*.go). Registration order
+	// must not decide exact ties: recognizers run concurrently.
+	recs = append(recs, recognizers.ParityDE()...)
+	recs = append(recs, recognizers.ParityUKUS()...)
+	recs = append(recs, recognizers.ParityIntlA()...)
+	recs = append(recs, recognizers.ParityIntlB()...)
+	recs = append(recs, recognizers.ParityGeneric()...)
+	return recs
 }
 
 // DefaultAnalyzerEngine returns an AnalyzerEngine with all pattern recognizers

@@ -22,8 +22,12 @@ import (
 
 	anondev1 "github.com/anonde-io/anonde/gen/anonde/v1"
 	"github.com/anonde-io/anonde/gen/anonde/v1/anondev1connect"
+	"github.com/anonde-io/anonde/internal/api/presidiocompat"
 	"github.com/anonde-io/anonde/internal/core"
 )
+
+// presidioCompatPrefix is where the Presidio-compatible surface is mounted; it is stripped before routing.
+const presidioCompatPrefix = "/presidio"
 
 // DefaultMaxRequestBytes caps a single Connect request body. Configurable
 // via NewHTTPServer/SetMaxRequestBytes; cmd/anonde/main reads
@@ -43,6 +47,8 @@ const DefaultMaxRequestBytes int64 = 10 << 20 // 10 MiB
 //   - native gRPC (over HTTP/2):         same Connect URL, content-negotiated
 //     (Connect's handler also speaks the gRPC wire protocol)
 //
+// Plus a stateless Presidio-compatible REST surface under /presidio/.
+//
 // Plus a plain-HTTP /healthz for the container scheduler's healthcheck. The gateway and the
 // Connect handler share the underlying Service, so behaviour is
 // identical across surfaces; only error mapping differs (gRPC codes
@@ -53,6 +59,11 @@ type HTTPServer struct {
 	grpcServer      *GRPCServer
 	proxy           *openAIProxy
 	maxRequestBytes int64
+
+	// presidio feeds the /presidio/ handler; zero until SetPresidioCompat.
+	presidio presidiocompat.Deps
+	// newPresidio is presidiocompat.New; tests swap it.
+	newPresidio func(presidiocompat.Deps) http.Handler
 
 	// ready gates what /healthz reports. See SetReady.
 	ready atomic.Bool
@@ -68,6 +79,7 @@ func NewHTTPServer(svc *core.Service) *HTTPServer {
 		// cmd/anonde overrides this from env via SetOpenAIProxy.
 		proxy:           newOpenAIProxy(svc, OpenAIProxyConfig{}),
 		maxRequestBytes: DefaultMaxRequestBytes,
+		newPresidio:     presidiocompat.New,
 	}
 	// Ready by default, so an embedder that never calls SetReady gets the
 	// same unconditional 200 from /healthz as before this gate existed.
@@ -88,6 +100,24 @@ func (s *HTTPServer) SetMaxRequestBytes(n int64) {
 // cmd/anonde wires this from ANONDE_OPENAI_* env vars.
 func (s *HTTPServer) SetOpenAIProxy(cfg OpenAIProxyConfig) {
 	s.proxy = newOpenAIProxy(s.svc, cfg)
+}
+
+// SetPresidioCompat supplies the analyzer and defaults for /presidio/. Call
+// before Routes(). Ready and RequestID are filled from this server when nil.
+// The surface is mounted either way; unwired, handlers see a nil Analyzer.
+func (s *HTTPServer) SetPresidioCompat(d presidiocompat.Deps) {
+	s.presidio = d
+}
+
+func (s *HTTPServer) presidioCompatHandler() http.Handler {
+	d := s.presidio
+	if d.Ready == nil {
+		d.Ready = s.ready.Load
+	}
+	if d.RequestID == nil {
+		d.RequestID = RequestIDFromContext
+	}
+	return s.newPresidio(d)
 }
 
 // Routes returns the wired http.Handler suitable for http.Server.
@@ -173,6 +203,10 @@ func (s *HTTPServer) Routes() http.Handler {
 	// wrap the REST path used to accept arbitrary-size bodies — a real
 	// DoS / OOM vector flagged by the e2e + stress suites.
 	mux.Handle("/v1/", s.limitBody(gw))
+
+	// Reads r.Body directly, so it needs the same body cap as /v1/.
+	mux.Handle(presidioCompatPrefix+"/",
+		s.limitBody(http.StripPrefix(presidioCompatPrefix, s.presidioCompatHandler())))
 
 	return auditMiddleware(recoverMiddleware(corsMiddleware(mux)))
 }
@@ -362,11 +396,11 @@ func (r *statusRecorder) Flush() {
 //     working?" without instrumenting individual handlers.
 //   - request_end with status, duration, and bytes written on completion.
 //
-// /healthz is skipped because any container scheduler hits it on
-// a sub-minute cadence and would otherwise drown the audit log.
+// /healthz and /presidio/health are skipped: probes hit them too often and
+// would drown the audit log.
 func auditMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/healthz" {
+		if r.URL.Path == "/healthz" || r.URL.Path == presidioCompatPrefix+"/health" {
 			next.ServeHTTP(w, r)
 			return
 		}
