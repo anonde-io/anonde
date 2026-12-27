@@ -2,19 +2,13 @@ package recognizers
 
 import "github.com/anonde-io/anonde/analyzer"
 
-// NewZAPhoneRecognizer detects South African phone numbers as PHONE_NUMBER,
-// filling gaps the generic phone recognizers miss ("082 555 12 34",
-// "+27 (0)82 555 1234", "0027 82 555 1234").
-//
+// NewZAPhoneRecognizer detects South African phone numbers as PHONE_NUMBER.
 // Source: ICASA Numbering Plan Regulations; +27 replaces the trunk 0.
 //
-// The +27 / 0027 forms are unambiguous and context-free. The national 0 + 9
-// digit and bare 27 forms collide with other IDs, so they need a phone word.
-// The international tier scores 0.8, above PhoneRecognizer's 0.75, so on
-// "+27 82 555 12 34" its full span wins and no trailing digits are left out.
-//
-// ContextKeywords returns nil so these gate words do not change the scores of
-// existing phone findings.
+// +27 / 0027 forms are context-free; national and bare 27 forms need a phone
+// word. The international tier scores 0.8, above PhoneRecognizer's 0.75, so
+// its full span wins. ContextKeywords returns nil to leave existing phone
+// scores unchanged.
 func NewZAPhoneRecognizer() analyzer.EntityRecognizer {
 	r := &intlbTieredRecognizer{
 		name:      "ZAPhoneRecognizer",

@@ -13,15 +13,9 @@ import (
 // NewZAIDNumberRecognizer detects South African identity numbers
 // (ZA_ID_NUMBER): thirteen digits YYMMDD SSSS C A Z.
 //
-// Sources: Identification Regulations reg. 3 (GN R.275, 2000) for the layout;
-// SARS PAYE Employer Reconciliation BRS Appendix B 8.3 for the Luhn check;
-// OECD "South Africa - Information on TINs" for C in {0,1,2}.
-//
-// The index digit A is not checked: SARS accepts old and refugee IDs where it
-// may differ, and rejecting them would leak real IDs.
-//
-// A bare ID ties a 1.0 CREDIT_CARD finding; SortResults puts the validated
-// recognizer first, and the span is identical either way.
+// Layout: Identification Regulations reg. 3 (GN R.275, 2000). Luhn: SARS PAYE
+// BRS Appendix B 8.3. C in {0,1,2}: OECD TIN note. The index digit A is not
+// checked, since old and refugee IDs differ and rejecting them would leak.
 func NewZAIDNumberRecognizer() analyzer.EntityRecognizer {
 	r := NewValidatedRecognizer(
 		"ZAIDNumberRecognizer",
@@ -218,19 +212,11 @@ func NewZATrafficRegisterNumberRecognizer() analyzer.EntityRecognizer {
 }
 
 // NewZALicensePlateRecognizer detects South African vehicle licence plates
-// (ZA_LICENSE_PLATE).
+// (ZA_LICENSE_PLATE). Formats per province: Wikipedia "Vehicle registration
+// plates of South Africa"; KZN "ZN" per SAnews (2023).
 //
-// Sources: Wikipedia "Vehicle registration plates of South Africa" (each
-// province registers its own format); SAnews for KwaZulu-Natal "ZN" (2023).
-//
-//	LL NN LL GP / LL NN LL ZN        Gauteng current, KZN from 2023
-//	LLL NNN GP|EC|MP|NC|FS|NW|L|LP   Gauteng legacy and the suffix provinces
-//	CA 123-456, CY 12345             Western Cape town codes (C + 1-2 letters)
-//	ND 123-456                       KwaZulu-Natal town codes (N + 1-2 letters)
-//	015 SBZ EC                       Eastern Cape numeric-prefix form
-//
-// Personalised plates are not covered ("NHS GP" would match). Town codes that
-// are also ISO 4217 currency codes are skipped, so "CAD 450" is not a plate.
+// Personalised plates are not covered. Town codes that are also ISO 4217
+// currency codes are skipped, so "CAD 450" is not a plate.
 func NewZALicensePlateRecognizer() analyzer.EntityRecognizer {
 	r := &intlbTieredRecognizer{
 		name:      "ZALicensePlateRecognizer",
