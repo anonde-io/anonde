@@ -1,0 +1,46 @@
+# anonde recognizer config, schema version 1. Reference: docs/CONFIG.md.
+#
+# Point ANONDE_RECOGNIZERS_CONFIG at this file. The server refuses to
+# start if anything in it is invalid, listing every problem by file:line.
+version: 1
+
+recognizers:
+  # A regex recognizer. Go RE2 syntax, Presidio's default flags (case-insensitive,
+  # multi-line, dot matches newline); switch one off in the regex, e.g. (?-i).
+  - name: Acme employee ID
+    supported_entity: EMPLOYEE_ID      # the token becomes <EMPLOYEE_ID_...>
+    supported_language: "*"            # every language; quote the star
+    patterns:
+      - name: employee id
+        regex: '\bEMP-\d{6}\b'
+        score: 0.9
+    context: [employee, badge, personnel]
+
+  # A weak pattern that only counts next to a context word. Its score
+  # (0.2) is below the default request threshold (0.3); a context word
+  # within 80 characters adds 0.35, which lifts it over.
+  - name: Contract number
+    supported_entity: CONTRACT_NUMBER
+    supported_languages: [en, de]
+    patterns:
+      - name: contract number (weak)
+        regex: '\b[A-Z]{2}\d{8}\b'
+        score: 0.2
+    context: [contract, vertrag, vertragsnummer]
+
+  # A deny list: every whole-word, case-insensitive occurrence is flagged. Keep the
+  # score at 0.6 (the URL recognizer's) so a codename inside a URL cannot evict the
+  # URL finding; see "Overlapping findings" in docs/CONFIG.md.
+  - name: Project codenames
+    supported_entity: PROJECT_CODENAME
+    supported_language: "*"
+    deny_list:
+      - Bluebird
+      - Nordlicht
+    deny_list_score: 0.6
+
+# Built-in recognizers to turn off, by name (see docs/CONFIG.md). A disabled
+# recognizer detects nothing: only disable types you do not treat as PII.
+# Uncomment to turn username detection off:
+# disable:
+#   - UsernameRecognizer
