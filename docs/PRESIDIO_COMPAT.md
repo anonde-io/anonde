@@ -80,7 +80,7 @@ points (the emoji and its skin-tone modifier), exactly as in Python.
 |---|---|---|
 | `text` | honoured | A string, or an array of strings (answered with an array of result lists, one per text). Missing or empty: `400`. |
 | `language` | honoured | Required. Case-insensitive; a region subtag is dropped (`en-US` runs as `en`). Runs anonde's recognizers for that language plus the language-independent ones (email, IBAN, credit card, …). |
-| `entities` | honoured | Case-insensitive. Presidio names with an anonde equivalent are translated, and results come back under the name you asked for, see [Entity names](#entity-names). |
+| `entities` | honoured | Case-insensitive. Presidio names with an anonde equivalent are translated, and results come back under the name you asked for, spelled as you sent it, see [Entity names](#entity-names). If no recognizer serves any of the names: `400`, as in Presidio. |
 | `score_threshold` | honoured | Default: the server's default threshold, `0.3`. Send `0` to get every finding. |
 | `return_decision_process` | honoured | Adds `analysis_explanation` (see below). |
 | `ad_hoc_recognizers` | honoured | See [Ad-hoc recognizers](#ad-hoc-recognizers). |
@@ -178,7 +178,8 @@ meaning where RE2's would differ:
   (`istanbul` matches `İSTANBUL`), Python's handling of sets
   (`[^ı]` excludes `I` but not `i`), and with the ASCII flag only ASCII
   letters fold (the Kelvin sign is not `k`).
-- `{,n}` means `{0,n}`; `\Z` is the end of the text; `\uXXXX` and
+- `{,n}` means `{0,n}`, `{,}` means `{0,}` and counts may have leading
+  zeros (`{01,03}`); `\Z` is the end of the text; `\uXXXX` and
   `\UXXXXXXXX` are code points; a `]` first in a set and a `[` inside one
   are literal characters; inline flags `(?i)`, `(?m)`, `(?s)` and scoped
   `(?i:…)` / `(?-i:…)` last to the end of their group, as in Python.
@@ -213,7 +214,8 @@ Where an exact match is not possible:
 
 Syntax RE2 cannot run is refused with `400` and a message naming the
 field, never skipped: lookarounds (`(?=`, `(?<=`, …), backreferences,
-atomic groups, possessive quantifiers, conditionals, `(?#…)` comments,
+atomic groups, possessive quantifiers, fuzzy constraints (`{e<=1}`),
+conditionals, `(?#…)` comments,
 POSIX classes (`[[:alpha:]]`), `\Q…\E`, `\N{…}`, `\X`, `\K`, inline
 flags other than `i`, `m` and `s`. Flags: IGNORECASE (2), MULTILINE (8),
 DOTALL (16), UNICODE (32), ASCII (128) and VERSION0 (8192) are

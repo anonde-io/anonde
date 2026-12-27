@@ -160,6 +160,23 @@ func TestAnalyze_RegexTimeBudget(t *testing.T) {
 	}
 }
 
+type slowAnalyzer struct{ d time.Duration }
+
+func (a slowAnalyzer) Analyze(context.Context, string, analyzer.AnalysisConfig) ([]analyzer.RecognizerResult, error) {
+	time.Sleep(a.d)
+	return nil, nil
+}
+
+// Engine time is not regex time.
+func TestAnalyze_RegexBudgetExcludesEngine(t *testing.T) {
+	s := newServer(Deps{Analyzer: slowAnalyzer{300 * time.Millisecond}})
+	s.regexBudget = 150 * time.Millisecond
+	body := `{"text":"` + strings.Repeat("abcd ", 2000) + `","language":"en","ad_hoc_recognizers":[{"supported_entity":"X","patterns":[{"name":"p","regex":"(a|b|c|d)+x","score":0.5}]}]}`
+	if rec := serve(t, s, http.MethodPost, "/analyze", body); rec.Code != http.StatusOK {
+		t.Errorf("status %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
 // window's binary search must pick the same tokens as a linear scan.
 func TestTextTokens_WindowMatchesLinearScan(t *testing.T) {
 	rng := rand.New(rand.NewSource(3))

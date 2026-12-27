@@ -399,8 +399,8 @@ func TestAnalyze_EntitiesAliasesAndFilter(t *testing.T) {
 	for _, r := range out {
 		types = append(types, r.EntityType)
 	}
-	if !slices.Equal(types, []string{"DE_PLZ", "UK_POSTCODE"}) || out[0].Start != out[1].Start {
-		t.Errorf("result types %v, want [DE_PLZ UK_POSTCODE] on one span", types)
+	if !slices.Equal(types, []string{"de_plz", "UK_POSTCODE"}) || out[0].Start != out[1].Start {
+		t.Errorf("result types %v, want [de_plz UK_POSTCODE] on one span", types)
 	}
 	out = analyzeOK(t, h, map[string]any{"text": text, "language": "de"})
 	types = types[:0]
@@ -409,6 +409,31 @@ func TestAnalyze_EntitiesAliasesAndFilter(t *testing.T) {
 	}
 	if !slices.Equal(types, []string{"DE_STEUER_ID", "POSTAL_CODE", "LOCATION"}) {
 		t.Errorf("result types without entities %v", types)
+	}
+}
+
+// Results keep the caller's spelling of a requested name, as in Presidio.
+func TestAnalyze_ReportsRequestedSpelling(t *testing.T) {
+	adHoc := []map[string]any{{"supported_language": "en", "supported_entity": "zip", "patterns": []map[string]any{{"name": "zip", "regex": `\d{5}`, "score": 0.9}}}}
+	out := analyzeOK(t, New(Deps{Analyzer: &fakeAnalyzer{}}), map[string]any{"text": "zip 12345", "language": "en", "entities": []string{"zip"}, "ad_hoc_recognizers": adHoc})
+	if len(out) != 1 || out[0].EntityType != "zip" {
+		t.Errorf("got %+v, want one zip", out)
+	}
+}
+
+// A "clean" [] for names nothing serves would let the text through a
+// guardrail; Presidio answers an error.
+func TestAnalyze_UnservedEntitiesAreRefused(t *testing.T) {
+	h := New(realDeps())
+	text := "mail jane@example.com"
+	for _, ents := range [][]string{{" "}, {"EMAIL"}, {"", "NOPE"}} {
+		raw, _ := json.Marshal(map[string]any{"text": text, "language": "en", "entities": ents})
+		if rec := serve(t, h, http.MethodPost, "/analyze", string(raw)); rec.Code != http.StatusBadRequest {
+			t.Errorf("entities %q: status %d: %s", ents, rec.Code, rec.Body.String())
+		}
+	}
+	if out := analyzeOK(t, h, map[string]any{"text": text, "language": "en", "entities": []string{"EMAIL_ADDRESS", "NOPE"}}); len(out) != 1 {
+		t.Errorf("partly served request: %+v", out)
 	}
 }
 

@@ -21,7 +21,8 @@ import (
 // semantics RE2 would change: Unicode \w \d \s \b (ASCII under the ASCII
 // flag), {,n} as {0,n}, \Z, \u/\U escapes and Python case pairs (pyfold.go).
 // Syntax with no RE2 equivalent (lookarounds, backreferences, atomic groups,
-// possessive quantifiers, VERBOSE, POSIX classes, \Q..\E) is refused with 400.
+// possessive quantifiers, fuzzy constraints, VERBOSE, POSIX classes, \Q..\E)
+// is refused with 400.
 
 // Python regex flag bits as Presidio passes them; the `regex` module's ASCII
 // bit is 128, not the stdlib re's 256.
@@ -408,11 +409,18 @@ func (t *translator) run() error {
 			i++
 			continue
 		case '{':
-			// Python reads {,n} as {0,n}; RE2 reads it as literal text.
-			if j := strings.IndexByte(expr[i:], '}'); j > 1 && expr[i+1] == ',' && isDigits(expr[i+2:i+j]) {
-				t.b.WriteString("{0," + expr[i+2:i+j] + "}")
-				i += j + 1
-				continue
+			// Python repeats RE2 would read as literal text: {,n}, {,} and counts
+			// with leading zeros are rewritten; fuzzy constraints are refused.
+			if j := strings.IndexByte(expr[i:], '}'); j > 0 {
+				body := expr[i+1 : i+j]
+				if q, ok := pyRepeat(body); ok {
+					t.b.WriteString(q)
+					i += j + 1
+					continue
+				}
+				if strings.Trim(body, "0123456789 +<=>,eisd") == "" && strings.ContainsAny(body, "eisd") {
+					return errors.New("fuzzy matching such as {e<=1} is not supported")
+				}
 			}
 		case '$':
 			if !t.cur.multi {
@@ -669,6 +677,29 @@ func isHex(s string) bool {
 	return s != ""
 }
 
+// pyRepeat rewrites a Python counted repeat body ("3", "2,", ",5", ",",
+// "01,03") as RE2 reads it: a missing minimum is 0, leading zeros go.
+func pyRepeat(body string) (string, bool) {
+	lo, hi, comma := strings.Cut(body, ",")
+	if (lo == "" && !comma) || (lo != "" && !isDigits(lo)) || (hi != "" && !isDigits(hi)) {
+		return "", false
+	}
+	count := func(s string) string {
+		if s = strings.TrimLeft(s, "0"); s == "" {
+			return "0"
+		}
+		return s
+	}
+	q := "{" + count(lo)
+	if comma {
+		q += ","
+		if hi != "" {
+			q += count(hi)
+		}
+	}
+	return q + "}", true
+}
+
 func isDigits(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] < '0' || s[i] > '9' {
@@ -758,6 +789,14 @@ func (b *matchBudget) spend(n int) error {
 	}
 	b.work = 0
 	return b.check()
+}
+
+// exclude moves the deadline back by d, for time spent outside the budgeted
+// work (the engine).
+func (b *matchBudget) exclude(d time.Duration) {
+	if b != nil && !b.deadline.IsZero() {
+		b.deadline = b.deadline.Add(d)
+	}
 }
 
 var errRegexBudget = errors.New("regex matching exceeded its time budget")

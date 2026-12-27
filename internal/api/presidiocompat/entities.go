@@ -40,16 +40,33 @@ func expandEntities(requested []string) (want map[string]bool, reportAs map[stri
 		reportAs[entityType] = append(reportAs[entityType], name)
 	}
 	for _, e := range requested {
-		e = strings.ToUpper(strings.TrimSpace(e))
-		if e == "" {
+		name := strings.TrimSpace(e)
+		key := strings.ToUpper(name)
+		if key == "" {
 			continue
 		}
-		add(e, e)
-		for _, a := range presidioAliases[e] {
-			add(a, e)
+		add(key, name)
+		for _, a := range presidioAliases[key] {
+			add(a, name)
 		}
 	}
 	return want, reportAs
+}
+
+// servesAny reports whether a recognizer for language serves one of want.
+// True when the server lists no recognizers, so nothing can be checked.
+func (s *server) servesAny(language string, want map[string]bool) bool {
+	if len(s.deps.Recognizers()) == 0 {
+		return true
+	}
+	for _, rec := range s.recognizersFor(language) {
+		for _, e := range rec.SupportedEntities() {
+			if want[strings.ToUpper(e)] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // operatorAliasKeys lists the operator-map keys that may configure an entity
