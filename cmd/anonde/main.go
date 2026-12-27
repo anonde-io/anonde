@@ -248,29 +248,21 @@ func main() {
 	}
 }
 
-// presidioCompatDefaultScoreThreshold is the minimum score the
-// Presidio-compatible surface applies when a request sends none. It
-// matches the native API's default (core.Service's defaultScore).
+// presidioCompatDefaultScoreThreshold matches core.Service's defaultScore.
 const presidioCompatDefaultScoreThreshold = 0.3
 
-// presidioCompatDeps wires the Presidio-compatible surface (/presidio/)
-// to the engine this server booted, so compat requests see the same
-// recognizers and NER backend as the native API, and record on the same
-// metrics Recorder. The surface is stateless: it gets the analyzer,
-// never the vault or the store.
+// presidioCompatDeps wires /presidio/ to the booted engine and recorder.
+// The surface is stateless: it never gets the vault or the store.
 func presidioCompatDeps(engine *analyzer.AnalyzerEngine, recorder metrics.Recorder, backend string) presidiocompat.Deps {
 	return presidiocompat.Deps{
 		Analyzer: engine,
-		// A closure, not engine.Registry.All, so a registry swapped in
-		// after this call is still the one read at request time.
+		// Closure so a registry swapped in later is the one read per request.
 		Recognizers:           func() []analyzer.EntityRecognizer { return engine.Registry.All() },
 		DefaultScoreThreshold: presidioCompatDefaultScoreThreshold,
-		// Run NER when the backend has it, like the native API's
-		// disable_ner default.
-		DisableNER:      false,
-		Logger:          slog.Default(),
-		Metrics:         recorder,
-		AnalyzerBackend: backend,
+		DisableNER:            false,
+		Logger:                slog.Default(),
+		Metrics:               recorder,
+		AnalyzerBackend:       backend,
 	}
 }
 
