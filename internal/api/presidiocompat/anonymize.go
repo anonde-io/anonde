@@ -11,15 +11,14 @@ import (
 	"unicode/utf8"
 )
 
-// piiEntity is one span to operate on, in code points. score is required
-// on /anonymize input and optional on /deanonymize input.
+// piiEntity is one span in code points; score is required on /anonymize and
+// optional on /deanonymize.
 type piiEntity struct {
 	start, end int
 	entityType string
 	score      *float64
 }
 
-// itemJSON is Presidio's OperatorResult, keys in Presidio's order.
 type itemJSON struct {
 	Start      int      `json:"start"`
 	End        int      `json:"end"`
@@ -29,15 +28,13 @@ type itemJSON struct {
 	Score      *float64 `json:"score"`
 }
 
-// engineResultJSON is Presidio's EngineResult.
 type engineResultJSON struct {
 	Text  string     `json:"text"`
 	Items []itemJSON `json:"items"`
 }
 
-// handleAnonymize is Presidio's POST /anonymize: apply operators to the
-// given analyzer results, resolving overlaps with Presidio's default
-// strategy (merge_similar_or_contained) and merging same-type results
+// handleAnonymize is Presidio's POST /anonymize: operators over the given
+// results after merge_similar_or_contained and merging same-type results
 // separated only by spaces.
 func (s *server) handleAnonymize(w http.ResponseWriter, r *http.Request) {
 	span := s.deps.Metrics.Request("presidio_anonymize")
@@ -94,8 +91,7 @@ func (s *server) handleAnonymize(w http.ResponseWriter, r *http.Request) {
 	status = "ok"
 }
 
-// handleDeanonymize is Presidio's POST /deanonymize: apply deanonymize
-// operators (decrypt, deanonymize_keep) to the given spans.
+// handleDeanonymize is Presidio's POST /deanonymize (decrypt, deanonymize_keep).
 func (s *server) handleDeanonymize(w http.ResponseWriter, r *http.Request) {
 	span := s.deps.Metrics.Request("presidio_deanonymize")
 	status := "error"
@@ -125,8 +121,8 @@ func (s *server) handleDeanonymize(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// Presidio orders deanonymize spans by start only, descending; the
-	// sort is stable, so equal starts keep the request's order.
+	// Presidio sorts by start descending only; stable, so equal starts keep
+	// request order.
 	sort.SliceStable(entities, func(i, j int) bool { return entities[i].start > entities[j].start })
 	res, aerr := operate(text, entities, ops)
 	if aerr != nil {
@@ -140,8 +136,7 @@ func (s *server) handleDeanonymize(w http.ResponseWriter, r *http.Request) {
 	status = "ok"
 }
 
-// decodeObject decodes the body as a non-empty JSON object (Presidio
-// answers 400 "Invalid request json" for an empty or non-object body).
+// decodeObject decodes a non-empty JSON object; Presidio answers 400 otherwise.
 func decodeObject(r *http.Request) (map[string]json.RawMessage, *apiError) {
 	var body map[string]json.RawMessage
 	if aerr := decodeBody(r, &body, http.StatusBadRequest); aerr != nil {
@@ -157,7 +152,7 @@ func isJSONNull(raw json.RawMessage) bool {
 	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
 }
 
-// optionalText reads "text", which defaults to "" as in Presidio.
+// optionalText reads "text", default "" as in Presidio.
 func optionalText(body map[string]json.RawMessage) (string, *apiError) {
 	raw, ok := body["text"]
 	if !ok {
@@ -182,10 +177,8 @@ func (s *server) operatorsField(body map[string]json.RawMessage, field string, k
 	return s.parseOperators(m, kind)
 }
 
-// parseEntities validates analyzer_results / anonymizer_results entries
-// with Presidio's checks and messages. Extra keys (analysis_explanation,
-// recognition_metadata, text, operator, …) are ignored, so /analyze
-// output can be passed straight in.
+// parseEntities validates entries with Presidio's checks and messages. Extra
+// keys are ignored so /analyze output can be passed straight in.
 func parseEntities(raw json.RawMessage, field string, requireScore bool) ([]piiEntity, *apiError) {
 	var items []map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &items); err != nil {
@@ -229,7 +222,6 @@ func parseEntities(raw json.RawMessage, field string, requireScore bool) ([]piiE
 	return out, nil
 }
 
-// intField reads a required integer (a JSON number with no fraction).
 func intField(it map[string]json.RawMessage, key string) (int, *apiError) {
 	raw, ok := it[key]
 	if !ok || isJSONNull(raw) {
@@ -246,12 +238,10 @@ func intField(it map[string]json.RawMessage, key string) (int, *apiError) {
 	return n, nil
 }
 
-// resolveConflicts is Presidio's merge_similar_or_contained strategy:
-// sort by (start, end); merge intersecting results of the same type into
-// their union with the higher score; then drop every result contained in
-// another (of results with equal spans the highest score survives, the
-// later one on a tie). Overlapping results of different types both stay:
-// operate then replaces the overlap once (see operate).
+// resolveConflicts is Presidio's merge_similar_or_contained: same-type
+// intersecting results merge into their union, then results contained in
+// another are dropped (equal spans: highest score, later on a tie).
+// Overlapping different types both stay; operate replaces them once.
 func resolveConflicts(in []piiEntity) []piiEntity {
 	if len(in) == 0 {
 		return in
@@ -267,8 +257,8 @@ func resolveConflicts(in []piiEntity) []piiEntity {
 	return removeContained(ents)
 }
 
-// intersects is Presidio's RecognizerResult.intersects: the overlap
-// length, 0 when the spans are disjoint or merely touch.
+// intersects is Presidio's RecognizerResult.intersects: overlap length, 0 if
+// disjoint or touching.
 func intersects(a, b piiEntity) int {
 	if a.end < b.start || b.end < a.start {
 		return 0
@@ -286,8 +276,8 @@ func maxScore(a, b *float64) *float64 {
 	return b
 }
 
-// mergeSameType is Presidio's _merge_same_entity_type_intersections. A
-// merged result takes the position of the last input it absorbed.
+// mergeSameType is Presidio's _merge_same_entity_type_intersections; a merged
+// result takes the position of the last input it absorbed.
 func mergeSameType(ents []piiEntity) []piiEntity {
 	type positioned struct {
 		pos int
@@ -392,10 +382,8 @@ func removeContained(ents []piiEntity) []piiEntity {
 	return out
 }
 
-// mergeSpaceSeparated is Presidio's _merge_entities_with_spaces_between
-// (with the upstream fix that sorts first, so a merge never spans a
-// result lying between the two): same-type neighbours separated only by
-// spaces become one span.
+// mergeSpaceSeparated is Presidio's _merge_entities_with_spaces_between, with
+// the upstream fix of sorting first so a merge never spans a result between.
 func mergeSpaceSeparated(text string, ents []piiEntity) []piiEntity {
 	if len(ents) < 2 {
 		return ents
@@ -407,7 +395,6 @@ func mergeSpaceSeparated(text string, ents []piiEntity) []piiEntity {
 		}
 		return sorted[i].end < sorted[j].end
 	})
-	// Byte positions of every end and start, for the gap check.
 	offs := make([]int, 0, 2*len(sorted))
 	for _, e := range sorted {
 		offs = append(offs, e.start, e.end)
@@ -436,12 +423,10 @@ func onlySpaces(gap string) bool {
 	return gap != "" && strings.Trim(gap, " ") == ""
 }
 
-// operate is Presidio's EngineBase._operate with its TextReplaceBuilder.
-// ents must already be in processing order (end of text first). Each
-// operator sees the full original text of its span; a span overlapping
-// one already replaced is cut at that replacement's start, so overlapping
-// text is replaced once and never left in clear. Item offsets are code
-// points in the output text.
+// operate is Presidio's EngineBase._operate. ents must be in processing order
+// (end of text first). A span overlapping an already replaced one is cut at
+// that replacement's start, so overlapping text is replaced once and never
+// left in clear.
 func operate(text string, ents []piiEntity, ops opSet) (engineResultJSON, *apiError) {
 	textLen := utf8.RuneCountInString(text)
 	for _, e := range ents {
@@ -479,8 +464,7 @@ func operate(text string, ents []piiEntity, ops opSet) (engineResultJSON, *apiEr
 		}
 		cut := min(be, last)
 		if cut < bs {
-			// Cannot happen in processing order (bs <= last); guard the
-			// slice anyway.
+			// Cannot happen in processing order; guard the slice anyway.
 			cut = bs
 		}
 		between := text[cut:last]

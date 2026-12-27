@@ -20,9 +20,8 @@ func postJSON(t *testing.T, h http.Handler, path string, body any) (int, engineR
 	return rec.Code, out, rec.Body.String()
 }
 
-// /analyze output fed straight into /anonymize, then encrypt -> decrypt
-// round-trips through /deanonymize with real randomness, on multibyte
-// text: the gateway flow end to end, offsets in code points throughout.
+// Gateway flow: /analyze output into /anonymize, then an encrypt / decrypt
+// round trip on multibyte text.
 func TestAnalyzeAnonymizeDeanonymizeRoundTrip(t *testing.T) {
 	h := New(realDeps())
 	text := "Grüße von Müller (王小明) 👍🏽: jane@example.com, IBAN DE25 1002 0030 0123 4567 89."
@@ -59,8 +58,7 @@ func TestAnalyzeAnonymizeDeanonymizeRoundTrip(t *testing.T) {
 	}
 }
 
-// Without a salt, hash uses a fresh random salt per entity, as Presidio
-// does: equal values do not hash equal across calls.
+// Without a salt, hash uses a random salt per entity, as Presidio does.
 func TestHashWithoutSaltIsRandomised(t *testing.T) {
 	h := New(Deps{})
 	req := map[string]any{
@@ -75,8 +73,6 @@ func TestHashWithoutSaltIsRandomised(t *testing.T) {
 	}
 }
 
-// Operators configured under Presidio's entity names apply to anonde's
-// names for the same thing.
 func TestOperatorAliasLookup(t *testing.T) {
 	h := New(Deps{})
 	text := "id 46279312581 plz 10115"
@@ -94,7 +90,7 @@ func TestOperatorAliasLookup(t *testing.T) {
 	if out.Text != "id [TAX] plz [PC]" {
 		t.Errorf("alias operators: %s", body)
 	}
-	// Two Presidio postcode keys configured: ambiguous, so DEFAULT.
+	// Two Presidio postcode keys: ambiguous, so DEFAULT.
 	_, out, body = postJSON(t, h, "/anonymize", map[string]any{
 		"text": text, "analyzer_results": results,
 		"anonymizers": map[string]any{
@@ -141,8 +137,7 @@ func TestAnonymizeRejects(t *testing.T) {
 	}
 }
 
-// Overlapping results of different types are both applied, and the text
-// they share is replaced once, so no fragment of either survives.
+// Overlapping results of different types: the shared text is replaced once.
 func TestAnonymizeOverlapLeavesNoFragment(t *testing.T) {
 	h := New(Deps{})
 	text := "Kontakt: Erika Musterfrau-0301234567 Ende"

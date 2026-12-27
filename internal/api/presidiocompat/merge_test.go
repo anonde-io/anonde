@@ -15,10 +15,8 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// A finding that loses a conflict to one that only partly overlaps it is
-// not dropped whole: the part no survivor covers comes back, so merging
-// the engine's findings with the ad-hoc ones never leaves text in the
-// clear that one of them had found.
+// A loser partly overlapped by a winner keeps its uncovered part, so no text
+// is left in the clear.
 func TestAnalyze_PartialOverlapKeepsCoverage(t *testing.T) {
 	t.Run("ad-hoc finding loses", func(t *testing.T) {
 		text := "Kunde Müller: jane@example.com/K-778812"
@@ -63,10 +61,8 @@ func TestAnalyze_PartialOverlapKeepsCoverage(t *testing.T) {
 	})
 }
 
-// mergeFindings, on random findings: every non-white-space byte an input
-// finding covered is covered in the output, outputs never overlap, and
-// each output lies inside an input finding of the same type and
-// recognizer.
+// Random findings: input coverage is preserved, outputs never overlap and
+// each lies inside a same-type input.
 func TestMergeFindings_NeverShrinksCoverage(t *testing.T) {
 	rng := rand.New(rand.NewSource(7))
 	alphabet := []rune("ab ü€\t1")
@@ -164,8 +160,7 @@ func TestAnalyze_RegexTimeBudget(t *testing.T) {
 	}
 }
 
-// textTokens.window finds the token at or after a position by binary
-// search; it must pick the same tokens as a linear scan.
+// window's binary search must pick the same tokens as a linear scan.
 func TestTextTokens_WindowMatchesLinearScan(t *testing.T) {
 	rng := rand.New(rand.NewSource(3))
 	alphabet := []rune("ab é,.-_\n1²")
@@ -178,8 +173,6 @@ func TestTextTokens_WindowMatchesLinearScan(t *testing.T) {
 		toks.build()
 		for start := 0; start <= len(toks.text); start++ {
 			got := toks.window(start, contextPrefixCount)
-			// Linear: the first token ending after start (else the last
-			// token), then the tokens before it, nearest first.
 			var want []int
 			if len(toks.starts) > 0 {
 				idx := len(toks.ends) - 1
@@ -205,10 +198,8 @@ func TestTextTokens_WindowMatchesLinearScan(t *testing.T) {
 	}
 }
 
-// A finding of a type the request did not name can win a conflict in the
-// engine and take a requested finding with it. The handler then asks the
-// engine again for its unresolved findings, so the requested one is
-// returned whole.
+// A finding of an unrequested type can win a conflict and take a requested
+// one with it; the handler re-asks the engine so the requested one survives.
 func TestAnalyze_UnrequestedWinnerDoesNotHideRequestedFinding(t *testing.T) {
 	text := "Follow #Jane Doe on Instagram"
 	engine := &fakeAnalyzer{results: func(text string) []analyzer.RecognizerResult {
@@ -227,7 +218,7 @@ func TestAnalyze_UnrequestedWinnerDoesNotHideRequestedFinding(t *testing.T) {
 		t.Errorf("engine calls %+v, want one resolved, then one unresolved", engine.cfgs)
 	}
 
-	// Nothing dropped: one call, with the engine's own conflict resolution.
+	// Nothing dropped: one call.
 	engine.cfgs = nil
 	analyzeOK(t, h, map[string]any{"text": text, "language": "de", "entities": []string{"PERSON", "ORGANIZATION"}})
 	if n := len(engine.cfgs); n != 1 || !engine.cfgs[0].RemoveConflicts {
@@ -235,7 +226,6 @@ func TestAnalyze_UnrequestedWinnerDoesNotHideRequestedFinding(t *testing.T) {
 	}
 }
 
-// The same scenario with the live engine.
 func TestAnalyze_UnrequestedWinnerDoesNotHideRequestedFinding_RealEngine(t *testing.T) {
 	text := "Follow #Jane Doe on Instagram"
 	out := analyzeOK(t, New(realDeps()), map[string]any{"text": text, "language": "de", "entities": []string{"PERSON"}})
@@ -263,9 +253,8 @@ func TestMergeFindings_ChecksTheBudget(t *testing.T) {
 	}
 }
 
-// The budget is shared by every regex call of a request: many cheap calls
-// (a pattern that matches empty everywhere, an allow-list regex run once
-// per finding) stop as surely as one long scan.
+// The budget is shared by all regex calls of a request: many cheap calls
+// stop as surely as one long scan.
 func TestAnalyze_BudgetBoundsManyRegexCalls(t *testing.T) {
 	empty := `(?:` + strings.Repeat("a?", 100) + `){5}`
 	text := strings.Repeat("x", 3000)
