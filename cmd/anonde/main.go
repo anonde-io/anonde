@@ -51,9 +51,7 @@ func main() {
 	// Applied to the engine's registry, so it holds for every ANALYZER_BACKEND.
 	customRecognizers := applyRecognizersConfigFromEnv(analyzerEngine)
 
-	// Zero-width / full-width text normalization, on unless
-	// ANONDE_TEXT_NORMALIZATION turns it off. Applies to every surface
-	// that analyzes text: the native API, /presidio/ and the PDF path.
+	// Text normalization covers every surface; ANONDE_TEXT_NORMALIZATION=off disables it.
 	textNormalization := textNormalizationFromEnv()
 
 	vaultTTL := durationFromEnv("ANONDE_VAULT_TTL", 0)
@@ -115,10 +113,8 @@ func main() {
 
 	// ANONDE_MAX_CONCURRENT_REQUESTS gates total in-flight HTTP work.
 	// Unset / 0 / negative = unlimited (current behaviour). Recommended
-	// values: patterns-only ~8×vCPU, NER ~1.5×GLINER_POOL_SIZE. A request
-	// holds many times its body in memory, so the cap and MAX_CONTENT_BYTES
-	// together must fit the host's RAM: see concurrencyPeakMiB and
-	// docs/DEPLOYMENT.md "HTTP concurrency budget".
+	// values: patterns-only ~8×vCPU, NER ~1.5×GLINER_POOL_SIZE. The cap and
+	// MAX_CONTENT_BYTES must fit RAM: docs/DEPLOYMENT.md "HTTP concurrency budget".
 	concurrencyCap := concurrencyCapFromEnv()
 	log.Print(concurrencyBudgetLine(maxBytes, concurrencyCap, storeIsBbolt(storeName)))
 
@@ -293,8 +289,7 @@ func newService(engine *analyzer.AnalyzerEngine, vault core.Vault, anonStore cor
 }
 
 // gaugesConfig adapts the vault, store and registry to the scrape-time
-// gauges, keeping metrics free of core and store imports. custom is the
-// set of recognizers the config file added.
+// gauges. custom is the set of recognizers the config file added.
 func gaugesConfig(vault core.Vault, anonStore core.Store, engine *analyzer.AnalyzerEngine, custom map[string]bool, backend string) metrics.GaugesConfig {
 	return metrics.GaugesConfig{
 		Vault: func() metrics.Stats {
@@ -348,14 +343,12 @@ func supportedEntityTypes(engine *analyzer.AnalyzerEngine) []string {
 	return out
 }
 
-// textNormalizationEnv turns the analyzer's zero-width / full-width text
-// normalization off server-wide when set to off, 0 or false.
+// textNormalizationEnv turns text normalization off when set to off, 0 or false.
 const textNormalizationEnv = "ANONDE_TEXT_NORMALIZATION"
 
-// textNormalizationFromEnv reports whether text normalization is on: yes
-// unless textNormalizationEnv says off (off|0|false|no). An unrecognised
-// value is logged and keeps it on, the safe side for a redaction tool.
-// Turning it off is logged, since it lets obfuscated identifiers through.
+// textNormalizationFromEnv reports whether normalization is on. An
+// unrecognised value is logged and keeps it on; turning it off is logged,
+// since it lets obfuscated identifiers through.
 func textNormalizationFromEnv() bool {
 	on := boolFromEnv(textNormalizationEnv, true)
 	if !on {
@@ -365,9 +358,8 @@ func textNormalizationFromEnv() bool {
 	return on
 }
 
-// pdfAnalysisConfig is the boot-time analyzer config of the PDF endpoint:
-// the server's default threshold and normalization setting, conflicts
-// resolved. Per-request PDF options are merged on top (core.RedactOptions).
+// pdfAnalysisConfig is the PDF endpoint's boot-time analyzer config;
+// per-request options merge on top.
 func pdfAnalysisConfig(textNormalization bool) analyzer.AnalysisConfig {
 	return analyzer.AnalysisConfig{
 		ScoreThreshold:           core.DefaultScoreThreshold,
@@ -376,9 +368,7 @@ func pdfAnalysisConfig(textNormalization bool) analyzer.AnalysisConfig {
 	}
 }
 
-// compatDepsFor is presidioCompatDeps plus the server's text
-// normalization setting, so ANONDE_TEXT_NORMALIZATION covers /presidio/
-// as it covers the native API.
+// compatDepsFor is presidioCompatDeps plus the text normalization setting.
 func compatDepsFor(engine *analyzer.AnalyzerEngine, recorder metrics.Recorder, backend string, textNormalization bool) presidiocompat.Deps {
 	d := presidioCompatDeps(engine, recorder, backend)
 	d.DisableTextNormalization = !textNormalization
@@ -392,20 +382,15 @@ func mountPresidioCompat(httpAPI *api.HTTPServer, d presidiocompat.Deps) {
 	log.Printf("presidio-compatible REST enabled at /presidio/ (stateless: no vault or store writes, no tokens)")
 }
 
-// presidioCompatDeps wires the Presidio-compatible surface (/presidio/)
-// to the engine this server booted, so compat requests see the same
-// recognizers and NER backend as the native API, and record on the same
-// metrics Recorder. The surface is stateless: it gets the analyzer,
-// never the vault or the store.
+// presidioCompatDeps wires /presidio/ to the booted engine and recorder.
+// The surface is stateless: it never gets the vault or the store.
 func presidioCompatDeps(engine *analyzer.AnalyzerEngine, recorder metrics.Recorder, backend string) presidiocompat.Deps {
 	return presidiocompat.Deps{
 		Analyzer: engine,
-		// A closure, not engine.Registry.All, so a registry swapped in
-		// after this call is still the one read at request time.
+		// Closure so a registry swapped in later is the one read per request.
 		Recognizers:           func() []analyzer.EntityRecognizer { return engine.Registry.All() },
 		DefaultScoreThreshold: core.DefaultScoreThreshold,
-		// Run NER when the backend has it, like the native API's
-		// disable_ner default.
+		// NER stays on when the backend has it, like the native API.
 		DisableNER:      false,
 		Logger:          slog.Default(),
 		Metrics:         recorder,
@@ -733,9 +718,7 @@ func storeIsBbolt(label string) bool {
 }
 
 // concurrencyBudgetLine is the boot log line on the HTTP layer's memory
-// budget for the body cap maxBytes (0: none), the concurrency cap (< 1:
-// none) and whether the store is bbolt. Without a body cap nothing bounds
-// one request, so no figure is given.
+// budget. Without a body cap nothing bounds one request, so no figure is given.
 func concurrencyBudgetLine(maxBytes int64, cap int, bbolt bool) string {
 	const see = `; see docs/DEPLOYMENT.md "HTTP concurrency budget"`
 	if maxBytes <= 0 {
@@ -761,11 +744,10 @@ func concurrencyBudgetLine(maxBytes int64, cap int, bbolt bool) string {
 		body, scale(concurrencyPeakMiB(maxBytes, 1)), scale(20*body), store)
 }
 
-// concurrencyPeakMiB is the worst-case in-flight memory of the HTTP layer,
-// in MiB, for cap concurrent requests whose bodies reach maxBytes:
-// 64 MiB + body MiB × (40 + 20 × (cap − 1)). The formula was measured on the
-// 0.2.0 images with PII-dense input (deploy/helm/anonde/README.md "Sizing");
-// the bbolt store adds about half again, and NER model instances come on top.
+// concurrencyPeakMiB is the worst-case in-flight HTTP memory in MiB:
+// 64 + body MiB × (40 + 20 × (cap − 1)), measured on 0.2.0 images with
+// PII-dense input (deploy/helm/anonde/README.md "Sizing"). bbolt adds about
+// half again; NER model instances come on top.
 func concurrencyPeakMiB(maxBytes int64, cap int) int64 {
 	if cap < 1 {
 		cap = 1
@@ -860,10 +842,8 @@ func listenAddr() string {
 //     `gliner-flat`). Unset / 0 / 1 → single recognizer
 //     (current behaviour, no change).
 //
-// Memory cost is the binding constraint: about 900 MiB per instance of
-// the FP32 BASE model the NER image ships (measured on 0.2.0; see
-// docs/DEPLOYMENT.md and the Helm chart's values.yaml). Size pools
-// against your VM's RAM, not your CPU count.
+// Memory binds: about 900 MiB per FP32 BASE instance (docs/DEPLOYMENT.md).
+// Size pools against RAM, not CPU count.
 //
 // ONNX Runtime session tuning (all GLiNER backends):
 //
@@ -1105,9 +1085,7 @@ func glinerLabelSetFromEnv() ([]string, map[string]string) {
 // saturated text this is invisible, but on lower-confidence multilingual
 // legal / clinical corpora it pushes a band of true spans below the
 // 0.40 threshold and leaks PII. Memory-constrained deployments that
-// need a smaller model (the INT8 ONNX file is a fraction of the FP32 one)
-// can opt back into INT8 with GLINER_QUANT=int8 and accept the recall
-// cost.
+// need a smaller model can opt into INT8 with GLINER_QUANT=int8.
 // See bench/probes/fp32_vs_int8/REPORT.md.
 func glinerOnnxFileFromEnv(modelName string) string {
 	// Explicit path wins outright.
@@ -1125,11 +1103,7 @@ func glinerOnnxFileFromEnv(modelName string) string {
 	quant := strings.ToLower(strings.TrimSpace(os.Getenv("GLINER_QUANT")))
 	switch quant {
 	case "", "fp32", "float32", "full":
-		// FP32 is the production default: the matrix proved INT8
-		// uniformly depresses recall vs full precision (Σ ALL leak
-		// 20.7% FP32 vs 26.6% INT8 across 30 corpora × 5 languages).
-		// The FP32 file makes the image larger; small price for a
-		// 6pp better leak rate.
+		// FP32 default: INT8 leaks ~6pp more PII (bench, 30 corpora).
 		return "onnx/model.onnx"
 	case "int8", "quint8", "quantized":
 		// Opt-in for memory-constrained deployments: the INT8 build
