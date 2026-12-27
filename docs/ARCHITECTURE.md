@@ -47,7 +47,7 @@ anonde/
 
 Why: pattern recognizers like `DEAnomalyRecognizer` produce fixed scores (0.85); GLiNER produces sigmoid floats (0.4–0.85). Without this rule, patterns always won and the NER's contextual judgement was wasted.
 
-For structured types (IBAN, PHONE_NUMBER, DATE_TIME, EMAIL_ADDRESS, …) the score-only rule still applies; regex+checksum precision matters more than NER context there. One exception: a CRYPTO match inside a wider URL or SECRET span never replaces it, so the rest of the URL or secret stays redacted.
+For structured types (IBAN, PHONE_NUMBER, DATE_TIME, EMAIL_ADDRESS, …) the score-only rule still applies; regex+checksum precision matters more than NER context there. One exception: a CRYPTO match inside a wider URL or SECRET span always wins, and the rest of that span is added back as findings of its own type, so nothing leaks and a URL left as is still hides the address.
 
 See [`analyzer/result.go`](../analyzer/result.go), `shouldReplace`.
 

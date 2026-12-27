@@ -205,20 +205,50 @@ func RemoveConflictsWithCallback(results []RecognizerResult, cb func(winner, los
 	}
 	SortResults(results)
 	kept := []RecognizerResult{results[0]}
+	var outers []RecognizerResult
 	for _, r := range results[1:] {
 		last := kept[len(kept)-1]
 		if !r.Overlaps(last) {
 			kept = append(kept, r)
 			continue
 		}
+		winner, loser := last, r
 		if shouldReplace(last, r) {
-			if cb != nil {
-				cb(r, last)
-			}
+			winner, loser = r, last
 			kept[len(kept)-1] = r
-		} else if cb != nil {
-			cb(last, r)
 		}
+		if cb != nil {
+			cb(winner, loser)
+		}
+		if isCryptoInside(winner, loser) {
+			outers = append(outers, loser)
+		}
+	}
+	return addRemainders(kept, outers)
+}
+
+// addRemainders adds back the parts of each outer span that no kept finding
+// covers, as findings of the outer span's type.
+func addRemainders(kept, outers []RecognizerResult) []RecognizerResult {
+	for _, o := range outers {
+		var add []RecognizerResult
+		piece := func(start, end int) {
+			if start < end {
+				p := o
+				p.Start, p.End = start, end
+				add = append(add, p)
+			}
+		}
+		pos := o.Start
+		for _, k := range kept {
+			if k.End > pos && k.Start < o.End {
+				piece(pos, k.Start)
+				pos = k.End
+			}
+		}
+		piece(pos, o.End)
+		kept = append(kept, add...)
+		SortResults(kept)
 	}
 	return kept
 }
@@ -264,13 +294,13 @@ func shouldReplace(kept, candidate RecognizerResult) bool {
 		return true
 	}
 
-	// A wallet address must not evict the URL or SECRET around it, or the
-	// rest of that span leaks.
+	// A wallet address inside a URL or SECRET wins, and RemoveConflicts adds
+	// back the rest of the outer span, so a mark-only URL still redacts it.
 	if isCryptoInside(candidate, kept) {
-		return false
+		return true
 	}
 	if isCryptoInside(kept, candidate) {
-		return true
+		return false
 	}
 
 	// Both findings target the same entity type AND it's a type where
