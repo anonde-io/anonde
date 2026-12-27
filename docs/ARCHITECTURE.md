@@ -64,11 +64,12 @@ When two findings overlap, `RemoveConflicts` decides which one labels the shared
 
 Why: pattern recognizers like `DEAnomalyRecognizer` produce fixed scores (0.85); GLiNER produces sigmoid floats (0.4–0.85). Without this rule, patterns always won and the NER's contextual judgement was wasted.
 
-For structured types (IBAN, PHONE_NUMBER, DATE_TIME, EMAIL_ADDRESS, …) the score-only rule still applies; regex+checksum precision matters more than NER context there. Three exceptions keep the NER preference from costing precision or coverage:
+For structured types (IBAN, PHONE_NUMBER, DATE_TIME, EMAIL_ADDRESS, …) the score-only rule still applies; regex+checksum precision matters more than NER context there. Four exceptions keep the NER preference from costing precision or coverage:
 
 - A finding from a recognizer that drops a candidate whose checksum or validator fails (the national IDs with a check digit such as `DE_STEUER_ID`, `UK_NHS` or `AU_TFN`; the list is `validatedStructuredRecognizers`) beats an NER span of an NER-preferred type that it fully contains. The IBAN and credit card recognizers are not on the list, because they still report a candidate that fails its check.
 - A postal code, street or address finding beats an NER span inside it, so `43566 Bochum` is not cut down to `Bochum`.
 - `UUID` and `GEO_COORDINATES` findings never displace another finding, whatever the score threshold.
+- A `CRYPTO` match inside a wider `URL` or `SECRET` span wins, so the address keeps its label; the rest of that span comes back as findings of its own type (below).
 
 **Coverage never shrinks.** Losing a conflict decides the label, not whether the text is redacted: every stretch of a loser that no kept finding covers comes back as a finding of its own, with the loser's type, score and recognizer. Where several losers cover a stretch, the strongest takes it (higher score, then longer span, validated-structured, entity type, recognizer name), and consecutive stretches of one loser are joined. A `UUID` or `GEO_COORDINATES` finding always ranks last here, and a kept one does not count as coverage, so it only keeps bytes that no other finding covers. The output covers exactly the bytes the input findings covered, and no two output findings overlap.
 

@@ -241,6 +241,10 @@ covered by a finding:
   recognizers are recorded as entity type `CUSTOM`, recognizer
   `PresidioAdHocRecognizer`, so a request cannot create new label
   values.
+- **Nano (XNO) wallet addresses are detected as `CRYPTO`.** The crypto
+  recognizer matches `nano_` addresses (and the legacy `xrb_` prefix). A
+  match with a valid Blake2b-40 checksum scores 1.0; one with a bad
+  checksum is still redacted, at 0.85.
 
 ### Changed
 
@@ -300,6 +304,12 @@ covered by a finding:
   term's last letter stayed in clear. The context-word window around a
   finding was misaligned in such text, so a context word next to the
   finding could be missed.
+- **A wallet address inside a URL or secret no longer exposes the rest of
+  it.** The higher-scoring `CRYPTO` match replaced the wider `URL` or
+  `SECRET` span, so only the address was redacted. The rest of that span
+  is now redacted too, as its own `URL` or `SECRET` findings, so a URL
+  left as is still hides the address. Affects Bitcoin, Ethereum and Nano
+  addresses.
 - **E-mail addresses with non-ASCII letters are redacted whole.** For
   `aurélien@…` the finding started after the accented letter, so `auré`
   stayed in clear, and an address with a non-ASCII domain label

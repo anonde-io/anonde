@@ -751,3 +751,45 @@ func TestEngineNormalization_PanicOnNormalizedTextKeepsSourceFindings(t *testing
 		}
 	}
 }
+
+// TestAnalyze_ShadowPassClampsRecognizerSpans: a recognizer span past either
+// end of the text must not crash the pass over the un-normalized text.
+func TestAnalyze_ShadowPassClampsRecognizerSpans(t *testing.T) {
+	text := "a\u200Bb SECRET"
+	for _, span := range [][2]int{{5, 500}, {-1, 4}} {
+		for _, removeConflicts := range []bool{false, true} {
+			reg := NewRecognizerRegistry()
+			reg.Add(&stubRecognizer{name: "Stub", entities: []string{"SECRET"}, languages: []string{"en"},
+				results: []RecognizerResult{{Start: span[0], End: span[1], EntityType: "SECRET", Score: 0.9}}})
+			res, err := NewAnalyzerEngine(reg).Analyze(context.Background(), text,
+				AnalysisConfig{Language: "en", RemoveConflicts: removeConflicts})
+			if err != nil {
+				t.Fatalf("span %v: %v", span, err)
+			}
+			for _, r := range res {
+				if r.Start < 0 || r.End > len(text) || r.Start >= r.End {
+					t.Errorf("span %v, RemoveConflicts=%v: invalid result [%d,%d)", span, removeConflicts, r.Start, r.End)
+				}
+			}
+		}
+	}
+}
+
+// TestAnalyze_ShadowPassKeepsAllowListedNER: an NER finding whose normalized
+// text is allowed stays dropped although its raw text holds a zero-width space.
+func TestAnalyze_ShadowPassKeepsAllowListedNER(t *testing.T) {
+	text := "Gabriele K\u200Boch"
+	for _, removeConflicts := range []bool{false, true} {
+		reg := NewRecognizerRegistry()
+		reg.Add(&stubRecognizer{name: "NERRecognizer", entities: []string{"PERSON"}, languages: []string{"en"},
+			results: []RecognizerResult{{Start: 0, End: len("Gabriele Koch"), EntityType: "PERSON", Score: 0.9}}})
+		res, err := NewAnalyzerEngine(reg).Analyze(context.Background(), text,
+			AnalysisConfig{Language: "en", AllowList: []string{"gabriele koch"}, RemoveConflicts: removeConflicts})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res) != 0 {
+			t.Errorf("RemoveConflicts=%v: allow-listed name reported: %+v", removeConflicts, res)
+		}
+	}
+}

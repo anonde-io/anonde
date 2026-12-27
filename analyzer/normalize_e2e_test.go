@@ -318,8 +318,12 @@ func TestNormalizeE2E_AllowAndDenyListsAreNormalized(t *testing.T) {
 		AllowList: []string{normFullWidth(normTestEmail)},
 		DenyList:  []string{"projektab"},
 	})
-	if normHasEntity(res, "EMAIL_ADDRESS") {
-		t.Errorf("allow-listed e-mail still reported: %s", normDescribe(text, res))
+	start := strings.Index(text, "jane")
+	end := strings.Index(text, " about")
+	for _, r := range res {
+		if r.Start < end && r.End > start {
+			t.Errorf("finding inside the allow-listed e-mail: %s", normDescribe(text, res))
+		}
 	}
 	var deny *analyzer.RecognizerResult
 	for i, r := range res {
@@ -332,6 +336,20 @@ func TestNormalizeE2E_AllowAndDenyListsAreNormalized(t *testing.T) {
 	}
 	if got, want := text[deny.Start:deny.End], "Projekt\uFF21\uFF22"; got != want {
 		t.Errorf("DENY_LIST span %q, want %q", got, want)
+	}
+}
+
+// TestNormalizeE2E_AllowListSurvivesRawPass: the pass over the raw text must
+// not report part of a value allowed after normalization.
+func TestNormalizeE2E_AllowListSurvivesRawPass(t *testing.T) {
+	text := "Contact: ja\u200Bne.roe@example.com"
+	for _, removeConflicts := range []bool{false, true} {
+		res := normProbe(t, text, analyzer.AnalysisConfig{AllowList: []string{normTestEmail}, RemoveConflicts: removeConflicts})
+		for _, r := range res {
+			if r.End > strings.Index(text, "ja") {
+				t.Errorf("RemoveConflicts=%v: finding inside the allow-listed e-mail: %s", removeConflicts, normDescribe(text, res))
+			}
+		}
 	}
 }
 

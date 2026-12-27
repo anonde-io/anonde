@@ -521,7 +521,7 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 	conflictCB := func(winner, loser RecognizerResult) {
 		rec.ConflictResolved(conflictKind(winner), conflictKind(loser))
 	}
-	all = refineFindings(text, all, candidates, cfg, denyList, allowList, allowSet, conflictCB)
+	all, allowedHits := refineFindings(text, all, candidates, cfg, denyList, allowList, allowSet, nil, conflictCB)
 
 	// 9a. Normalized text -> cleanText.
 	all = norm.findingsToSource(all)
@@ -530,10 +530,11 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 	// cleanText, go through steps 5 to 8 (raw lists, no metrics) and what they
 	// cover that the result lacks is added back, so normalization can only add
 	// coverage. NER joins so a pattern matching only after normalization
-	// cannot evict an NER span unrestored.
+	// cannot evict an NER span unrestored. Findings inside a value the main
+	// pass allowed are dropped, so a raw surface cannot bring it back.
 	if norm.changed {
-		srcAll = append(srcAll, norm.findingsToSource(nerAll)...)
-		shadow := refineFindings(cleanText, srcAll, candidates, cfg, cfg.DenyList, allow.raw, allow.rawSet, nil)
+		srcAll = append(clampSpans(cleanText, srcAll), norm.findingsToSource(nerAll)...)
+		shadow, _ := refineFindings(cleanText, srcAll, candidates, cfg, cfg.DenyList, allow.raw, allow.rawSet, norm.findingsToSource(allowedHits), nil)
 		all = backfillFindings(cleanText, all, shadow, cfg.RemoveConflicts)
 	}
 
@@ -551,8 +552,10 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 	return all, nil
 }
 
-// refineFindings applies pipeline steps 5 to 8 to findings on text.
-func refineFindings(text string, all []RecognizerResult, candidates []EntityRecognizer, cfg AnalysisConfig, denyList, allowList []string, allowSet map[string]struct{}, conflictCB func(winner, loser RecognizerResult)) []RecognizerResult {
+// refineFindings applies pipeline steps 5 to 8 to findings on text. Findings
+// inside a span of allowedSpans are dropped with the allow-listed ones, which
+// it also returns.
+func refineFindings(text string, all []RecognizerResult, candidates []EntityRecognizer, cfg AnalysisConfig, denyList, allowList []string, allowSet map[string]struct{}, allowedSpans []RecognizerResult, conflictCB func(winner, loser RecognizerResult)) (kept, allowed []RecognizerResult) {
 	// 5. Context-keyword score enhancement.
 	if !cfg.DisableContextEnhancement && len(all) > 0 {
 		ctxCfg := cfg.ContextEnhancement
@@ -565,8 +568,8 @@ func refineFindings(text string, all []RecognizerResult, candidates []EntityReco
 
 	// 6. AllowList, then DenyList. The deny scan skips terms that are also
 	// allowed, so a term on both lists is not redacted.
-	if len(allowSet) > 0 && len(all) > 0 {
-		all = applyAllowList(text, all, allowSet)
+	if (len(allowSet) > 0 || len(allowedSpans) > 0) && len(all) > 0 {
+		all, allowed = applyAllowList(text, all, allowSet, allowedSpans)
 	}
 	if len(denyList) > 0 {
 		all = append(all, scanDenyList(text, denyList, allowList)...)
@@ -590,7 +593,7 @@ func refineFindings(text string, all []RecognizerResult, candidates []EntityReco
 	} else {
 		SortResults(all)
 	}
-	return all
+	return all, allowed
 }
 
 // analyzeRecovering runs r on text and turns a panic into an error.
@@ -793,11 +796,11 @@ func normalizeAllowList(allow []string) map[string]struct{} {
 }
 
 // applyAllowList drops findings whose matched substring (trimmed,
-// case-insensitive) is allowed, and every finding inside one of those: the
-// text is declared safe, so a phone number inside an allowed IBAN is too.
-func applyAllowList(text string, results []RecognizerResult, allowed map[string]struct{}) []RecognizerResult {
+// case-insensitive) is allowed, and every finding inside one of those or of
+// also: the text is declared safe, so a phone number inside an allowed IBAN is
+// too. It returns the kept and the allowed findings.
+func applyAllowList(text string, results []RecognizerResult, allowed map[string]struct{}, also []RecognizerResult) (kept, safe []RecognizerResult) {
 	valid := results[:0]
-	var safe []RecognizerResult
 	for _, r := range results {
 		if r.Start < 0 || r.End > len(text) || r.Start > r.End {
 			continue
@@ -807,11 +810,11 @@ func applyAllowList(text string, results []RecognizerResult, allowed map[string]
 			safe = append(safe, r)
 		}
 	}
-	out := valid[:0]
+	kept = valid[:0]
 	for _, r := range valid {
-		if !slices.ContainsFunc(safe, r.ContainedIn) {
-			out = append(out, r)
+		if !slices.ContainsFunc(safe, r.ContainedIn) && !slices.ContainsFunc(also, r.ContainedIn) {
+			kept = append(kept, r)
 		}
 	}
-	return out
+	return kept, safe
 }
