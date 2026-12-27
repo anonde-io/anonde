@@ -8,12 +8,6 @@ import (
 	"testing"
 )
 
-// These tests pin only what holds for any implementation of the compat
-// surface, so filling in a route never changes their expectations. The
-// skeleton's 501 answers are covered by TestNew_ErrorsUsePresidioShape
-// (every 501 must carry Presidio's error body), not by a 501 assertion.
-
-// presidioRoutes is the Presidio REST surface, relative to the mount.
 var presidioRoutes = []struct{ method, path string }{
 	{http.MethodPost, "/analyze"},
 	{http.MethodGet, "/recognizers"},
@@ -25,8 +19,7 @@ var presidioRoutes = []struct{ method, path string }{
 	{http.MethodGet, "/deanonymizers"},
 }
 
-// serve runs one request against h and fails the test if h panics: there
-// is no recover middleware at this level.
+// serve fails the test if h panics; no recover middleware at this level.
 func serve(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
@@ -43,8 +36,6 @@ func serve(t *testing.T, h http.Handler, method, path, body string) *httptest.Re
 	return rec
 }
 
-// TestNew_ServesEveryPresidioRoute checks each Presidio route is routed
-// (not 404 / 405), whatever it answers.
 func TestNew_ServesEveryPresidioRoute(t *testing.T) {
 	h := New(Deps{})
 	for _, c := range presidioRoutes {
@@ -55,8 +46,6 @@ func TestNew_ServesEveryPresidioRoute(t *testing.T) {
 	}
 }
 
-// TestNew_ZeroDepsNeverPanics: every optional Deps field may be left
-// unset, and a nil Analyzer must not crash a handler.
 func TestNew_ZeroDepsNeverPanics(t *testing.T) {
 	h := New(Deps{})
 	for _, c := range presidioRoutes {
@@ -66,9 +55,7 @@ func TestNew_ZeroDepsNeverPanics(t *testing.T) {
 	}
 }
 
-// TestNew_NilAnalyzerNeverReportsClean: with no analyzer wired, /analyze
-// must answer an error. A 2xx with no findings would tell the caller the
-// text is clean when nothing looked at it.
+// A 2xx with no findings would claim the text is clean when nothing looked at it.
 func TestNew_NilAnalyzerNeverReportsClean(t *testing.T) {
 	h := New(Deps{})
 	rec := serve(t, h, http.MethodPost, "/analyze", `{"text":"mail jane@example.com","language":"en"}`)
@@ -77,8 +64,6 @@ func TestNew_NilAnalyzerNeverReportsClean(t *testing.T) {
 	}
 }
 
-// TestNew_ErrorsUsePresidioShape: any error answer from a Presidio route
-// is JSON shaped like Presidio's, {"error": "<message>"}.
 func TestNew_ErrorsUsePresidioShape(t *testing.T) {
 	h := New(Deps{})
 	for _, c := range presidioRoutes {
