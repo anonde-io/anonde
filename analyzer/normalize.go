@@ -337,6 +337,20 @@ func (nt *normalizedText) findingsToSource(findings []RecognizerResult) []Recogn
 	return out
 }
 
+// clampSpans clamps each End to src and drops the spans that still do not
+// fit, so a recognizer's span is never sliced out of range.
+func clampSpans(src string, findings []RecognizerResult) []RecognizerResult {
+	out := findings[:0]
+	for _, r := range findings {
+		r.End = min(r.End, len(src))
+		if r.Start < 0 || r.Start >= r.End {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
 // backfillFindings adds to kept whatever the shadow findings cover and kept
 // does not (both in cleanText offsets). With resolved, the result must stay
 // overlap-free, so each shadow finding adds only its stretches outside every
