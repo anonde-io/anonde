@@ -14,12 +14,9 @@ import (
 	"github.com/anonde-io/anonde/analyzer/recognizers"
 )
 
-// Lower-casing can change a rune's UTF-8 length: "ẞ" (3 bytes) becomes "ß"
-// (2), "İ" (2) becomes "i" (1). A recognizer that lower-cases the whole text
-// and slices the copy with offsets from the original reads the wrong
-// bytes, and panics once the offsets run past the shorter copy. The engine
-// turns the panic into a tolerated error, so the recognizer silently finds
-// nothing in any document with such a rune.
+// Lower-casing can change a rune's UTF-8 length ("ẞ" -> "ß", "İ" -> "i").
+// Slicing a lower-cased copy with original offsets reads the wrong bytes or
+// panics, silently disabling the recognizer for that document.
 
 func casemapRun(t *testing.T, rec analyzer.EntityRecognizer, text, lang string) (out []analyzer.RecognizerResult) {
 	t.Helper()
@@ -55,8 +52,7 @@ func TestCaseMap_RecognizersKeepOriginalOffsets(t *testing.T) {
 		text string
 		want []string // surfaces, sorted
 	}{
-		// us_bank.go: a review repro panicked
-		// ("slice bounds out of range [:30] with length 28").
+		// us_bank.go: used to panic with slice bounds out of range.
 		{"us bank, Turkish label without a keyword", recognizers.NewUSBankRecognizer(), "en",
 			"KİMLİK NUMARASI: 12345678950", nil},
 		{"us bank, dotted I before, digits at the end", recognizers.NewUSBankRecognizer(), "en",
@@ -87,10 +83,8 @@ func TestCaseMap_RecognizersKeepOriginalOffsets(t *testing.T) {
 	}
 }
 
-// The window-edge cases above put the trigger where the original window
-// (60 bytes before a PLZ, 40 before a year) still reaches it but a window
-// read from the lower-cased copy, K bytes shorter, does not: W-K < gap <= W.
-// Pin that, so the cases keep testing the edge if a window size changes.
+// The window-edge cases above need W-K < gap <= W; pin that so they keep
+// testing the edge if a window size changes.
 func TestCaseMap_WindowEdgeFixtures(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -108,10 +102,8 @@ func TestCaseMap_WindowEdgeFixtures(t *testing.T) {
 	}
 }
 
-// EmailRecognizer: the local part and the domain may hold non-ASCII letters
-// (RFC 6531, internationalised e-mail). The span must start at the first
-// letter of the local part; it used to start after the last non-ASCII
-// letter, so "auré" of "aurélien.rime@…" stayed in clear text.
+// EmailRecognizer: the span starts at the first letter of the local part,
+// not after the last non-ASCII letter ("aurélien.rime@…", RFC 6531).
 func TestEmailRecognizer_NonASCIILocalPart(t *testing.T) {
 	t.Parallel()
 	rec := recognizers.NewEmailRecognizer()
@@ -126,8 +118,7 @@ func TestEmailRecognizer_NonASCIILocalPart(t *testing.T) {
 		{"İSMAİL.YILMAZ@ÖRNEK.COM.TR", []string{"İSMAİL.YILMAZ@ÖRNEK.COM.TR"}},
 		{"françois-xavier+news@société.fr", []string{"françois-xavier+news@société.fr"}},
 		{"decomposed: aure\u0301lien@example.com", []string{"aure\u0301lien@example.com"}},
-		// ASCII input keeps the old spans: punctuation before the first
-		// letter or digit of the local part is not part of the address.
+		// Punctuation before the first letter or digit is not part of the address.
 		{"contact me at foo@bar.com please", []string{"foo@bar.com"}},
 		{"-- jan.doe@example.co.uk --", []string{"jan.doe@example.co.uk"}},
 		{"mailto:-.jan@example.com", []string{"jan@example.com"}},
@@ -142,10 +133,8 @@ func TestEmailRecognizer_NonASCIILocalPart(t *testing.T) {
 	}
 }
 
-// On ASCII text the pattern finds exactly what the old ASCII-only pattern
-// found, compared match for match on random strings built from address
-// fragments and separators, glued addresses ("a@b.de.c@d.de") and ".."
-// runs included.
+// On ASCII text the recognizer finds exactly what the ASCII-only pattern
+// finds, on random address fragments.
 func TestEmailRecognizer_ASCIIUnchanged(t *testing.T) {
 	t.Parallel()
 	oldRE := regexp.MustCompile(`(?i)\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b`)
@@ -177,10 +166,8 @@ func TestEmailRecognizer_ASCIIUnchanged(t *testing.T) {
 	}
 }
 
-// Every match of the old pattern is covered by one span: the recognizer
-// only ever adds characters. Random strings put ASCII fragments, non-ASCII
-// letters and marks, and ".." runs around one to three "@", so one address
-// can end where the next one's local part starts ("é@x.com@y.com").
+// Every ASCII-pattern match is covered by one span: the recognizer only adds
+// characters ("é@x.com@y.com").
 func TestEmailRecognizer_NeverNarrowerThanASCII(t *testing.T) {
 	t.Parallel()
 	oldRE := regexp.MustCompile(`(?i)\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b`)
@@ -220,10 +207,8 @@ func TestEmailRecognizer_NeverNarrowerThanASCII(t *testing.T) {
 	}
 }
 
-// ai4privacy joins tokens with "...". A non-ASCII letter in a local part
-// must not let the match run back over the tokens in front: a local part
-// has no "..", and running back would overlap the date or phone number
-// before it ("…septiembre 1979...Femenino...Profesora...idália57@…").
+// A local part has no "..": a non-ASCII letter must not let the match run
+// back over "..."-joined tokens ("1979...Femenino...idália57@…").
 func TestEmailRecognizer_DotRunsBoundTheLocalPart(t *testing.T) {
 	t.Parallel()
 	rec := recognizers.NewEmailRecognizer()
@@ -246,10 +231,8 @@ func TestEmailRecognizer_DotRunsBoundTheLocalPart(t *testing.T) {
 	}
 }
 
-// Two addresses glued together: the first address may end where the old
-// pattern starts the local part of the second. Both readings are kept, so
-// nothing the old pattern covered is lost ("@web.de" stayed in clear text
-// when one regex had to choose).
+// Two glued addresses: both readings are kept, so nothing the ASCII pattern
+// covered is lost.
 func TestEmailRecognizer_GluedAddressesKeepTheOldSpans(t *testing.T) {
 	t.Parallel()
 	rec := recognizers.NewEmailRecognizer()
@@ -265,9 +248,8 @@ func TestEmailRecognizer_GluedAddressesKeepTheOldSpans(t *testing.T) {
 	}
 }
 
-// In scripts written without spaces between words, the letters in front of
-// an address are the sentence it stands in. The local part takes none of
-// them.
+// In scripts written without spaces, the local part takes none of the
+// letters in front of the address.
 func TestEmailRecognizer_NoSpaceScriptsStayOutOfTheLocalPart(t *testing.T) {
 	t.Parallel()
 	rec := recognizers.NewEmailRecognizer()
@@ -291,11 +273,8 @@ func TestEmailRecognizer_NoSpaceScriptsStayOutOfTheLocalPart(t *testing.T) {
 	}
 }
 
-// A ParityIntlB recognizer drops its finding when an address
-// in the same token overlaps it (intlbEmbedded, which uses emailRE). The
-// address it checks against is the ASCII one, so a phone number glued to a
-// non-ASCII local part is not dropped: "030 " is not part of any address and
-// would stay in clear.
+// intlbEmbedded checks against the ASCII emailRE, so a phone number glued to
+// a non-ASCII local part is not dropped.
 func TestEmailRE_IntlBKeepsAGluedPhoneNumber(t *testing.T) {
 	t.Parallel()
 	za := recognizers.NewZAPhoneRecognizer()
@@ -316,9 +295,7 @@ func TestEmailRE_IntlBKeepsAGluedPhoneNumber(t *testing.T) {
 	}
 }
 
-// A domain has no empty label either: "..." after an internationalised
-// address ends it, instead of the domain running on over the tokens that
-// follow up to the next ASCII "top-level domain".
+// A domain has no empty label: "..." after an internationalised address ends it.
 func TestEmailRecognizer_DomainIsADotAtom(t *testing.T) {
 	t.Parallel()
 	rec := recognizers.NewEmailRecognizer()
@@ -334,11 +311,8 @@ func TestEmailRecognizer_DomainIsADotAtom(t *testing.T) {
 	}
 }
 
-// DEClinicalIDRecognizer: a number after LANR / KVNR / BSNR / RVNR /
-// Arztnummer / Betriebsstättennummer is redacted as a generic ID even when
-// it fails the checksum of its own recognizer (a typo, a pseudo-number).
-// The vectors are the German ID tests' synthetic failing vectors; the test
-// first proves the German ID recognizer drops each one.
+// DEClinicalIDRecognizer: a labelled insurance number is redacted as a generic
+// ID even when it fails its own checksum.
 func TestDEClinicalID_NumberLabelAnchors(t *testing.T) {
 	t.Parallel()
 	id := recognizers.NewDEClinicalIDRecognizer()
@@ -364,8 +338,7 @@ func TestDEClinicalID_NumberLabelAnchors(t *testing.T) {
 		{"(LANR):", recognizers.NewDELANRRecognizer(), "Lebenslange Arztnummer (LANR): 381624501", "381624501"},
 		{"bsnr=", recognizers.NewDEBSNRRecognizer(), "bsnr=041234567", "041234567"},
 		{"LANR –", recognizers.NewDELANRRecognizer(), "LANR – 381624501", "381624501"},
-		// A value with a letter or of full length is a number on its own,
-		// whatever digits follow it.
+		// A letter or full-length value is a number on its own.
 		{"KVNR then count", recognizers.NewDEHealthInsuranceRecognizer(), "KVNR: Q482073155 2 Kinder", "Q482073155"},
 		{"RVNR then count", recognizers.NewDESocialSecurityRecognizer(), "RVNR 65170892W539 12 Beitragsjahre", "65170892W539"},
 		{"LANR then count", recognizers.NewDELANRRecognizer(), "LANR 381624501 2 Praxen", "381624501"},
@@ -398,8 +371,7 @@ func TestDEClinicalID_NumberLabelAnchors(t *testing.T) {
 		}
 	}
 
-	// The anchors do not take the first group of a longer number (a phone
-	// number after the label), nor a word.
+	// Not the head of a longer number (a phone number), nor a word.
 	for _, text := range []string{
 		"LANR, Tel. 030 381624401",
 		"BSNR 030 1234567",
@@ -411,7 +383,7 @@ func TestDEClinicalID_NumberLabelAnchors(t *testing.T) {
 		"KVNR (10 Stellen)",
 		"KVNR 2024 eingeführt",
 		`{"bsnr": 12}`,
-		// The head of a longer number that is not a full LANR/BSNR/KVNR/RVNR.
+		// The head of a longer number.
 		"BSNR 030-123 4567",
 		"LANR: 030-1234567 89",
 		"KVNR Q482073155-030 1234567",
@@ -461,8 +433,7 @@ func TestDEClinicalID_NumberLabelAnchorsInEngine(t *testing.T) {
 	}
 }
 
-// The US bank recognizer runs in the engine again on text with "İ": before,
-// it panicked there and the engine dropped it.
+// The US bank recognizer must not panic on text with "İ".
 func TestCaseMap_USBankInEngine(t *testing.T) {
 	t.Parallel()
 	e := anonde.DefaultAnalyzerEngine()

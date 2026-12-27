@@ -9,11 +9,8 @@ import (
 	"github.com/anonde-io/anonde/internal/metrics"
 )
 
-// TestIngest_SplitUUIDPiecesStayDetectOnly: conflict resolution can cut a
-// UUID around another finding (the other finding takes its own bytes, the
-// UUID keeps the rest). The detect-only rule for UUIDs relies on findings
-// never overlapping; with the pieces it must still tokenize every non-UUID
-// piece, leave every UUID piece verbatim, and leave nothing else in clear.
+// TestIngest_SplitUUIDPiecesStayDetectOnly: with a UUID cut around another finding, non-UUID
+// pieces are tokenized, UUID pieces stay verbatim, nothing else is left in clear.
 func TestIngest_SplitUUIDPiecesStayDetectOnly(t *testing.T) {
 	cases := []struct {
 		name      string

@@ -1,22 +1,16 @@
-// Package textscan finds runs of overlapping occurrences of a term in a
-// text, in time close to linear in the text even when the term occurs at
-// almost every byte ("aa…a" in a long run of "a").
+// Package textscan finds runs of overlapping term occurrences in near-linear
+// time, even for periodic terms in repetitive text.
 package textscan
 
 import "strings"
 
-// OverlapRuns calls fn for every maximal run of overlapping occurrences of
-// needle in haystack, in order: [start, end) runs from the first
-// occurrence's start to the last one's end. Occurrences that only touch
-// are separate runs. It stops early when fn returns false. An empty needle
-// has no occurrences.
+// OverlapRuns calls fn with [start, end) for every maximal run of overlapping
+// occurrences of needle in haystack. Touching occurrences are separate runs;
+// it stops early when fn returns false.
 //
-// After an occurrence at pos, the next one can start no earlier than pos+p,
-// where p is the needle's smallest period, and the occurrences at pos+p,
-// pos+2p, … follow from how far the text keeps repeating with period p
-// (periodicRun), not from a new search each. A term that repeats in a run
-// of its own period therefore costs about one pass over the run rather than
-// a search per byte.
+// After an occurrence at pos the next starts no earlier than pos+p (p is the
+// needle's smallest period); periodicRun finds the repeats at pos+kp without
+// a new search each.
 func OverlapRuns(haystack, needle string, fn func(start, end int) bool) {
 	m := len(needle)
 	if m == 0 || m > len(haystack) {
@@ -45,8 +39,7 @@ func OverlapRuns(haystack, needle string, fn func(start, end int) bool) {
 			}
 			runStart, runEnd = first, last+m
 		}
-		// No occurrence starts in (last, last+p): two occurrences closer
-		// than p would make their distance a period smaller than p.
+		// Closer occurrences would imply a period smaller than p.
 		from = last + p
 	}
 	if runEnd >= 0 {
@@ -54,12 +47,8 @@ func OverlapRuns(haystack, needle string, fn func(start, end int) bool) {
 	}
 }
 
-// periodicRun returns how many bytes from j on repeat the byte p before
-// them: the largest L with haystack[k] == haystack[k-p] for every k in
-// [j, j+L). With an occurrence of a needle of period p ending at j, there
-// are further occurrences at p, 2p, … bytes after it for as long as that
-// holds, so L/p of them. It compares in blocks, so a long run costs a few
-// memory comparisons rather than a loop step per byte.
+// periodicRun returns the largest L with haystack[k] == haystack[k-p] for
+// every k in [j, j+L), comparing in blocks.
 func periodicRun(haystack string, j, p int) int {
 	const block = 4096
 	k := j
@@ -77,9 +66,7 @@ func periodicRun(haystack string, j, p int) int {
 	return k - j
 }
 
-// period returns the smallest p > 0 such that s[i] == s[i+p] for every i
-// with i+p < len(s) (len(s) when s does not repeat), from the
-// Knuth-Morris-Pratt failure function.
+// period returns the smallest period of s (len(s) if none), via the KMP failure function.
 func period(s string) int {
 	fail := make([]int, len(s)+1)
 	fail[0] = -1

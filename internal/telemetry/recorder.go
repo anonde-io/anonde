@@ -19,13 +19,9 @@ func WrapRecorder(inner metrics.Recorder, c *Collector) metrics.Recorder {
 	return WrapRecorderCustom(inner, c, nil)
 }
 
-// WrapRecorderCustom is WrapRecorder for a server with custom
-// recognizers (the operator's recognizer config file). custom holds
-// their names: the heartbeat counts their findings under
-// metrics.CustomEntityType, so an operator's own entity type names
-// (EMPLOYEE_ID, ACME_PROJECT_...) never leave the host, whatever type
-// they emit. inner, the local recorder, still sees the real names.
-// Collector.KnownEntityTypes adds a closed-world check on top.
+// WrapRecorderCustom is WrapRecorder where custom names the config-file
+// recognizers: the heartbeat counts their findings as metrics.CustomEntityType
+// whatever type they emit; inner still sees the real names.
 func WrapRecorderCustom(inner metrics.Recorder, c *Collector, custom map[string]bool) metrics.Recorder {
 	if inner == nil {
 		inner = metrics.NewNoop()

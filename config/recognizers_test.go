@@ -78,9 +78,7 @@ func TestParseRecognizers_Valid(t *testing.T) {
 	}
 }
 
-// TestParseRecognizers_EmptyLists: a file with only a version, or with
-// empty lists, is valid and changes nothing (the minimal content for a
-// mounted config such as the Helm chart's).
+// TestParseRecognizers_EmptyLists: a version-only or empty-list file is valid.
 func TestParseRecognizers_EmptyLists(t *testing.T) {
 	for _, src := range []string{"version: 1\n", "version: 1\nrecognizers: []\n", "version: 1\nrecognizers: []\ndisable: []\n"} {
 		cfg := mustParse(t, src)
@@ -110,12 +108,10 @@ func surfaces(text string, res []analyzer.RecognizerResult) []string {
 func TestCustomRecognizer_Patterns(t *testing.T) {
 	emp := mustParse(t, validFile).Recognizers()[0]
 
-	// Multibyte text before the match: offsets are byte offsets into the
-	// original string, like every other recognizer's.
+	// Offsets are byte offsets, past multibyte text.
 	text := "Grüße an Jürgen, Ausweis EMP-123456 und emp-654321, Karte BDG1234."
 	res := analyze(t, emp, text)
 	got := surfaces(text, res)
-	// Case-insensitive by default, like Presidio's default regex flags.
 	want := []string{"EMP-123456", "emp-654321", "BDG1234"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("matches = %q, want %q", got, want)
@@ -155,9 +151,7 @@ recognizers:
 	}
 }
 
-// TestCustomRecognizer_SkipsZeroLength: a regex that does not match the
-// empty string can still match zero characters at a position (\b alone).
-// Such matches must not become findings.
+// TestCustomRecognizer_SkipsZeroLength: a zero-width match (\b alone) is not a finding.
 func TestCustomRecognizer_SkipsZeroLength(t *testing.T) {
 	src := `version: 1
 recognizers:
@@ -235,8 +229,7 @@ recognizers:
 	}
 }
 
-// rejection describes one invalid file: the error must name the line and
-// carry the message fragment.
+// rejection is one invalid file; the error must name the line and carry the fragment.
 type rejection struct {
 	name string
 	src  string
@@ -361,8 +354,7 @@ func TestParseRecognizers_Rejects(t *testing.T) {
 	}
 }
 
-// TestParseRecognizers_ReportsEveryIssue: one bad file lists all its
-// problems, so the operator fixes them in one round trip.
+// TestParseRecognizers_ReportsEveryIssue: one bad file lists all its problems.
 func TestParseRecognizers_ReportsEveryIssue(t *testing.T) {
 	src := header(`recognizers:
   - name: A
@@ -395,8 +387,7 @@ func TestParseRecognizers_ReportsEveryIssue(t *testing.T) {
 	}
 }
 
-// TestParseRecognizers_NeverEchoesDenyTerms: deny-list terms can be PII
-// (names, codenames); error text must not repeat them.
+// TestParseRecognizers_NeverEchoesDenyTerms: error text must not repeat deny-list terms.
 func TestParseRecognizers_NeverEchoesDenyTerms(t *testing.T) {
 	for _, src := range []string{
 		recognizer("    supported_entity: lower\n    supported_language: en\n    deny_list: [Jane Roe, '']\n    deny_list_score: 0\n"),

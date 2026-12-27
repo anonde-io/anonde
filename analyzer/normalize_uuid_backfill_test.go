@@ -5,10 +5,8 @@ import (
 	"testing"
 )
 
-// TestBackfillFindings_KeptUUIDIsNotCoverage: the server leaves a UUID
-// verbatim, so a kept UUID must not hide a shadow finding of another type
-// under it. The shadow finding takes its bytes and the UUID keeps the
-// rest; a shadow UUID fills only what nothing else covers.
+// TestBackfillFindings_KeptUUIDIsNotCoverage: UUIDs stay verbatim, so a kept
+// UUID must not hide a shadow finding of another type under it.
 func TestBackfillFindings_KeptUUIDIsNotCoverage(t *testing.T) {
 	src := "Kowalczyk-cafebabe-7d1e-4b2a-9f3c-5e8d1a6b4c20 at 52.52, 13.40 ok"
 	uuidAt := 10

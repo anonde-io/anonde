@@ -13,9 +13,7 @@ import (
 	"unicode/utf8"
 )
 
-// Tests for the coverage rule of RemoveConflicts: a conflict's loser keeps
-// every stretch no kept finding covers, so the output covers exactly the
-// union of the input spans. All findings here are synthetic.
+// Tests for the coverage rule of RemoveConflicts. All findings are synthetic.
 
 // coverSet returns the covered byte offsets of findings.
 func coverSet(findings []RecognizerResult) map[int]bool {
@@ -28,10 +26,8 @@ func coverSet(findings []RecognizerResult) map[int]bool {
 	return out
 }
 
-// legacyScan is the conflict scan as it was before the coverage rule: the
-// same order and the same shouldReplace, comparing with the last kept
-// finding only, losers dropped whole. The coverage rule must keep every
-// finding this keeps, unchanged.
+// legacyScan is the scan without the coverage rule (losers dropped whole); the
+// rule must keep every finding it keeps.
 func legacyScan(in []RecognizerResult) []RecognizerResult {
 	if len(in) == 0 {
 		return nil
@@ -83,8 +79,7 @@ func checkPiecesOfInputs(t *testing.T, label string, in, out []RecognizerResult)
 	}
 }
 
-// propertyText builds a text of ASCII letters, digits, spaces, punctuation
-// and multibyte runes (2, 3 and 4 bytes).
+// propertyText builds text of ASCII, punctuation and 2-4 byte runes.
 func propertyText(r *rand.Rand, runes int) string {
 	pool := []string{"a", "Z", "7", "0", " ", " ", "-", ".", ",", "+", "(", "ä", "ẞ", "中", "１", "😀", "\u200b", "İ"}
 	var b strings.Builder
@@ -116,9 +111,8 @@ var propertyTypes = []struct{ entity, recognizer string }{
 
 var propertyScores = []float64{0.25, 0.3, 0.41, 0.6, 0.65, 0.85, 0.85, 1.0}
 
-// propertyFindings draws findings on rune boundaries of text: random spans,
-// spans nested in or partly overlapping an earlier one, and copies of an
-// earlier span with another type or score.
+// propertyFindings draws findings on rune boundaries: random, nested,
+// overlapping, and identical spans with another type or score.
 func propertyFindings(r *rand.Rand, text string) []RecognizerResult {
 	var bounds []int
 	for i := range text {
@@ -177,13 +171,10 @@ func propertyFindings(r *rand.Rand, text string) []RecognizerResult {
 	return out
 }
 
-// TestRemoveConflicts_CoverageProperty: on random findings (nested, partly
-// overlapping, identical spans, multibyte text) the output covers exactly
-// the union of the input spans, has no overlaps, consists of stretches of
-// input findings, keeps every finding other than UUID/GEO the legacy scan
-// kept, gives UUID/GEO no byte another input covers, and does not depend on
-// the input order. RemoveConflictsInText covers every letter and digit of
-// the union and nothing outside it.
+// TestRemoveConflicts_CoverageProperty: output covers exactly the input
+// union, has no overlaps, keeps what the legacy scan kept, gives UUID/GEO no
+// byte another input covers, and is order independent. RemoveConflictsInText
+// covers every letter and digit of the union and nothing outside it.
 func TestRemoveConflicts_CoverageProperty(t *testing.T) {
 	r := rand.New(rand.NewSource(20261221))
 	for iter := 0; iter < 20000; iter++ {
@@ -282,11 +273,8 @@ func TestRemoveConflictsInText_DropsStretchWithoutLetterOrDigit(t *testing.T) {
 	}
 }
 
-// The reproductions from the integration plan at the resolver level, with
-// the recognizers' real names and scores. Each input lost PII in clear text
-// before the coverage rule; the expected output keeps the winner and gives
-// the rest of the loser back under the loser's type (RemoveConflictsInText;
-// the stretch keeps its white space).
+// Resolver-level reproductions with real recognizer names and scores: the
+// winner is kept and the rest of the loser comes back under its type.
 func TestRemoveConflicts_Reproductions(t *testing.T) {
 	at := func(text, sub string, from int) (int, int) {
 		i := strings.Index(text[from:], sub)
@@ -465,8 +453,7 @@ func TestShouldReplace_UUIDAndGeoNeverEvict(t *testing.T) {
 	}
 }
 
-// SortResults keeps the old order (start, score desc, length desc) and
-// breaks exact ties by validated-structured first, then EntityType, then
+// SortResults breaks exact ties by validated-structured, EntityType, then
 // RecognizerName.
 func TestSortResults_TieBreak(t *testing.T) {
 	in := []RecognizerResult{
@@ -499,8 +486,7 @@ func TestSortResults_TieBreak(t *testing.T) {
 	}
 }
 
-// The tie pairs seen on the bench corpora resolve to one label whatever the
-// input order (the engine collects findings in completion order).
+// Tie pairs resolve to one label whatever the input order.
 func TestRemoveConflicts_TiePairsDeterministic(t *testing.T) {
 	pairs := []struct {
 		a, b RecognizerResult
@@ -525,8 +511,7 @@ func TestRemoveConflicts_TiePairsDeterministic(t *testing.T) {
 	}
 }
 
-// The conflict callback reports the pairs of the first scan only, so the
-// metric counts what it counted before the coverage rule.
+// The conflict callback reports the first scan's pairs only.
 func TestRemoveConflictsWithCallback_CountsInputConflictsOnly(t *testing.T) {
 	in := []RecognizerResult{
 		{Start: 0, End: 18, Score: 0.65, EntityType: "PERSON", RecognizerName: "DEAnomalyRecognizer"},
@@ -543,8 +528,7 @@ func TestRemoveConflictsWithCallback_CountsInputConflictsOnly(t *testing.T) {
 	}
 }
 
-// A long loser cut by many winners comes back as one stretch per gap, and
-// many nested losers over the same gaps resolve in one sweep.
+// A long loser cut by many winners comes back as one stretch per gap.
 func TestRemoveConflicts_ManyGaps(t *testing.T) {
 	const n = 2000
 	in := []RecognizerResult{{Start: 0, End: 3 * n, Score: 0.3, EntityType: "URL", RecognizerName: "URLRecognizer"}}
@@ -564,11 +548,8 @@ func TestRemoveConflicts_ManyGaps(t *testing.T) {
 	}
 }
 
-// Many wide losers over the same many gaps: the leftover sweep must not
-// build one piece per loser and gap. 1,000 wide findings over 10,000
-// narrow winners would be 10 million pieces (about 560 MB) that way; the
-// sweep allocates a few MB. A staircase of nested losers must not cost one
-// pass per step either.
+// Many wide losers over many gaps: the sweep must not build one piece per
+// loser and gap.
 func TestRemoveConflicts_LeftoverCostIsBounded(t *testing.T) {
 	const wide, narrow = 1000, 10000
 	var in []RecognizerResult
@@ -595,10 +576,8 @@ func TestRemoveConflicts_LeftoverCostIsBounded(t *testing.T) {
 	checkNoOverlap(t, "bounded", got)
 }
 
-// A stretch that a UUID loser and another loser both cover goes to the
-// other one, even when the UUID scores higher: UUID is detect-only (Keep),
-// so a stretch it took would stay in clear text. Threshold-0 shape: a
-// PERSON (0.25) over part of a UUID (0.30), an Aadhaar (1.0) on its tail.
+// A stretch a UUID loser and another loser both cover goes to the other one
+// even when the UUID scores higher (UUID is detect-only).
 func TestRemoveConflicts_UUIDNeverTakesALeftoverStretch(t *testing.T) {
 	for _, entity := range []string{"UUID", "GEO_COORDINATES"} {
 		detect := RecognizerResult{Start: 0, End: 40, Score: 0.3, EntityType: entity, RecognizerName: "R"}
@@ -616,10 +595,8 @@ func TestRemoveConflicts_UUIDNeverTakesALeftoverStretch(t *testing.T) {
 	}
 }
 
-// A loser that lost to an earlier finding and runs into a UUID was never
-// compared with the UUID, so the scan keeps the UUID whole. The bytes the
-// two share still go to the loser, and the UUID keeps the rest
-// (default-engine shape: deny "Kowal" in "Kowalczyk-cafebabe-<uuid>").
+// A loser never compared with a UUID still gets the bytes they share; the
+// UUID keeps the rest.
 func TestRemoveConflicts_KeptUUIDYieldsToALoserItNeverMet(t *testing.T) {
 	for _, entity := range []string{"UUID", "GEO_COORDINATES"} {
 		org := RecognizerResult{Start: 8, End: 18, Score: 0.3, EntityType: "ORGANIZATION", RecognizerName: "GLiNERFlatNERRecognizer"}
@@ -637,9 +614,8 @@ func TestRemoveConflicts_KeptUUIDYieldsToALoserItNeverMet(t *testing.T) {
 	}
 }
 
-// A stretch cut through a multibyte rune (a recognizer that returned a
-// mid-rune offset) is not "no letter or digit": RemoveConflictsInText keeps
-// it, so no byte of the rune is left uncovered.
+// A stretch cut through a multibyte rune is kept, so no byte of it is
+// uncovered.
 func TestRemoveConflictsInText_KeepsAStretchCutThroughARune(t *testing.T) {
 	const text = "ä中x" // ä = 2 bytes, 中 = 3 bytes
 	winner := RecognizerResult{Start: 0, End: 3, Score: 1, EntityType: "DENY_LIST", RecognizerName: "DenyListScanner"}
@@ -650,14 +626,9 @@ func TestRemoveConflictsInText_KeepsAStretchCutThroughARune(t *testing.T) {
 	}
 }
 
-// The leftover sweep runs in O(n log n) time, not O(stretches x losers): a
-// staircase of losers [0, 2i+2), the shorter the stronger, cut by a winner
-// on every odd byte. At the stretch [2k, 2k+1) losers k..n-1 are open and
-// loser k is the strongest of them, so a search for the owner that walks
-// the losers in rank order, or over every open one, costs O(n) per stretch.
-// Four times the findings may cost about four to five times the time; such
-// a search costs sixteen. The best of three runs per size keeps a stray GC
-// pause out of the ratio.
+// The sweep is O(n log n): a staircase of losers cut by a winner on every odd
+// byte makes a linear owner search cost 16x for 4x the findings. Best of three
+// runs keeps GC pauses out of the ratio.
 func TestRemoveConflicts_LeftoverTimeScales(t *testing.T) {
 	if testing.Short() {
 		t.Skip("timing test")

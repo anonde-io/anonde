@@ -16,10 +16,7 @@
 GOBIN ?= $(shell go env GOPATH)/bin
 export PATH := $(GOBIN):$(PATH)
 
-# buf itself is called by full path when it lives in $(GOBIN): macOS's
-# make 3.81 looks up a recipe's command on its own PATH, not the one
-# exported above, so a bare `buf` there fails with "No such file or
-# directory". Falls back to the buf on PATH (e.g. a Homebrew install).
+# Full path to buf: macOS make 3.81 resolves recipe commands on its own PATH, not the exported one.
 BUF ?= $(firstword $(wildcard $(GOBIN)/buf) buf)
 
 # Single-source values for Docker smoke runs.
@@ -111,11 +108,8 @@ tidy: ## go mod tidy
 HELM       ?= helm
 HELM_CHART := deploy/helm/anonde
 
-# helm-lint lints and renders the chart with its defaults and every
-# ci/*.yaml, then renders each value set the chart must refuse and checks
-# it fails with its own message (a render that fails for another reason
-# does not count). Without helm it prints why it skipped and exits 0; it
-# never installs helm.
+# Each must-fail value set has to fail with its own message, not for another reason.
+# Skips (exit 0) without helm.
 .PHONY: helm-lint
 helm-lint: ## helm lint + template the chart (defaults, every ci/*.yaml, must-fail values); skips without helm
 	@if ! command -v $(HELM) >/dev/null 2>&1; then \

@@ -2,33 +2,20 @@ package recognizers
 
 import "regexp"
 
-// Rentenversicherungsnummer (Versicherungsnummer of the statutory pension
-// insurance; the "Sozialversicherungsnummer" on the Sozialversicherungsausweis).
+// Rentenversicherungsnummer (pension insurance number).
 //
-// Source: § 147 Abs. 2 SGB VI and VKVV § 2,
-// https://www.gesetze-im-internet.de/vkvv/__2.html
+// Source: § 147 Abs. 2 SGB VI and VKVV § 2: carrier code, birth date (six
+// digits), first letter of the birth surname, serial, check digit (§ 2 Abs. 6;
+// the letter becomes its two-digit alphabet position, weights 2, 1, 2, 5, 7,
+// 1, 2, 1, 2, 1, 2, 1, digit sums added, modulo 10).
 //
-//   - digits 1-2: Bereichsnummer of the issuing carrier (§ 2 Abs. 2)
-//   - digits 3-8: birth day, month and two-digit year (§ 2 Abs. 3)
-//   - position 9: first letter of the birth surname (§ 2 Abs. 4)
-//   - digits 10-11: serial number (§ 2 Abs. 5)
-//   - digit 12: check digit (§ 2 Abs. 6): the letter becomes its two-digit
-//     position in the alphabet, the twelve digits are multiplied by 2, 1, 2,
-//     5, 7, 1, 2, 1, 2, 1, 2, 1, the digit sums of the products are added,
-//     and the remainder of the sum divided by 10 is the check digit.
+// The birth date is not validated: VKVV § 2 leaves unproven dates and
+// exhausted serials to carrier rules this file cannot source. Presidio
+// restricts days to 01-31 / 51-81 and months to 01-12; VKVV does not, so this
+// accepts a superset of Presidio's matches.
 //
-// The birth date is not validated. VKVV § 2 Abs. 3 and 5 leave numbers for
-// unproven birth dates and exhausted serial numbers to rules of the carriers
-// that this file cannot source, and the German Wikipedia article on the
-// Versicherungsnummer reports birth-day values above 31 for the latter.
-// Presidio's DeSocialSecurityRecognizer accepts only birth days 01-31 or
-// 51-81 and months 01-12; VKVV § 2 does not state that restriction, so this
-// recognizer accepts every digit pair (a superset of Presidio's matches).
-//
-// Gating: checksum, no context needed. A failing checksum drops the match.
-// Accepted surfaces: twelve characters without spaces ("65170892W538",
-// synthetic), and the grouping printed on the Sozialversicherungsausweis,
-// "65 170892 W 538", with single spaces.
+// Gating: checksum, no context. Surfaces: "65170892W538" or the printed
+// grouping "65 170892 W 538".
 
 var deIDsRVNRRE = regexp.MustCompile(`(\d{2}) ?(\d{6}) ?([A-Z]) ?(\d{3})`)
 
@@ -37,7 +24,7 @@ var deIDsRVNRContext = deIDsContext{
 	stems: []string{"rentenversicherung", "sozialversicherung", "versicherungsnummer"},
 }
 
-// deIDsRVNRValid checks VKVV § 2 Abs. 6 on a separator-free number.
+// deIDsRVNRValid checks the VKVV § 2 Abs. 6 check digit of a 12-character number.
 func deIDsRVNRValid(s string) bool {
 	if len(s) != 12 || !digitsOnly(s[:8]) || s[8] < 'A' || s[8] > 'Z' || !digitsOnly(s[9:]) {
 		return false
@@ -74,7 +61,7 @@ func deIDsFindRVNR(text string) []deIDsSpan {
 }
 
 // NewDESocialSecurityRecognizer detects the Rentenversicherungsnummer
-// (DE_SOCIAL_SECURITY). Checksum-validated, so it runs without context.
+// (DE_SOCIAL_SECURITY). Checksum-validated, so it needs no context.
 func NewDESocialSecurityRecognizer() *deIDsRecognizer {
 	return &deIDsRecognizer{
 		name:   "DESocialSecurityRecognizer",

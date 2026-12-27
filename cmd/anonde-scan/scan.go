@@ -17,28 +17,23 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// binarySniffBytes is how much of a file is checked for a NUL byte to decide
-// that it is binary. It is git's heuristic: FIRST_FEW_BYTES = 8000 in
-// buffer_is_binary (git/git xdiff-interface.c).
+// binarySniffBytes is git's binary heuristic (FIRST_FEW_BYTES in xdiff-interface.c).
 const binarySniffBytes = 8000
 
-// stdinPath is the display path for "-".
 const stdinPath = "stdin"
 
-// vcsDirs are skipped while walking: version-control metadata, not content.
+// vcsDirs are skipped while walking.
 var vcsDirs = map[string]bool{".git": true, ".hg": true, ".svn": true}
 
-// Skip reasons, as they appear in the JSON report.
+// Skip reasons as they appear in the JSON report.
 const (
 	skipBinary     = "binary"
 	skipTooLarge   = "too_large"
 	skipNotRegular = "not_regular"
 )
 
-// finding is one reported PII match. Line and column are 1-based; columns
-// count Unicode code points. EndColumn is exclusive (one past the last
-// character), as in SARIF. StartByte and EndByte are byte offsets into the
-// file, end exclusive.
+// finding is one PII match. Line and column are 1-based code points, EndColumn
+// is exclusive; StartByte and EndByte are file byte offsets.
 type finding struct {
 	Path       string
 	Line       int
@@ -50,8 +45,7 @@ type finding struct {
 	EntityType string
 	Score      float64
 	Recognizer string
-	// Value is the matched text. It is only filled with --show-values, so
-	// no writer can print it by accident.
+	// Value is only filled with --show-values, so no writer can leak it.
 	Value string
 }
 
@@ -69,7 +63,6 @@ type errEntry struct {
 	Err  error
 }
 
-// report is the outcome of a scan, independent of the output format.
 type report struct {
 	findings     []finding
 	skipped      []skipEntry
@@ -79,12 +72,10 @@ type report struct {
 	showValues   bool
 }
 
-// failed reports whether the findings reach --fail-on.
 func (r *report) failed() bool {
 	return r.failOn > 0 && len(r.findings) >= r.failOn
 }
 
-// tooLarge counts text files not scanned because of --max-file-bytes.
 func (r *report) tooLarge() int {
 	n := 0
 	for _, s := range r.skipped {
@@ -95,9 +86,8 @@ func (r *report) tooLarge() int {
 	return n
 }
 
-// unscanned counts the paths that make the scan incomplete: read or
-// analysis errors, and text files over --max-file-bytes. A text file that
-// was not scanned may hold PII, so it must not let the gate pass.
+// unscanned counts errors plus too-large text files; an unscanned file may hold
+// PII, so it must not let the gate pass.
 func (r *report) unscanned() int {
 	return len(r.errs) + r.tooLarge()
 }
@@ -113,7 +103,6 @@ func (r *report) exitCode() int {
 	}
 }
 
-// filesWithFindings counts distinct paths that have at least one finding.
 func (r *report) filesWithFindings() int {
 	seen := map[string]bool{}
 	for _, f := range r.findings {
@@ -122,7 +111,6 @@ func (r *report) filesWithFindings() int {
 	return len(seen)
 }
 
-// target is one file (or standard input) to scan.
 type target struct {
 	path   string // display path
 	osPath string // path for os.Open; empty for stdin
@@ -151,9 +139,7 @@ func newScanner(engine *analyzer.AnalyzerEngine, opts options, stdin io.Reader) 
 	return s
 }
 
-// scan collects the targets under paths, analyzes them in parallel and
-// returns the report. Findings, skips and errors are sorted by path, so
-// the output is deterministic.
+// scan analyzes the targets under paths in parallel; results are sorted by path.
 func (s *scanner) scan(ctx context.Context, paths []string) *report {
 	rep := &report{failOn: s.opts.failOn, showValues: s.opts.showValues}
 	targets := s.collect(paths, rep)
@@ -209,15 +195,12 @@ func (s *scanner) scan(ctx context.Context, paths []string) *report {
 	return rep
 }
 
-// collect expands the command-line paths into scan targets. Walk-time
-// problems (unreadable directories, symlinks, special files) land in rep.
+// collect expands command-line paths into targets; walk problems land in rep.
 //
-// Exclusion rules: --exclude patterns apply to every file and directory
-// found while walking, and to files named on the command line together
-// with the parent directories in the path as given (so "--exclude testdata"
-// also drops "testdata/sub/a.txt" passed by xargs). They never apply to a
-// directory named on the command line (so "--exclude '.*' ." still scans
-// "."). VCS directories are skipped only while walking.
+// --exclude applies to everything found while walking, and to files named on the
+// command line plus their parent directories as given (xargs input). It never
+// applies to a directory named on the command line, so "--exclude '.*' ." still
+// scans ".". VCS directories are skipped only while walking.
 func (s *scanner) collect(paths []string, rep *report) []target {
 	var targets []target
 	seen := map[string]bool{}
@@ -251,11 +234,8 @@ func (s *scanner) collect(paths []string, rep *report) []target {
 			add(target{path: clean, osPath: clean})
 			continue
 		}
-		// filepath.WalkDir does not follow a root that is itself a
-		// symlink (it Lstats the root and stops). A trailing separator
-		// makes the OS resolve the link, so a symlinked directory named
-		// on the command line is walked; displayed paths keep the name
-		// the user gave.
+		// WalkDir does not follow a symlinked root; a trailing separator makes
+		// the OS resolve it.
 		root := clean
 		if li, err := os.Lstat(clean); err == nil && li.Mode()&fs.ModeSymlink != 0 {
 			root = clean + string(filepath.Separator)
@@ -281,9 +261,7 @@ func (s *scanner) collect(paths []string, rep *report) []target {
 				return nil
 			}
 			if !d.Type().IsRegular() {
-				// Symlinks are not followed (they can point outside the
-				// tree or loop); devices, sockets and pipes have no
-				// stable content.
+				// Symlinks can leave the tree or loop; devices and pipes have no stable content.
 				rep.skipped = append(rep.skipped, skipEntry{Path: p, Reason: skipNotRegular, Size: -1})
 				return nil
 			}
@@ -296,15 +274,14 @@ func (s *scanner) collect(paths []string, rep *report) []target {
 	}
 	sort.SliceStable(targets, func(i, j int) bool {
 		if targets[i].stdin != targets[j].stdin {
-			return !targets[i].stdin // stdin last
+			return !targets[i].stdin
 		}
 		return targets[i].path < targets[j].path
 	})
 	return targets
 }
 
-// excluded reports whether p matches an --exclude pattern, against either
-// its base name or its slash-separated path.
+// excluded reports whether p matches an --exclude pattern by base name or slash path.
 func (s *scanner) excluded(p string) bool {
 	if len(s.opts.exclude) == 0 {
 		return false
@@ -322,9 +299,8 @@ func (s *scanner) excluded(p string) bool {
 	return false
 }
 
-// excludedFile reports whether a file named on the command line, or one of
-// the parent directories in its path as given, matches an --exclude
-// pattern. "." and ".." components never match.
+// excludedFile reports whether a command-line file or any parent directory in its
+// path matches an --exclude pattern. "." and ".." never match.
 func (s *scanner) excludedFile(p string) bool {
 	if s.excluded(p) {
 		return true
@@ -340,8 +316,7 @@ func (s *scanner) excludedFile(p string) bool {
 	}
 }
 
-// scanTarget reads one target and analyzes it. It returns either findings,
-// a skip, or an error.
+// scanTarget reads and analyzes one target, returning findings, a skip, or an error.
 func (s *scanner) scanTarget(ctx context.Context, t target) ([]finding, *skipEntry, error) {
 	data, skip, err := s.read(t)
 	if err != nil || skip != nil {
@@ -352,11 +327,8 @@ func (s *scanner) scanTarget(ctx context.Context, t target) ([]finding, *skipEnt
 		return nil, &skipEntry{Path: t.path, Reason: skipBinary, Size: int64(len(data))}, nil
 	}
 	text := src.text
-	// A leading byte order mark (UTF-8, or the one the UTF-16 transcoding
-	// keeps) is encoding metadata, not text. The analyzer's normalizer
-	// removes U+FEFF and would then run its second, un-normalized pass on
-	// every such file; analyze what follows the mark and shift the spans
-	// back, so offsets and positions still refer to the whole text.
+	// Analyze past a leading BOM (the normalizer strips U+FEFF and would then run
+	// an extra pass), then shift spans back so offsets cover the whole text.
 	bom := 0
 	if strings.HasPrefix(text, utf8BOM) {
 		bom = len(utf8BOM)
@@ -369,8 +341,7 @@ func (s *scanner) scanTarget(ctx context.Context, t target) ([]finding, *skipEnt
 		results[i].Start += bom
 		results[i].End += bom
 	}
-	// results are sorted by start and do not overlap, so the line index
-	// cursor makes this loop linear in the text length.
+	// Sorted, non-overlapping results keep the line index cursor linear.
 	idx := newLineIndex(text)
 	out := make([]finding, 0, len(results))
 	for _, r := range results {
@@ -396,10 +367,8 @@ func (s *scanner) scanTarget(ctx context.Context, t target) ([]finding, *skipEnt
 	return out, nil, nil
 }
 
-// read returns the target's bytes, or a skip when it is over
-// --max-file-bytes. Regular files are checked by size before reading;
-// everything else is read through a limit, so a pipe or /dev/zero cannot
-// exhaust memory.
+// read returns the target's bytes, or a skip when over --max-file-bytes.
+// Non-regular files are read through a limit so /dev/zero cannot exhaust memory.
 func (s *scanner) read(t target) ([]byte, *skipEntry, error) {
 	limit := s.opts.maxFileBytes
 	var r io.Reader
@@ -422,9 +391,7 @@ func (s *scanner) read(t target) ([]byte, *skipEntry, error) {
 		if info.Mode().IsRegular() {
 			size = info.Size()
 			if size > limit {
-				// Sniff the head so a large binary (an image, a model)
-				// is skipped quietly as binary, and only large text
-				// files are reported as too_large (exit 3).
+				// Sniff the head so a large binary is skipped as binary, not too_large.
 				head := make([]byte, binarySniffBytes)
 				n, err := io.ReadFull(f, head)
 				if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
@@ -438,8 +405,7 @@ func (s *scanner) read(t target) ([]byte, *skipEntry, error) {
 		}
 		r = f
 	}
-	// Read one byte past the limit to detect "over"; at math.MaxInt64 the
-	// +1 would overflow to a negative limit and read nothing.
+	// Read one byte past the limit to detect "over"; guard the MaxInt64 overflow.
 	n := limit
 	if n < math.MaxInt64 {
 		n++
@@ -449,26 +415,21 @@ func (s *scanner) read(t target) ([]byte, *skipEntry, error) {
 		return nil, nil, err
 	}
 	if int64(len(data)) > limit {
-		// The file grew since Stat, or it is not a regular file.
+		// Grew since Stat, or not a regular file.
 		return nil, &skipEntry{Path: t.path, Reason: skipTooLarge, Size: size, Limit: limit}, nil
 	}
 	return data, nil, nil
 }
 
-// analyze runs the engine once per --language, keeps only the requested
-// entity types, validates spans, applies --allow, then resolves overlaps
-// once over the merged set.
+// analyze runs the engine per --language, filters by entity, validates spans and
+// applies --allow, then resolves overlaps once over the merged set.
 //
-// Conflict resolution runs here, after the filters, and not inside
-// Analyze: if it ran first, a finding of an unrequested or allowed type
-// could win an overlap and then be filtered out, taking the reportable
-// finding with it.
+// Conflicts are resolved after the filters: otherwise an unrequested or allowed
+// finding could win an overlap and then be dropped, taking the reportable one with it.
 //
-// --allow is applied here rather than through AnalysisConfig.AllowList
-// because the engine's allow pass silently drops out-of-range spans, and
-// the span check below must see them to fail closed. The matching rule is
-// the engine's: the matched text, trimmed and lower-cased, equals an
-// allowed value trimmed and lower-cased.
+// --allow is applied here, not via AnalysisConfig.AllowList, because the engine's
+// allow pass silently drops out-of-range spans that the span check must see.
+// Matching is the engine's: trimmed, case-insensitive equality.
 func (s *scanner) analyze(ctx context.Context, text string) ([]analyzer.RecognizerResult, error) {
 	var all []analyzer.RecognizerResult
 	for _, lang := range s.opts.languages {
@@ -490,12 +451,8 @@ func (s *scanner) analyze(ctx context.Context, text string) ([]analyzer.Recogniz
 			continue
 		}
 		if r.Start < 0 || r.End > len(text) || r.Start >= r.End {
-			// A recognizer bug. Fail the file loudly instead of dropping
-			// the finding: a silently dropped finding would let the gate
-			// pass. (This sees what Analyze returns. Analyze itself drops
-			// out-of-range spans while mapping ANSI-stripped offsets back,
-			// and tolerates a failing pattern recognizer; neither is
-			// visible here.)
+			// A recognizer bug: fail the file loudly, since a dropped finding
+			// would let the gate pass.
 			return nil, fmt.Errorf("recognizer %s returned an invalid span [%d,%d) for a %d-byte text",
 				r.RecognizerName, r.Start, r.End, len(text))
 		}
@@ -505,7 +462,6 @@ func (s *scanner) analyze(ctx context.Context, text string) ([]analyzer.Recogniz
 		kept = append(kept, r)
 	}
 	all = kept
-	// The text-aware resolver drops a leftover stretch with no letter or
-	// digit, so a lone "\n" or "." is not reported as a finding.
+	// The text-aware resolver drops stretches with no letter or digit.
 	return analyzer.RemoveConflictsInText(text, all), nil
 }

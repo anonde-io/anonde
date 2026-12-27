@@ -11,8 +11,7 @@ import (
 )
 
 func TestDefaultScoreThreshold(t *testing.T) {
-	// docs and the anonde-scan CLI quote 0.3; a change is a
-	// user-visible default change, not a refactor.
+	// Docs and the anonde-scan CLI quote 0.3.
 	if DefaultScoreThreshold != 0.3 {
 		t.Fatalf("DefaultScoreThreshold = %v, want 0.3", DefaultScoreThreshold)
 	}
@@ -23,9 +22,7 @@ func TestDefaultScoreThreshold(t *testing.T) {
 	}
 }
 
-// zwspEmail is an address split by a ZERO WIDTH SPACE before the "@". With
-// text normalization on it is an EMAIL_ADDRESS; with it off, no
-// recognizer sees an address.
+// zwspEmail is an address split by a ZERO WIDTH SPACE: an EMAIL_ADDRESS only with normalization on.
 const zwspEmail = "jane.doe\u200B@example.com"
 
 func hasEmailOver(findings []analyzer.RecognizerResult, doc string) bool {
@@ -37,9 +34,7 @@ func hasEmailOver(findings []analyzer.RecognizerResult, doc string) bool {
 	return false
 }
 
-// TestSetTextNormalization: normalization is on by default and the
-// service-wide switch reaches every analysis path (Ingest, Synthesize,
-// Analyze), in both states.
+// TestSetTextNormalization: on by default, and the switch reaches Ingest, Synthesize and Analyze.
 func TestSetTextNormalization(t *testing.T) {
 	doc := "Please write to " + zwspEmail + " today."
 	for _, tc := range []struct {
@@ -98,10 +93,7 @@ func uuidFinding(findings []analyzer.RecognizerResult, doc string) bool {
 	return false
 }
 
-// TestIngest_UUIDIsDetectOnly pins the detect-only UUID default: a UUID is reported
-// in the findings, stays verbatim in the anonymized text and mints no
-// vault token, while the other PII in the same document is tokenized as
-// before and still reveals.
+// TestIngest_UUIDIsDetectOnly: a UUID is reported and stays verbatim without a vault token; other PII is tokenized.
 func TestIngest_UUIDIsDetectOnly(t *testing.T) {
 	vault := newTestVault()
 	svc := NewService(anonde.DefaultAnalyzerEngine(), anonde.DefaultAnonymizerEngine(),
@@ -158,7 +150,6 @@ func TestIngest_UUIDIsDetectOnly(t *testing.T) {
 		})
 	}
 
-	// A document whose only finding is a UUID touches the vault not at all.
 	before := vault.Stats().Entries
 	doc := "trace " + testUUID
 	resp, err := svc.Ingest(ctx, IngestRequest{TenantID: "acme", Content: doc, Language: "en"})
@@ -174,8 +165,7 @@ func TestIngest_UUIDIsDetectOnly(t *testing.T) {
 	}
 }
 
-// TestSynthesize_UUIDIsDetectOnly: Synthesize reports the UUID and leaves
-// it verbatim while still replacing the email.
+// TestSynthesize_UUIDIsDetectOnly: Synthesize leaves the UUID verbatim and replaces the email.
 func TestSynthesize_UUIDIsDetectOnly(t *testing.T) {
 	svc := newListsTestService()
 	doc := "Request " + testUUID + " failed for alice@example.com."
@@ -194,10 +184,7 @@ func TestSynthesize_UUIDIsDetectOnly(t *testing.T) {
 	}
 }
 
-// TestUUIDDetectOnly_DenyListWins: a deny_list term the merge leaves
-// inside a UUID finding (the whole UUID, a part of it, in any case) is
-// still redacted: Ingest tokenizes the UUID as for any finding and Synthesize
-// replaces it. A deny term elsewhere leaves the UUID detect-only.
+// TestUUIDDetectOnly_DenyListWins: a deny_list term inside a UUID finding gets it redacted.
 func TestUUIDDetectOnly_DenyListWins(t *testing.T) {
 	ctx := context.Background()
 	doc := "Request " + testUUID + " failed."
@@ -234,7 +221,6 @@ func TestUUIDDetectOnly_DenyListWins(t *testing.T) {
 		})
 	}
 
-	// A deny term outside the UUID does not lift detect-only for it.
 	vault := newTestVault()
 	svc := NewService(anonde.DefaultAnalyzerEngine(), anonde.DefaultAnonymizerEngine(),
 		vault, newTestStore(), allowAllPolicy{}, metrics.NewNoop())
@@ -251,8 +237,7 @@ func TestUUIDDetectOnly_DenyListWins(t *testing.T) {
 		}
 	}
 
-	// The override is per finding: in JSON, the leaf that holds the deny
-	// term has its UUID tokenized, another leaf's UUID stays detect-only.
+	// Per finding: only the leaf holding the deny term is tokenized.
 	jdoc := `{"a":"` + testUUID + `","b":"` + otherUUID + `"}`
 	resp, err = svc.Ingest(ctx, IngestRequest{TenantID: "acme", Content: jdoc, ContentFormat: "json", Language: "en", DenyList: []string{"c0ffee42"}})
 	if err != nil {
@@ -266,9 +251,7 @@ func TestUUIDDetectOnly_DenyListWins(t *testing.T) {
 // otherUUID is a second synthetic version-4 UUID.
 const otherUUID = "5eed1e55-aaaa-4bbb-9ccc-dddddddddddd"
 
-// TestUUIDDetectOnly_DenyListPerFinding: in one text segment, the UUID
-// that holds a deny term is redacted and another UUID stays detect-only,
-// so a single deny term does not tokenize every UUID of a log.
+// TestUUIDDetectOnly_DenyListPerFinding: one deny term does not tokenize every UUID in a segment.
 func TestUUIDDetectOnly_DenyListPerFinding(t *testing.T) {
 	ctx := context.Background()
 	doc := "req " + testUUID + " then " + otherUUID + " and again " + otherUUID + "\n"
@@ -308,9 +291,7 @@ func TestUUIDDetectOnly_DenyListPerFinding(t *testing.T) {
 	}
 }
 
-// TestUUIDDetectOnly_EntitiesOverride: a request whose entities list
-// names UUID (any case) gets its UUIDs anonymized like any finding; without
-// UUID in the list they stay verbatim.
+// TestUUIDDetectOnly_EntitiesOverride: naming UUID in entities (any case) anonymizes UUIDs.
 func TestUUIDDetectOnly_EntitiesOverride(t *testing.T) {
 	ctx := context.Background()
 	doc := "Request " + testUUID + " failed for alice@example.com."
@@ -353,9 +334,7 @@ func TestUUIDDetectOnly_EntitiesOverride(t *testing.T) {
 		})
 	}
 
-	// No entities list, or one without UUID: the UUID stays verbatim. (With
-	// a list without UUID the analyzer does not look for UUIDs at all; nil
-	// is the case that exercises the detect-only default.)
+	// No list, or one without UUID: stays verbatim (nil exercises the detect-only default).
 	for _, entities := range [][]string{nil, {"EMAIL_ADDRESS"}} {
 		vault := newTestVault()
 		svc := NewService(anonde.DefaultAnalyzerEngine(), anonde.DefaultAnonymizerEngine(),
@@ -385,9 +364,7 @@ func TestUUIDDetectOnly_EntitiesOverride(t *testing.T) {
 // thirdUUID is a third synthetic version-4 UUID.
 const thirdUUID = "d00dfeed-1234-4abc-8def-123456789abc"
 
-// TestUUIDDetectOnly_DenyListWhitespaceNeighbours: UUIDs separated only by
-// whitespace (one per line, as in a log) are judged one by one: the
-// same-type merge must not fold the kept ones into the denied one.
+// TestUUIDDetectOnly_DenyListWhitespaceNeighbours: whitespace-separated UUIDs are judged one by one.
 func TestUUIDDetectOnly_DenyListWhitespaceNeighbours(t *testing.T) {
 	ctx := context.Background()
 	for _, doc := range []string{
@@ -440,9 +417,7 @@ func (r spanRecognizer) Analyze(context.Context, string, []string, string) ([]an
 	return []analyzer.RecognizerResult{{EntityType: "UUID", Start: r.start, End: r.end, Score: 0.9, RecognizerName: r.Name()}}, nil
 }
 
-// TestUUIDDetectOnly_InvalidSpanStillRejected: a detect-only finding with
-// an impossible span is not silently kept; Ingest and Synthesize reject it
-// as they reject any invalid span, with or without a deny list.
+// TestUUIDDetectOnly_InvalidSpanStillRejected: an invalid detect-only span is rejected by Ingest and Synthesize.
 func TestUUIDDetectOnly_InvalidSpanStillRejected(t *testing.T) {
 	ctx := context.Background()
 	doc := "sixteen bytes ok"

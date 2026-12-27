@@ -40,10 +40,8 @@ func TestScanDenyList_MergesOverlappingAndTouchingHits(t *testing.T) {
 	}
 }
 
-// Memory grows with the number of separate spans, not with the number of
-// hits: 1 MB of "a" with a 100-letter term has about a million overlapping
-// occurrences and must give one finding, without a finding per hit in
-// between. Nothing is capped: every byte is covered.
+// Memory grows with separate spans, not hits: ~1M overlapping occurrences
+// must give one finding.
 func TestScanDenyList_MemoryBoundedOnPeriodicText(t *testing.T) {
 	text := strings.Repeat("a", 1<<20)
 	term := strings.Repeat("a", 100)
@@ -55,8 +53,7 @@ func TestScanDenyList_MemoryBoundedOnPeriodicText(t *testing.T) {
 	if len(got) != 1 || got[0].Start != 0 || got[0].End != len(text) {
 		t.Fatalf("got %d findings (first %+v), want one over the whole text", len(got), got[:min(len(got), 1)])
 	}
-	// The lower-cased copy may cost one text length; a finding per hit
-	// costs tens of MB.
+	// Allows one lower-cased copy; a finding per hit would cost tens of MB.
 	alloc := after.TotalAlloc - before.TotalAlloc
 	t.Logf("1 MB of \"a\", 100-letter term: %d bytes allocated", alloc)
 	if alloc > 8<<20 {
@@ -64,10 +61,8 @@ func TestScanDenyList_MemoryBoundedOnPeriodicText(t *testing.T) {
 	}
 }
 
-// The deny scan runs after the allow list now, so the allow list must keep
-// its old effect on deny hits: a term in both lists is not redacted. A merged
-// deny span is never dropped by the allow list, even when its text happens to
-// equal an allowed term.
+// A term in both lists is not redacted, but a merged deny span is never
+// dropped by the allow list, even when its text equals an allowed term.
 func TestAnalyze_DenyAndAllowListsTogether(t *testing.T) {
 	engine := NewAnalyzerEngine(NewRecognizerRegistry())
 	run := func(text string, deny, allow []string) []RecognizerResult {
@@ -89,10 +84,8 @@ func TestAnalyze_DenyAndAllowListsTogether(t *testing.T) {
 	}
 }
 
-// 255 periodic terms ("aa" up to 256 "a"s) over 10 MiB of "a": each term
-// occurs at almost every byte. A search from every byte takes about 15 to
-// 20 s of CPU here on an arm64 laptop; the scan takes each term's run in one pass. The
-// bound sits far from both.
+// 255 periodic terms over 10 MiB of "a" must scan in one pass per term, not a
+// search from every byte.
 func TestScanDenyList_PeriodicTermsStayFast(t *testing.T) {
 	text := strings.Repeat("a", 10<<20)
 	terms := make([]string, 0, 255)

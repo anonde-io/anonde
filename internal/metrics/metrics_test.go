@@ -324,9 +324,7 @@ func TestGauges_StatsProviderShape(t *testing.T) {
 	}
 }
 
-// TestGauges_ConfigRecognizersSeparate: the config-file count has its own
-// gauge, and anonde_custom_recognizers keeps reporting its own source (the
-// registry size) unchanged.
+// TestGauges_ConfigRecognizersSeparate: the config-file count has its own gauge.
 func TestGauges_ConfigRecognizersSeparate(t *testing.T) {
 	reg := prometheus.NewRegistry()
 	RegisterGauges(reg, GaugesConfig{
@@ -356,7 +354,7 @@ func TestGauges_ConfigRecognizersSeparate(t *testing.T) {
 		t.Errorf("missing gauge %s", k)
 	}
 
-	// Left unset, the gauge is omitted rather than reported as 0.
+	// Unset: omitted, not 0.
 	reg = prometheus.NewRegistry()
 	RegisterGauges(reg, GaugesConfig{Build: BuildInfo{Version: "vtest"}})
 	families, err = reg.Gather()

@@ -26,8 +26,7 @@ import (
 	"github.com/anonde-io/anonde/internal/core"
 )
 
-// presidioCompatPrefix is where the Presidio-compatible REST surface is
-// mounted. The prefix is stripped before the compat handler sees a path.
+// presidioCompatPrefix is where the Presidio-compatible surface is mounted; it is stripped before routing.
 const presidioCompatPrefix = "/presidio"
 
 // DefaultMaxRequestBytes caps a single Connect request body. Configurable
@@ -48,8 +47,7 @@ const DefaultMaxRequestBytes int64 = 10 << 20 // 10 MiB
 //   - native gRPC (over HTTP/2):         same Connect URL, content-negotiated
 //     (Connect's handler also speaks the gRPC wire protocol)
 //
-// Plus a Presidio-compatible REST surface under /presidio/ (package
-// presidiocompat; stateless, analyzer only, see SetPresidioCompat).
+// Plus a stateless Presidio-compatible REST surface under /presidio/.
 //
 // Plus a plain-HTTP /healthz for the container scheduler's healthcheck. The gateway and the
 // Connect handler share the underlying Service, so behaviour is
@@ -62,12 +60,9 @@ type HTTPServer struct {
 	proxy           *openAIProxy
 	maxRequestBytes int64
 
-	// presidio feeds the compat handler mounted at /presidio/. Zero
-	// until SetPresidioCompat; see presidiocompat.Deps for what a zero
-	// value means to the handlers.
+	// presidio feeds the /presidio/ handler; zero until SetPresidioCompat.
 	presidio presidiocompat.Deps
-	// newPresidio builds the compat handler. presidiocompat.New in
-	// production; tests swap it to observe the Deps and the mount.
+	// newPresidio is presidiocompat.New; tests swap it.
 	newPresidio func(presidiocompat.Deps) http.Handler
 
 	// ready gates what /healthz reports. See SetReady.
@@ -107,20 +102,13 @@ func (s *HTTPServer) SetOpenAIProxy(cfg OpenAIProxyConfig) {
 	s.proxy = newOpenAIProxy(s.svc, cfg)
 }
 
-// SetPresidioCompat supplies what the Presidio-compatible surface at
-// /presidio/ reads from the running server: the live analyzer, its
-// recognizer list, and the server defaults. Call before Routes();
-// cmd/anonde wires it from the engine it booted. Ready and RequestID are
-// filled from this server when left nil.
-//
-// The surface is mounted whether or not this is called, so the route set
-// does not depend on wiring; without it the handlers see a nil Analyzer.
+// SetPresidioCompat supplies the analyzer and defaults for /presidio/. Call
+// before Routes(). Ready and RequestID are filled from this server when nil.
+// The surface is mounted either way; unwired, handlers see a nil Analyzer.
 func (s *HTTPServer) SetPresidioCompat(d presidiocompat.Deps) {
 	s.presidio = d
 }
 
-// presidioCompatHandler builds the compat handler with this server's
-// readiness and request-id hooks filled in.
 func (s *HTTPServer) presidioCompatHandler() http.Handler {
 	d := s.presidio
 	if d.Ready == nil {
@@ -216,10 +204,7 @@ func (s *HTTPServer) Routes() http.Handler {
 	// DoS / OOM vector flagged by the e2e + stress suites.
 	mux.Handle("/v1/", s.limitBody(gw))
 
-	// Presidio-compatible REST surface (analyzer + anonymizer on one base
-	// URL). Stateless; reads r.Body directly, so it gets the same body
-	// cap as /v1/. cmd/anonde's concurrency limiter wraps everything
-	// Routes returns, so it shares that budget too.
+	// Reads r.Body directly, so it needs the same body cap as /v1/.
 	mux.Handle(presidioCompatPrefix+"/",
 		s.limitBody(http.StripPrefix(presidioCompatPrefix, s.presidioCompatHandler())))
 
@@ -411,9 +396,8 @@ func (r *statusRecorder) Flush() {
 //     working?" without instrumenting individual handlers.
 //   - request_end with status, duration, and bytes written on completion.
 //
-// /healthz and the Presidio-compatible /presidio/health are skipped
-// because schedulers and Presidio-style healthchecks hit them on a
-// sub-minute cadence and would otherwise drown the audit log.
+// /healthz and /presidio/health are skipped: probes hit them too often and
+// would drown the audit log.
 func auditMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/healthz" || r.URL.Path == presidioCompatPrefix+"/health" {

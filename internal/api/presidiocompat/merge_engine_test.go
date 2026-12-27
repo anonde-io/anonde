@@ -9,11 +9,8 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// A UUID that loses to an overlapping finding keeps only the bytes no other
-// finding covers, as in the engine: the PERSON leftover between the UUID's
-// head and the Aadhaar number on its last group is reported as PERSON, not
-// as UUID. The UUID and PERSON findings come from ad-hoc recognizers, so
-// the conflict is resolved by mergeFindings, not by the engine.
+// A UUID that loses to an overlapping finding keeps only the bytes no other finding covers (PERSON
+// leftover reported as PERSON); ad-hoc recognizers make mergeFindings resolve it, not the engine.
 func TestAnalyze_LeftoverLabelsMatchTheEngine(t *testing.T) {
 	text := "123e4567-e89b-12d3-a456-426614174000"
 	engine := &fakeAnalyzer{results: func(text string) []analyzer.RecognizerResult {
@@ -50,11 +47,8 @@ func TestAnalyze_LeftoverLabelsMatchTheEngine(t *testing.T) {
 	}
 }
 
-// mergeFindings returns exactly what the engine's resolver returns, minus
-// leftover stretches (outputs that are not inputs) that are only white
-// space, so /presidio/analyze labels
-// every byte as the native API does. Each output keeps the display name of
-// an input of its type, score and recognizer that contains it.
+// mergeFindings matches the engine's resolver, minus whitespace-only leftovers, so /presidio/analyze
+// labels every byte as the native API does.
 func TestMergeFindings_MatchesTheEngineResolver(t *testing.T) {
 	rng := rand.New(rand.NewSource(11))
 	alphabet := []rune("ab ü€\t1\n")
@@ -107,8 +101,7 @@ func TestMergeFindings_MatchesTheEngineResolver(t *testing.T) {
 				continue
 			}
 			if strings.TrimSpace(text[r.Start:r.End]) != "" {
-				// A leftover piece loses an edge run of white space that
-				// holds a line break, as in the engine.
+				// A leftover loses an edge whitespace run holding a line break, as in the engine.
 				body := text[r.Start:r.End]
 				lead := body[:len(body)-len(strings.TrimLeftFunc(body, unicode.IsSpace))]
 				trail := body[len(strings.TrimRightFunc(body, unicode.IsSpace)):]
@@ -140,8 +133,7 @@ func TestMergeFindings_MatchesTheEngineResolver(t *testing.T) {
 	}
 }
 
-// A leftover piece loses its edge line break, so /presidio/anonymize does
-// not replace the line break with the piece and join the two lines.
+// A leftover piece loses its edge line break so /presidio/anonymize does not join lines.
 func TestMergeFindings_LeftoverWithoutEdgeLineBreak(t *testing.T) {
 	text := "node 128.248\n2026-02-23T12:32:55Z WARN"
 	nl := len("node 128.248")

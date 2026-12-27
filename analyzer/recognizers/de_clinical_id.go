@@ -101,19 +101,11 @@ var (
 			`([A-Z]{0,4}-?\d[\dA-Z-]{1,14})\b`,
 	)
 
-	// Number labels of German health and pension insurance: LANR
-	// (lebenslange Arztnummer), KVNR (Krankenversichertennummer), BSNR
-	// (Betriebsstättennummer), RVNR (Rentenversicherungsnummer), and the
-	// long forms Arztnummer / Arzt-Nr. and Betriebsstättennummer. The
-	// checksum recognizers in de_ids_*.go report a valid number under its
-	// own type at a higher score, so this anchor only matters for a number
-	// that fails its checksum (a typo, a pseudo-number): it is still
-	// redacted, as a generic ID. Capturing group 1 is the value: the
-	// grouped RVNR form "65 170892 W 538" (VKVV § 2, single blanks, as
-	// deIDsRVNRRE allows) when there is a blank in it, else the value shape
-	// of deClinicalIDKeywordRE. Between label and value: blanks and the
-	// punctuation of "Krankenversichertennummer (KVNR): …", "KVNR = …",
-	// "BSNR #…", "LANR – …" and JSON ("LANR": "…").
+	// Labels of German insurance numbers (LANR, KVNR, BSNR, RVNR, Arztnummer,
+	// Betriebsstättennummer). The checksum recognizers score a valid number
+	// higher under its own type, so this only matters for one that fails its
+	// checksum: it is still redacted, as a generic ID. Group 1 is the value:
+	// grouped RVNR (VKVV § 2) or the deClinicalIDKeywordRE shape.
 	deClinicalIDNumberLabelRE = regexp.MustCompile(
 		`\b(?i:LANR|KVNR|BSNR|RVNR|Arzt[-\s]?(?:nummer|Nr)|Betriebsst(?:ä|ae)tten[-\s]?(?:nummer|Nr))` +
 			`[\s.:;,=#"'()\[\]\-–]*` +
@@ -196,14 +188,11 @@ var (
 	deNextDigitGroupRE = regexp.MustCompile(`^[ \t]+\d+(?:\s|$)`)
 
 	// deClinicalIDNextGroupRE: a digit group right after a value, across
-	// blanks and at most one ")", "]" or "/" (used by the number-label
-	// anchors, whose separator takes "(").
+	// blanks and at most one ")", "]" or "/".
 	deClinicalIDNextGroupRE = regexp.MustCompile(`^[)\]/]?[ \t]*\d`)
 
-	// deClinicalIDFullShapeRE: a value that has the full shape of one of
-	// the labelled numbers (LANR or BSNR: nine digits; KVNR: a letter and
-	// nine digits; RVNR: 2 + 6 digits, a letter, 3 digits, compact or
-	// grouped), so a digit group after it is not more of the same number.
+	// deClinicalIDFullShapeRE: the full shape of a labelled number (LANR/BSNR,
+	// KVNR, RVNR), so a following digit group is not part of it.
 	deClinicalIDFullShapeRE = regexp.MustCompile(`^(?:\d{9}|[A-Z]\d{9}|\d{2} ?\d{6} ?[A-Z] ?\d{3})$`)
 )
 
@@ -248,18 +237,10 @@ func (r *DEClinicalIDRecognizer) Analyze(_ context.Context, text string, _ []str
 		})
 	}
 
-	// 1b. Health and pension insurance number labels. A value with fewer
-	// than seven digits is a description of the number, not the number
-	// ("LANR (9-stellig)", "KVNR (10 Stellen)"). A value followed by another
-	// digit group, also across ")" or "/", is skipped, as in step 6, unless
-	// it has the full shape of a labelled number: it is the first group of
-	// a longer number (a phone number after the label, "BSNR (030) 1234567",
-	// "LANR: 030-1234567 89"), and an ID over it would take that part of
-	// the phone number under the wrong type. A full-shape value is a number on its
-	// own and is kept ("KVNR: Q482073155 2 Kinder"). A value inside a URL
-	// ("?kvnr=…", "#…") is skipped as the German ID recognizers skip it
-	// (deIDsURLs): URLRecognizer covers the whole URL, and a higher-scored ID
-	// inside it would take that part of the URL under the wrong type.
+	// 1b. Insurance number labels. Skip a value under 7 digits ("LANR
+	// (9-stellig)"), a non-full-shape value followed by another digit group
+	// (the head of a phone number: "BSNR (030) 1234567"), and a value inside
+	// a URL (URLRecognizer covers it whole).
 	var labelURLs deIDsURLIndex
 	labelURLsDone := false
 	for _, m := range deClinicalIDNumberLabelRE.FindAllStringSubmatchIndex(text, -1) {

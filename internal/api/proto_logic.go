@@ -280,10 +280,7 @@ func applyAnalyzerOptions(
 	return nil
 }
 
-// applyTermLists copies allow_list / deny_list from AnalyzerOptions onto
-// the internal request. The size limits are enforced by the service, so
-// every caller (these transports, the library, the PDF path) gets the
-// same check.
+// applyTermLists copies allow_list / deny_list onto the internal request; the service enforces the limits.
 func applyTermLists(allowList, denyList *[]string, opts *anondev1.AnalyzerOptions) {
 	if opts == nil {
 		return

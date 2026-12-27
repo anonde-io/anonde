@@ -29,8 +29,7 @@ func TestTrimLineBreakEdges(t *testing.T) {
 	}
 }
 
-// RemoveConflictsInText trims a leftover piece's edge line break; the
-// text-less RemoveConflicts cannot and keeps it.
+// Only RemoveConflictsInText trims a leftover piece's edge line break.
 func TestRemoveConflictsInText_LeftoverWithoutEdgeLineBreak(t *testing.T) {
 	text := "node 128.248\n2026-02-23T12:32:55Z WARN"
 	nl := len("node 128.248")
@@ -48,8 +47,7 @@ func TestRemoveConflictsInText_LeftoverWithoutEdgeLineBreak(t *testing.T) {
 	}
 }
 
-// The normalization back-fill leaves a line break at the edge of an
-// uncovered stretch in the text, as the resolver does for leftover pieces.
+// The normalization back-fill also leaves an edge line break in the text.
 func TestAppendUncovered_LeftoverWithoutEdgeLineBreak(t *testing.T) {
 	src := "node 128.248\n2026-02-23T12:32:55Z"
 	nl := len("node 128.248")

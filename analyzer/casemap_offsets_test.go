@@ -9,14 +9,11 @@ import (
 	"unicode/utf8"
 )
 
-// Lower-casing can change a rune's UTF-8 length: "ẞ" (3 bytes) becomes "ß"
-// (2), "İ" (2) becomes "i" (1), the Kelvin sign "K" (3) becomes "k" (1), "Ⱥ"
-// (2) becomes "ⱥ" (3), and an invalid byte becomes the 3-byte U+FFFD. Code
-// that lower-cases the text and then slices the copy with offsets from the
-// original reads the wrong bytes. These tests pin the deny-list scanner and
-// the context booster to the original text's offsets.
+// Lower-casing can change a rune's UTF-8 length ("ẞ" -> "ß", "İ" -> "i").
+// These tests pin the deny-list scanner and context booster to the original
+// text's offsets.
 
-// Fixtures, each paired with the byte-length change strings.ToLower makes.
+// Fixtures paired with the byte-length change strings.ToLower makes.
 const (
 	capitalSharpS  = "ẞ"      // U+1E9E -> U+00DF: 3 -> 2 bytes
 	dottedCapitalI = "İ"      // U+0130 -> U+0069: 2 -> 1 byte
@@ -83,10 +80,8 @@ func TestScanDenyList_ExactOffsetsAfterLengthChangingRunes(t *testing.T) {
 	}
 }
 
-// Overlapping occurrences are all covered, as in internal/content's
-// DenyListMatcher: "aa" occurs in "aaa" at 0 and at 1, and covering only the
-// first would leave the last "a" in clear text. They are reported as one
-// merged finding over both.
+// Overlapping occurrences ("aa" in "aaa") merge into one finding, so no byte
+// stays in clear text.
 func TestScanDenyList_OverlappingOccurrences(t *testing.T) {
 	t.Parallel()
 	got := scanDenyList("x aaa y", []string{"aa"}, nil)
@@ -99,8 +94,7 @@ func TestScanDenyList_OverlappingOccurrences(t *testing.T) {
 	}
 }
 
-// A term listed twice, or in two spellings with the same lower-case form,
-// yields one hit per occurrence, not one per entry.
+// A term listed twice yields one hit per occurrence, not per entry.
 func TestScanDenyList_DuplicateTermsReportOnce(t *testing.T) {
 	t.Parallel()
 	got := scanDenyList("codename STARFLEET", []string{"starfleet", " STARFLEET ", "StarFleet"}, nil)
@@ -109,9 +103,8 @@ func TestScanDenyList_DuplicateTermsReportOnce(t *testing.T) {
 	}
 }
 
-// End to end through Analyze: the DENY_LIST finding the caller gets covers
-// exactly the deny-listed word, also with text normalization on (the
-// normalized and the shadow pass both use scanDenyList).
+// End to end: the DENY_LIST finding covers exactly the word, also with
+// normalization on.
 func TestAnalyze_DenyListExactOffsetsAfterSharpS(t *testing.T) {
 	t.Parallel()
 	engine := NewAnalyzerEngine(NewRecognizerRegistry())
@@ -135,9 +128,8 @@ func TestAnalyze_DenyListExactOffsetsAfterSharpS(t *testing.T) {
 	}
 }
 
-// The offset map must agree with strings.ToLower byte for byte, and map
-// every hit back to the runes that produced it, for every rune whose lower
-// case changes length.
+// The offset map must match strings.ToLower and map hits back to their
+// source runes.
 func TestLowerWithOffsets_AgreesWithToLower(t *testing.T) {
 	t.Parallel()
 	var shifting []rune
@@ -176,9 +168,8 @@ func TestLowerWithOffsets_AgreesWithToLower(t *testing.T) {
 	}
 }
 
-// Context keywords right after a finding must still be seen when a rune
-// before the finding shrinks on lower-casing, and keywords right before it
-// when a rune grows.
+// Keywords next to a finding are still seen when a rune before it shrinks or
+// grows on lower-casing.
 func TestEnhanceWithContext_WindowsAlignedAfterLengthChangingRunes(t *testing.T) {
 	t.Parallel()
 	kws := map[string][]string{"US_SSN": {"ssn"}}
@@ -204,19 +195,14 @@ func TestEnhanceWithContext_WindowsAlignedAfterLengthChangingRunes(t *testing.T)
 	}
 }
 
-// The reverse failure: a misaligned window can reach into the finding
-// itself, so a finding that contains a keyword confirms itself. The window
-// must exclude the finding exactly.
+// A misaligned window must not reach into the finding and self-confirm.
 func TestEnhanceWithContext_ShiftedWindowNeverSelfConfirms(t *testing.T) {
 	t.Parallel()
 	kws := map[string][]string{"X": {"ssn"}}
 	for _, text := range []string{
-		// Runes that shrink before the finding move a window read from
-		// the lower-cased copy right: the before-window takes in the
-		// finding's head "ssn-".
+		// Shrinking runes: the before-window would take in the head "ssn-".
 		strings.Repeat(dottedCapitalI, 4) + " ssn-1234 ...",
-		// Runes that grow move it left: the after-window takes in the
-		// finding's tail "-ssn".
+		// Growing runes: the after-window would take in the tail "-ssn".
 		strings.Repeat(aWithStroke, 4) + " 1234-ssn ...",
 	} {
 		value := strings.Fields(text)[1]

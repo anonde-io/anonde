@@ -88,11 +88,7 @@ func TestPeriod(t *testing.T) {
 	}
 }
 
-// A periodic term over a long run of its own period is one run, found
-// without a search per byte. 255 terms ("aa" up to 256 "a"s) over 16 MiB of
-// "a": a search from every byte makes about 4 billion strings.Index calls
-// here, minutes of CPU; the run extension compares each term's run once.
-// The bound sits far from both.
+// A periodic term over a long periodic run must stay near-linear (a per-byte search would take minutes).
 func TestOverlapRuns_LinearOnPeriodicText(t *testing.T) {
 	h := strings.Repeat("a", 16<<20)
 	start := time.Now()

@@ -53,9 +53,7 @@ type RedactOptions struct {
 	// request. Useful when the caller knows the document only contains
 	// structured PII the patterns cover.
 	DisableNER bool
-	// AllowList / DenyList add to the boot-time AnalysisConfig lists
-	// (never replace them). Same semantics and limits as
-	// IngestRequest.AllowList / DenyList.
+	// AllowList / DenyList extend the boot-time lists; same semantics and limits as IngestRequest.
 	AllowList []string
 	DenyList  []string
 }
@@ -291,17 +289,13 @@ func mergeAnalysisCfg(base analyzer.AnalysisConfig, req RedactOptions) analyzer.
 	if req.DisableNER {
 		cfg.DisableNER = true
 	}
-	// Request lists extend the boot-time lists. appendTerms always builds
-	// a fresh slice, so concurrent requests never write into the shared
-	// defaults' backing array.
+	// appendTerms always builds a fresh slice, so requests never write into the shared defaults.
 	cfg.AllowList = appendTerms(base.AllowList, req.AllowList)
 	cfg.DenyList = appendTerms(base.DenyList, req.DenyList)
 	return cfg
 }
 
-// appendTerms returns base followed by extra in a newly allocated slice,
-// or base itself when extra is empty (base is then only read, never
-// appended to).
+// appendTerms returns base followed by extra in a new slice, or base itself (read-only) when extra is empty.
 func appendTerms(base, extra []string) []string {
 	if len(extra) == 0 {
 		return base

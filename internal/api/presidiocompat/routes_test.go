@@ -11,7 +11,6 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// stubRec is a registry entry for the listing routes.
 type stubRec struct {
 	name     string
 	entities []string
@@ -65,7 +64,6 @@ func TestRecognizersAndSupportedEntities(t *testing.T) {
 		t.Errorf("supportedentities(en) = %v, want %v", ents, want)
 	}
 
-	// With NER off, model-backed recognizers are neither listed nor run.
 	noNER := New(Deps{Recognizers: stubRegistry(), DisableNER: true})
 	getJSON(t, noNER, "/supportedentities?language=en", &ents)
 	if want := []string{"EMAIL_ADDRESS", "POSTAL_CODE"}; !reflect.DeepEqual(ents, want) {
@@ -101,8 +99,6 @@ func TestHealth(t *testing.T) {
 	}
 }
 
-// Presidio answers every HTTP error as JSON {"error": …}, including the
-// router's own 404 and 405.
 func TestUnknownPathAndWrongMethodAreJSON(t *testing.T) {
 	h := New(Deps{})
 	for _, c := range []struct {

@@ -57,13 +57,9 @@ type gaugesCollector struct {
 type GaugesConfig struct {
 	Vault func() Stats
 	Store func() Stats
-	// CustomRecognizers backs anonde_custom_recognizers. Despite the
-	// name it reports the whole recognizer registry (built-ins
-	// included); kept as is so existing dashboards do not change.
+	// CustomRecognizers backs anonde_custom_recognizers; it counts the whole registry, built-ins included.
 	CustomRecognizers func() int
-	// ConfigRecognizers backs anonde_config_recognizers: the custom
-	// recognizers the operator's recognizer config file
-	// (ANONDE_RECOGNIZERS_CONFIG) added, 0 without one.
+	// ConfigRecognizers backs anonde_config_recognizers: recognizers added by ANONDE_RECOGNIZERS_CONFIG.
 	ConfigRecognizers func() int
 	NEREnabled        func() bool
 	Build             BuildInfo

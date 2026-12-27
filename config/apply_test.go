@@ -80,8 +80,7 @@ disable:
   - EmailRecognizer
 `
 
-// TestApply_DefaultEngine: a custom recognizer fires through the full
-// engine pipeline and a disabled built-in is silent.
+// TestApply_DefaultEngine: a custom recognizer fires and a disabled built-in is silent.
 func TestApply_DefaultEngine(t *testing.T) {
 	text := "Badge EMP-123456 belongs to alice@example.com."
 
@@ -109,9 +108,7 @@ func TestApply_DefaultEngine(t *testing.T) {
 	}
 }
 
-// TestApply_LanguageAndContext: supported_language limits where a custom
-// recognizer runs, and its context words lift a low score over the
-// request threshold.
+// TestApply_LanguageAndContext: supported_language limits the recognizer; context words lift a low score.
 func TestApply_LanguageAndContext(t *testing.T) {
 	engine := anonde.DefaultAnalyzerEngine()
 	if err := parse(t, engineConfig).Apply(engine.Registry); err != nil {
@@ -133,8 +130,7 @@ func TestApply_LanguageAndContext(t *testing.T) {
 	}
 }
 
-// TestApply_DisableNERDoesNotSkipCustom: disable_ner skips model-backed
-// recognizers only; a custom pattern recognizer keeps running.
+// TestApply_DisableNERDoesNotSkipCustom: disable_ner skips model-backed recognizers only.
 func TestApply_DisableNERDoesNotSkipCustom(t *testing.T) {
 	engine := anonde.DefaultAnalyzerEngine()
 	if err := parse(t, engineConfig).Apply(engine.Registry); err != nil {
@@ -151,8 +147,7 @@ func TestApply_DisableNERDoesNotSkipCustom(t *testing.T) {
 	}
 }
 
-// fakeNER stands in for the GLiNER backends' recognizer: its name is the
-// one the gliner / gliner-flat pools register.
+// fakeNER carries the name the gliner pools register.
 type fakeNER struct{ name string }
 
 func (f fakeNER) Name() string                 { return f.name }
@@ -162,9 +157,7 @@ func (f fakeNER) Analyze(context.Context, string, []string, string) ([]analyzer.
 	return nil, nil
 }
 
-// TestApply_NERShapedRegistry: the gliner backends build the same
-// registry plus one NER recognizer. Custom recognizers apply there too,
-// and the NER recognizer itself cannot be disabled.
+// TestApply_NERShapedRegistry: custom recognizers apply next to an NER recognizer, which cannot be disabled.
 func TestApply_NERShapedRegistry(t *testing.T) {
 	for _, nerName := range []string{"GLiNERRecognizer", "GLiNERFlatNERRecognizer", "GLiNERPool", "GLiNERFlatPool"} {
 		t.Run(nerName, func(t *testing.T) {
@@ -238,7 +231,6 @@ disable: [EmailRecognizer]
 			if ce.Issues[0].Line != tc.line {
 				t.Fatalf("first issue at line %d, want %d:\n%v", ce.Issues[0].Line, tc.line, err)
 			}
-			// All or nothing: a rejected config leaves the registry as it was.
 			if after := names(engine.Registry); !reflect.DeepEqual(after, before) {
 				t.Fatalf("registry changed on error:\nbefore %v\nafter  %v", before, after)
 			}
@@ -246,8 +238,7 @@ disable: [EmailRecognizer]
 	}
 }
 
-// TestApply_PartiallyValidChangesNothing: one bad disable entry blocks
-// the valid parts of the file too.
+// TestApply_PartiallyValidChangesNothing: one bad disable entry blocks the valid parts too.
 func TestApply_PartiallyValidChangesNothing(t *testing.T) {
 	engine := anonde.DefaultAnalyzerEngine()
 	before := names(engine.Registry)
@@ -266,9 +257,7 @@ func TestApply_NilRegistry(t *testing.T) {
 	}
 }
 
-// TestExamples: every shipped example file loads and applies to the
-// default engine, so docs/CONFIG.md and examples/config never drift from
-// the loader.
+// TestExamples: every shipped example loads and applies to the default engine.
 func TestExamples(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join("..", "examples", "config", "*.yaml"))
 	if err != nil {
@@ -290,8 +279,7 @@ func TestExamples(t *testing.T) {
 	}
 }
 
-// TestDocsExample: the YAML block in docs/CONFIG.md marked as the full
-// example is valid.
+// TestDocsExample: the full YAML example in docs/CONFIG.md is valid.
 func TestDocsExample(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "docs", "CONFIG.md"))
 	if err != nil {
@@ -328,10 +316,7 @@ func TestDocsExample(t *testing.T) {
 	}
 }
 
-// TestExample_DenyTermInsideURL: the example deny list scores 0.6, the
-// URL recognizer's score, so a codename inside a URL leaves the whole URL
-// redacted instead of evicting the URL finding (docs/CONFIG.md,
-// "Overlapping findings"). A standalone codename is still found.
+// TestExample_DenyTermInsideURL: a codename inside a URL must not evict the URL finding.
 func TestExample_DenyTermInsideURL(t *testing.T) {
 	cfg, err := config.LoadRecognizers(filepath.Join("..", "examples", "config", "recognizers.yaml"))
 	if err != nil {

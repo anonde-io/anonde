@@ -9,15 +9,12 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// Engine-level tests for the UK and US recognizers: they run the real default
-// pattern engine (anonde.DefaultAnalyzerEngine, no NER) with conflict
-// resolution on, so they prove both that the recognizers are registered and
-// which finding survives an overlap. No test relies on an exact tie (same
-// span, score and length), which the resolver settles nondeterministically.
+// Engine-level tests for the UK and US recognizers on the real default pattern engine (no
+// NER, conflicts resolved): they prove registration and which finding survives an
+// overlap. No test relies on an exact tie, which the resolver settles nondeterministically.
 
-// ukusEngine runs the default engine the way the server does (threshold 0.3,
-// conflicts removed). entities, when given, restricts the request as the
-// Presidio-compat API does.
+// ukusEngine runs the default engine as the server does (threshold 0.3, conflicts
+// removed); entities restricts the request as the Presidio-compat API does.
 func ukusEngine(t *testing.T, text, lang string, entities ...string) []analyzer.RecognizerResult {
 	t.Helper()
 	out, err := anonde.DefaultAnalyzerEngine().Analyze(context.Background(), text, analyzer.AnalysisConfig{
@@ -32,9 +29,8 @@ func ukusEngine(t *testing.T, text, lang string, entities ...string) []analyzer.
 	return out
 }
 
-// ukusExpectWinner asserts that a finding of entity covers exactly want, and
-// that no other surviving finding overlaps it. That is both the conflict
-// outcome and the leak check: the whole surface is redacted under one label.
+// ukusExpectWinner asserts that a finding of entity covers exactly want and no other
+// surviving finding overlaps it (no leak, one label).
 func ukusExpectWinner(t *testing.T, text, lang, want, entity string) {
 	t.Helper()
 	out := ukusEngine(t, text, lang)
@@ -59,9 +55,8 @@ func ukusExpectWinner(t *testing.T, text, lang, want, entity string) {
 	}
 }
 
-// ukusExpectCovered asserts that one surviving finding covers all of want,
-// whatever its type. For overlaps whose winner is another set's
-// recognizer, only the leak outcome is pinned.
+// ukusExpectCovered asserts one surviving finding covers all of want, whatever its type,
+// for overlaps another recognizer wins.
 func ukusExpectCovered(t *testing.T, text, lang, want string) {
 	t.Helper()
 	out := ukusEngine(t, text, lang)
@@ -122,8 +117,8 @@ func ukusDescribe(text string, out []analyzer.RecognizerResult) string {
 	return b.String()
 }
 
-// ukusL6Entities are the entity types the UK and US recognizers introduce (POSTAL_CODE is
-// shared, so negative tests check it separately).
+// ukusL6Entities are the entity types the UK and US recognizers introduce (POSTAL_CODE
+// is shared, so negatives check it separately).
 var ukusL6Entities = []string{
 	"UK_VEHICLE_REGISTRATION", "UK_PASSPORT", "UK_DRIVING_LICENCE", "ABA_ROUTING_NUMBER",
 	"US_HEALTH_INSURANCE_MEMBER_ID", "US_PRIOR_AUTHORIZATION_NUMBER", "US_CLAIM_NUMBER",
@@ -166,8 +161,7 @@ func TestUKUSEngine_UK(t *testing.T) {
 	// phone finding, which must cover the country code too.
 	ukusExpectWinner(t, "Passport: 512730468 - Telephone: +999 123456789", "en", "+999 123456789", "PHONE_NUMBER")
 
-	// A UK or US value inside a URL, even a wrapped one, leaves the whole URL to
-	// URLRecognizer.
+	// A UK or US value inside a URL, even a wrapped one, leaves the URL to URLRecognizer.
 	ukusExpectWinner(t, "Passport scan (www.example.com/p?id=123456789)", "en",
 		"www.example.com/p?id=123456789", "URL")
 	ukusExpectWinner(t, "Driving licence check <www.example.co.uk/dl?n=WALKE803214JD9AB>", "en",
@@ -189,8 +183,8 @@ func TestUKUSEngine_UK(t *testing.T) {
 	ukusExpectNone(t, "Ticket EC1A 1BB closed", "en", "POSTAL_CODE")
 }
 
-// TestUKUSEngine_Negatives runs everyday numbers that sit next to the cue
-// words through the engine: none may surface as a UK or US type.
+// TestUKUSEngine_Negatives runs everyday numbers next to cue words through the engine;
+// none may surface as a UK or US type.
 func TestUKUSEngine_Negatives(t *testing.T) {
 	en := []string{
 		"Call the claims line at 212-555-0143 or +44 20 7946 0958.",

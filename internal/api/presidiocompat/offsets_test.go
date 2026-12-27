@@ -8,8 +8,7 @@ import (
 )
 
 func TestOffsets_RoundTripMultibyte(t *testing.T) {
-	// 2-byte (ü, ẞ is 3), 3-byte CJK, 4-byte emoji with a 4-byte skin-tone
-	// modifier (two code points), and İ, whose lower-case form is longer.
+	// 2-, 3- and 4-byte characters, and İ (longer lower-case form).
 	text := "Müller STRAẞE 王小明 👍🏽 İstanbul end"
 	for _, sub := range []string{"Müller", "STRAẞE", "王小明", "👍🏽", "İstanbul", "end"} {
 		bs := strings.Index(text, sub)
@@ -40,11 +39,10 @@ func TestOffsets_ManyUnsortedAtOnce(t *testing.T) {
 
 func TestOffsets_InsideCharacterWidens(t *testing.T) {
 	text := "x王y"
-	// [2,3) lies inside 王 (bytes 1..4): start floors, end ceils.
+	// [2,3) is inside 王: start floors, end ceils.
 	if got := byteSpansToRunes(text, [][2]int{{2, 3}}); got[0] != [2]int{1, 2} {
 		t.Errorf("inside 王: %v, want [1,2)", got[0])
 	}
-	// Out of range clamps, as Python slicing does.
 	if got := runeToByteOffsets(text, []int{99, -1}); !reflect.DeepEqual(got, []int{len(text), 0}) {
 		t.Errorf("clamping: %v", got)
 	}

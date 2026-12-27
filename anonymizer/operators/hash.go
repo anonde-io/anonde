@@ -15,47 +15,37 @@ const (
 	HashSHA512 HashType = "sha512"
 )
 
-// MinHashSaltBytes is the shortest salt Hash accepts (128 bits), the same
-// floor Presidio's hash operator enforces on a caller-supplied salt.
+// MinHashSaltBytes is the shortest salt Hash accepts (128 bits), matching Presidio.
 const MinHashSaltBytes = 16
 
 // Hash replaces PII with the hex digest of its hash.
 //
-// Without a salt the digest is a pure function of the text, so it is
-// reversible by brute force whenever the input space is small: an attacker
-// who sees an unsalted SHA-256 of a phone number, a date of birth, a postal
-// code, a national ID or any other low-entropy identifier can hash every
-// candidate value and look the digest up. Hashing alone is not anonymization
-// for such values. Set Salt to a secret, per-deployment value, and keep it
-// away from the hashed output: a salt stored next to the data it protects
-// does not stop that attack.
+// An unsalted digest is brute-forceable for low-entropy values (phone number,
+// date of birth, postal code, national ID), so hashing alone is not
+// anonymization for them. Set Salt to a secret per-deployment value kept apart
+// from the hashed output.
 //
-// The zero value (nil Salt) keeps the original unsalted output byte for
-// byte; existing callers depend on it. Adding a salt changes every digest.
+// A nil Salt keeps the unsalted output byte for byte; adding a salt changes
+// every digest.
 type Hash struct {
 	// HashType is the algorithm to use (default: sha256).
 	HashType HashType
 
-	// Salt, when non-nil, is appended to the UTF-8 bytes of the text before
-	// hashing: hex(H(text || Salt)). This is the construction Presidio's hash
-	// operator uses with a caller-supplied salt, so for the same text, salt
-	// and hash type both tools return the same digest. The same salt always
-	// gives the same digest for the same text, so values stay joinable across
-	// documents and runs (Presidio's default instead draws a random salt per
-	// entity, which makes the output unlinkable and not reproducible).
+	// Salt, when non-nil, is appended to the text before hashing:
+	// hex(H(text || Salt)), the same digest Presidio gives for a
+	// caller-supplied salt. A fixed salt keeps values joinable across runs
+	// (Presidio's default draws a random salt per entity).
 	//
-	// Only a nil Salt selects the unsalted digest. A non-nil Salt shorter
-	// than MinHashSaltBytes is rejected, including an empty one, so a salt
-	// read from an unset environment variable fails loudly instead of
-	// silently producing unsalted, brute-forceable digests.
+	// A non-nil Salt shorter than MinHashSaltBytes, including an empty one,
+	// is rejected so an unset environment variable fails loudly instead of
+	// silently producing unsalted digests.
 	Salt []byte
 }
 
 func (h *Hash) Name() string { return "hash" }
 
 // Validate reports a configuration Anonymize would reject: an unknown
-// HashType, or a non-nil Salt shorter than MinHashSaltBytes. Call it when the
-// operator is configured, to fail before any text is processed.
+// HashType or a too-short non-nil Salt.
 func (h *Hash) Validate() error {
 	switch h.HashType {
 	case HashSHA256, HashSHA512, "":

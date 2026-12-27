@@ -9,15 +9,8 @@ import (
 	"github.com/anonde-io/anonde/internal/metrics"
 )
 
-// TestIngest_KeepsLineBreakBetweenFindings: PhoneRecognizer matches across
-// the line break ("112\n2026") of this log; the IP address and the
-// timestamp each beat it on their own bytes, leaving it only the "\n".
-// That leftover must not become a vault token, or the anonymized text
-// loses its line break and the two log lines run together.
-//
-// In the second document the phone finding ("128.248\n2026") keeps
-// "128.248\n" after the timestamp takes its bytes: the leftover holds
-// digits, so it stays a finding, but without its edge line break.
+// TestIngest_KeepsLineBreakBetweenFindings: a phone-match leftover of only "\n" must not become a
+// vault token; a leftover with digits stays a finding without its edge line break.
 func TestIngest_KeepsLineBreakBetweenFindings(t *testing.T) {
 	docs := map[string]struct {
 		doc string
@@ -25,8 +18,7 @@ func TestIngest_KeepsLineBreakBetweenFindings(t *testing.T) {
 	}{
 		"whitespace leftover": {"user=robert ip=240.252.157.112\n2026-02-23T12:32:55Z WARN password.reset\n",
 			[]string{"240.252.157.112", "2026-02-23T12:32:55Z"}},
-		// Only the timestamp is PII here; in logs format "128.248" is on a
-		// line of its own and no phone pattern matches it.
+		// Only the timestamp is PII here.
 		"leftover ending in a line break": {"node 128.248\n2026-02-23T12:32:55Z WARN started",
 			[]string{"2026-02-23T12:32:55Z"}},
 	}

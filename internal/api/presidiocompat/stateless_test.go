@@ -11,11 +11,9 @@ import (
 	"testing"
 )
 
-// The compat surface is stateless: it never writes to the vault or the
-// store and never mints tokens. It cannot, as long as it reaches neither
-// the store, the core service (which owns token minting and the vault)
-// nor the policy layer. These tests pin that: a later change that wires
-// one in fails here and has to argue for itself.
+// The compat surface never writes to the vault or store and never mints
+// tokens; it reaches none of them. A later change that wires one in fails
+// here.
 
 var forbiddenImports = []string{
 	"github.com/anonde-io/anonde/internal/store",

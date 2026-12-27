@@ -1,12 +1,8 @@
 package analyzer_test
 
-// End-to-end tests for text normalization through the default patterns-only
-// engine (anonde.DefaultAnalyzerEngine). They live in the external test
-// package because the engine wiring (package anonde) imports analyzer.
-//
-// All identifiers are synthetic: the card number and the IBAN are generated
-// from their checksums at test time, and the e-mail uses the reserved
-// example.com domain.
+// End-to-end normalization tests through the default patterns-only engine.
+// External test package because anonde imports analyzer. Identifiers are
+// synthetic: checksums are generated at test time, e-mail uses example.com.
 
 import (
 	"context"
@@ -27,7 +23,7 @@ import (
 // normSynthLuhn appends the Luhn check digit to payload.
 func normSynthLuhn(payload string) string {
 	sum := 0
-	double := true // the digit left of the check digit is doubled
+	double := true
 	for i := len(payload) - 1; i >= 0; i-- {
 		d := int(payload[i] - '0')
 		if double {
@@ -89,9 +85,8 @@ var (
 	normTestEmail = "jane.roe@example.com"
 )
 
-// normLeakCase is one probe input: prefix + pii + suffix, where pii is the
-// original surface (invisible / full-width characters included) that must be
-// covered in full by a finding of type want.
+// normLeakCase is one probe input: prefix + pii + suffix, where a finding of
+// type want must cover pii in full.
 type normLeakCase struct {
 	name   string
 	prefix string
@@ -107,10 +102,9 @@ func normLeakCases() []normLeakCase {
 		{"card digits joined by ZWJ", "Card: ", normJoinEvery(normTestCard, 4, "\u200D"), " thanks", "CREDIT_CARD"},
 		{"card in full-width digits", "Card: ", normFullWidth(normTestCard), " thanks", "CREDIT_CARD"},
 		{"IBAN split by zero-width space", "IBAN: ", normJoinEvery(normTestIBAN, 4, "\u200B"), " bitte", "IBAN_CODE"},
-		// Beyond the five probe inputs: a fully full-width e-mail, a card in
-		// full-width digits joined by ZWJ (only caught because the ZWJ
-		// neighbour test runs after folding), invisible characters next to
-		// each other, and a soft hyphen / word joiner inside an IBAN.
+		// Beyond the probe: full-width e-mail, full-width card joined by ZWJ
+		// (needs the joiner test after folding), stacked invisibles, IBAN with
+		// soft hyphen / word joiner.
 		{"email all full-width", "Contact: ", normFullWidth(normTestEmail), " today.", "EMAIL_ADDRESS"},
 		{"full-width card joined by ZWJ", "Card: ", normJoinEvery(normFullWidth(normTestCard), 4, "\u200D"), " thanks", "CREDIT_CARD"},
 		{"card joined by ZWJ+ZWJ", "Card: ", normJoinEvery(normTestCard, 4, "\u200D\u200D"), " thanks", "CREDIT_CARD"},
@@ -118,8 +112,7 @@ func normLeakCases() []normLeakCase {
 	}
 }
 
-// probe mirrors the leak probe from 2026-12-21: default patterns-only
-// engine, zero AnalysisConfig, keep results with score >= 0.5.
+// probe runs the default engine with a zero AnalysisConfig, keeping score >= 0.5.
 func normProbe(t *testing.T, text string, cfg analyzer.AnalysisConfig) []analyzer.RecognizerResult {
 	t.Helper()
 	res, err := anonde.DefaultAnalyzerEngine().Analyze(context.Background(), text, cfg)
@@ -151,7 +144,6 @@ func TestNormalizeE2E_LeakCasesDetectedWithFullSurface(t *testing.T) {
 			if covering == nil {
 				t.Fatalf("no %s finding covering [%d,%d) %q; got %s", tc.want, piiStart, piiEnd, tc.pii, normDescribe(text, res))
 			}
-			// The finding must not run into the surrounding words.
 			if covering.Start != piiStart || covering.End != piiEnd {
 				t.Errorf("%s span [%d,%d) %q, want exactly [%d,%d) %q",
 					tc.want, covering.Start, covering.End, text[covering.Start:covering.End], piiStart, piiEnd, tc.pii)
@@ -173,9 +165,7 @@ func TestNormalizeE2E_AnonymizeLeavesNoFragment(t *testing.T) {
 				if !strings.HasPrefix(out.Text, tc.prefix) || !strings.HasSuffix(out.Text, tc.suffix) {
 					t.Fatalf("surrounding text changed: %q", out.Text)
 				}
-				// Only replacement tokens may remain where the PII was. The
-				// token's type is not pinned: another recognizer of the full
-				// default registry may legitimately win the span.
+				// Token type is not pinned: another recognizer may win the span.
 				middle := out.Text[len(tc.prefix) : len(out.Text)-len(tc.suffix)]
 				if !normOnlyTokens.MatchString(middle) {
 					t.Fatalf("anonymized PII region = %q, want only <TYPE> tokens (full output %q)", middle, out.Text)
@@ -185,11 +175,8 @@ func TestNormalizeE2E_AnonymizeLeavesNoFragment(t *testing.T) {
 	}
 }
 
-// TestNormalizeE2E_FullWidthPhoneLedBySymbol: a full-width phone number
-// starts with "＋" or "（" after a space or a Han character, where the
-// between-letters-or-digits rule keeps the symbol full-width and no phone
-// pattern matches. Lead symbols fold before a digit and "）" after one
-// (a deliberate deviation from Presidio).
+// TestNormalizeE2E_FullWidthPhoneLedBySymbol: "＋" or "（" after a space or Han
+// character must fold so phone patterns match.
 func TestNormalizeE2E_FullWidthPhoneLedBySymbol(t *testing.T) {
 	cases := []struct {
 		name, prefix, pii, suffix, lang string
@@ -215,9 +202,8 @@ func TestNormalizeE2E_FullWidthPhoneLedBySymbol(t *testing.T) {
 	}
 }
 
-// TestNormalizeE2E_LeadSymbolsInProseAreNotPhones: full-width brackets and
-// colons before digits in Japanese prose fold, but must not turn notes,
-// times, amounts or ratios into phone numbers.
+// TestNormalizeE2E_LeadSymbolsInProseAreNotPhones: folded brackets and colons
+// in Japanese prose must not make phones of notes, times, amounts or ratios.
 func TestNormalizeE2E_LeadSymbolsInProseAreNotPhones(t *testing.T) {
 	for _, text := range []string{
 		"\uFF08注\uFF09\uFF11件のみ",
@@ -240,9 +226,7 @@ func TestNormalizeE2E_LeadSymbolsInProseAreNotPhones(t *testing.T) {
 }
 
 // TestNormalizeE2E_DisabledKeepsOldBehaviour pins the opt-out: with
-// DisableTextNormalization the five probe inputs are still missed exactly as
-// before normalization existed (a regression guard for the flag, not a
-// desirable outcome).
+// DisableTextNormalization the probe inputs are missed.
 func TestNormalizeE2E_DisabledKeepsOldBehaviour(t *testing.T) {
 	for _, tc := range normLeakCases()[:5] {
 		t.Run(tc.name, func(t *testing.T) {
@@ -256,10 +240,8 @@ func TestNormalizeE2E_DisabledKeepsOldBehaviour(t *testing.T) {
 	}
 }
 
-// TestNormalizeE2E_JoinerScriptsUnchanged: Persian (ZWNJ) and Hindi (ZWJ /
-// ZWNJ after a virama) spell words with joiners between non-ASCII letters.
-// The normalizer must keep them, so findings are byte-identical to the
-// un-normalized run.
+// TestNormalizeE2E_JoinerScriptsUnchanged: Persian and Hindi joiners between
+// non-ASCII letters are kept, so findings equal the un-normalized run.
 func TestNormalizeE2E_JoinerScriptsUnchanged(t *testing.T) {
 	samples := map[string]struct {
 		text, lang string
@@ -290,11 +272,8 @@ func TestNormalizeE2E_JoinerScriptsUnchanged(t *testing.T) {
 	}
 }
 
-// TestNormalizeE2E_RawPassKeepsBoundaryMatches: removing a zero-width space
-// that separates a label from an ID glues them together ("IBANDE…"), which
-// breaks the \b anchor the IBAN pattern needs. Pattern recognizers therefore
-// also run on the un-normalized text, so nothing found before normalization
-// is lost, with or without conflict resolution.
+// TestNormalizeE2E_RawPassKeepsBoundaryMatches: removing a ZWSP glues "IBAN"
+// to the ID and breaks \b; the un-normalized pass must still find it.
 func TestNormalizeE2E_RawPassKeepsBoundaryMatches(t *testing.T) {
 	text := "IBAN\u200B" + normTestIBAN + " bitte"
 	for _, removeConflicts := range []bool{false, true} {
@@ -311,8 +290,8 @@ func TestNormalizeE2E_RawPassKeepsBoundaryMatches(t *testing.T) {
 	}
 }
 
-// TestNormalizeE2E_ANSIComposition: ANSI stripping and normalization stack;
-// offsets map through both back to the caller's text.
+// TestNormalizeE2E_ANSIComposition: offsets map back through ANSI stripping
+// and normalization.
 func TestNormalizeE2E_ANSIComposition(t *testing.T) {
 	pii := "\x1b[1;31mjane.roe\u200B\x1b[0m\uFF20example.com"
 	prefix, suffix := "\x1b[32mlog\x1b[0m mail=", "\x1b[0m end"
@@ -320,8 +299,7 @@ func TestNormalizeE2E_ANSIComposition(t *testing.T) {
 	res := normProbe(t, text, analyzer.AnalysisConfig{RemoveConflicts: true})
 	for _, r := range res {
 		if r.EntityType == "EMAIL_ADDRESS" {
-			// The span starts at the first visible character of the address,
-			// so the leading color code stays outside it.
+			// The leading color code stays outside the span.
 			wantStart := len(prefix) + len("\x1b[1;31m")
 			if r.Start != wantStart || r.End != len(prefix)+len(pii) {
 				t.Fatalf("EMAIL span [%d,%d) %q, want [%d,%d)", r.Start, r.End, text[r.Start:r.End], wantStart, len(prefix)+len(pii))
@@ -332,8 +310,8 @@ func TestNormalizeE2E_ANSIComposition(t *testing.T) {
 	t.Fatalf("no EMAIL_ADDRESS: %s", normDescribe(text, res))
 }
 
-// TestNormalizeE2E_AllowAndDenyListsAreNormalized: list terms are compared in
-// the same normalized form as the text, so either spelling matches.
+// TestNormalizeE2E_AllowAndDenyListsAreNormalized: either spelling of a list
+// term matches.
 func TestNormalizeE2E_AllowAndDenyListsAreNormalized(t *testing.T) {
 	text := "Contact: jane.roe\u200B@example.com about Projekt\uFF21\uFF22."
 	res := normProbe(t, text, analyzer.AnalysisConfig{
@@ -357,10 +335,8 @@ func TestNormalizeE2E_AllowAndDenyListsAreNormalized(t *testing.T) {
 	}
 }
 
-// TestNormalizeE2E_DenyListEdgeSymbols: a deny-list term that starts or ends
-// with a full-width symbol is normalized without the text around it, where
-// the same symbol may fold. Both forms are tried, and the term must be
-// redacted over its whole surface as it was before normalization existed.
+// TestNormalizeE2E_DenyListEdgeSymbols: a deny term with an edge full-width
+// symbol is redacted over its whole surface.
 func TestNormalizeE2E_DenyListEdgeSymbols(t *testing.T) {
 	cases := []struct{ text, term string }{
 		{"Order\uFF03\uFF11\uFF12\uFF13\uFF14\uFF15 shipped", "\uFF03\uFF11\uFF12\uFF13\uFF14\uFF15"},
@@ -391,9 +367,8 @@ func TestNormalizeE2E_DenyListEdgeSymbols(t *testing.T) {
 	}
 }
 
-// TestNormalizeE2E_ChecksumStillDecides: validation runs on the normalized
-// value, so an invalid card or IBAN written with full-width or invisible
-// characters scores exactly like its ASCII form.
+// TestNormalizeE2E_ChecksumStillDecides: an invalid card or IBAN scores like
+// its ASCII form when written full-width or with invisibles.
 func TestNormalizeE2E_ChecksumStillDecides(t *testing.T) {
 	badCard := normTestCard[:15] + string('0'+(normTestCard[15]-'0'+1)%10)
 	badIBAN := normTestIBAN[:2] + string('0'+(normTestIBAN[2]-'0'+1)%10) + normTestIBAN[3:]
@@ -446,11 +421,9 @@ func normCoverage(text string, res []analyzer.RecognizerResult) []bool {
 // normANSI matches the escape sequences the analyzer strips.
 var normANSI = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
 
-// normLostLetters returns the letters and digits that the run without
-// normalization covers and the normalized run leaves in the clear. The
-// parameters of ANSI escapes ("\x1b[1;32m") are not text and do not count:
-// two findings that touch in the stripped text can leave an escape between
-// them in the original.
+// normLostLetters returns the letters and digits the un-normalized run covers
+// and the normalized run leaves in the clear. ANSI escape parameters do not
+// count: touching findings can leave an escape between them.
 func normLostLetters(text string, off, on []analyzer.RecognizerResult) string {
 	cOff, cOn := normCoverage(text, off), normCoverage(text, on)
 	for _, m := range normANSI.FindAllStringIndex(text, -1) {
@@ -476,10 +449,8 @@ func normCheckNoOverlap(t *testing.T, text string, res []analyzer.RecognizerResu
 	}
 }
 
-// TestNormalizeE2E_NeverLosesCoverage: with conflict resolution on (the
-// server's configuration) a wide finding on the normalized text can win a
-// conflict and evict a narrower one; whatever the run without normalization
-// redacted must still be covered. Inputs are the review repros.
+// TestNormalizeE2E_NeverLosesCoverage: with conflict resolution on, a wide
+// normalized finding must not evict coverage the un-normalized run had.
 func TestNormalizeE2E_NeverLosesCoverage(t *testing.T) {
 	cases := []struct{ text, lang string }{
 		{"Telefonnummer: 01493\u200B708.165-3352\n", "de"},
@@ -501,9 +472,8 @@ func TestNormalizeE2E_NeverLosesCoverage(t *testing.T) {
 	}
 }
 
-// TestNormalizeE2E_NeverLosesCoverageRandom generalizes the test above over
-// generated documents: PII-shaped fragments with invisible characters,
-// full-width characters and ANSI codes mixed in.
+// TestNormalizeE2E_NeverLosesCoverageRandom is the above over generated
+// documents.
 func TestNormalizeE2E_NeverLosesCoverageRandom(t *testing.T) {
 	fragments := []string{
 		normTestEmail, normTestCard, "4000 0012 3456 7899", normTestIBAN, "+49 30 12345678", "030-12345678",
@@ -591,10 +561,8 @@ func normDescribe(text string, res []analyzer.RecognizerResult) string {
 	return b.String()
 }
 
-// normBenchText builds roughly n bytes of mixed EN/DE/CJK prose with PII.
-// dirty sprinkles soft hyphens, zero-width spaces, a ZWJ-joined card and a
-// full-width e-mail into every paragraph, so normalization changes the text
-// and the second pattern pass on the un-normalized text runs.
+// normBenchText builds about n bytes of mixed EN/DE/CJK prose with PII. dirty
+// adds invisibles, a ZWJ-joined card and a full-width e-mail per paragraph.
 func normBenchText(n int, dirty bool) string {
 	para := "Patient Herr Müller, geboren 14.03.1962, Hauptstr. 8, 10115 Berlin, Tel 030-12345678. " +
 		"Please contact " + normTestEmail + " about invoice 4711 before Friday; the account is " + normTestIBAN + ". " +
@@ -611,12 +579,9 @@ func normBenchText(n int, dirty bool) string {
 	return b.String()
 }
 
-// BenchmarkAnalyzeNormalization reports the end-to-end cost of text
-// normalization on ~100 KB through the default patterns-only engine. Compare
-// normalization=on with normalization=off for the same text:
-//   - clean: no character the normalizer touches; overhead is one byte scan.
-//   - dirty: normalization rewrites the text; overhead is the rewrite, the
-//     offset mapping and the second pattern pass on the un-normalized text.
+// BenchmarkAnalyzeNormalization compares normalization on and off on ~100 KB.
+// clean text costs one byte scan; dirty also pays the rewrite, offset mapping
+// and the second pattern pass.
 func BenchmarkAnalyzeNormalization(b *testing.B) {
 	eng := anonde.DefaultAnalyzerEngine()
 	ctx := context.Background()

@@ -269,10 +269,8 @@ func TestGeo_KeyedPairsLinear(t *testing.T) {
 
 // TestGeo_LosesToNERSpans replays how GLiNER labels coordinates: often each
 // number of the pair as its own LOCATION, or the pair with a bracket in
-// front. A geo finding that beat the first of two sub-spans and then lost to
-// the second would leave the first number in clear text. The pair never
-// wins, and the GLiNER spans are kept as they were; the pair keeps only the
-// stretches no GLiNER span covers (RemoveConflicts' coverage rule).
+// front. The pair must never beat one of those spans, and keeps only the
+// bytes no GLiNER span covers.
 func TestGeo_LosesToNERSpans(t *testing.T) {
 	const text = "Standort: [48.7731, 9.1829] laut Protokoll"
 	ps := strings.Index(text, "48.7731")

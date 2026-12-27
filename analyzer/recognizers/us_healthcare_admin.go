@@ -2,45 +2,27 @@ package recognizers
 
 import "regexp"
 
-// US healthcare administrative identifiers. None has a national syntax: each
-// is assigned by a payer, a pharmacy or the IRS, so these recognizers are
-// heuristics anchored on the label that names the number.
+// US healthcare administrative identifiers. None has a national syntax, so these are
+// heuristics anchored on the label naming the number.
 //
-//   - Prior authorization and referral numbers: CMS-1500 claim form item 23
-//     ("Prior Authorization Number"), which carries the payer-assigned prior
-//     authorization or referral number. CMS MLN web-based training "1500"
-//     lesson 4, "Insurance & Authorization" (cms.gov).
-//   - Claim numbers: the reference number on an explanation of benefits.
-//     CMS, "Explanation of benefits" (cms.gov/medical-bill-rights).
-//   - Prescription numbers: pharmacy-assigned reference numbers. CMS Medicare
-//     Part D 340B repository companion guide (cms.gov).
-//   - Provider tax IDs: CMS-1500 item 25 (federal tax ID, EIN or SSN). The
-//     EIN format is IRS Publication 1635: "a nine-digit number ... in the
-//     following format: XX-XXXXXXX". Valid two-digit prefixes are IRS, "How
-//     EINs are assigned and valid EIN prefixes" (irs.gov).
+//   - Prior authorization and referral: CMS-1500 item 23 (CMS MLN "1500" lesson 4).
+//   - Claim numbers: the EOB reference number (cms.gov/medical-bill-rights).
+//   - Prescription numbers: pharmacy-assigned (CMS Part D 340B companion guide).
+//   - Provider tax IDs: CMS-1500 item 25; EIN format XX-XXXXXXX per IRS Publication 1635.
 //
-// Label and value shapes follow Presidio's us_healthcare_admin_recognizers.
-// Go's RE2 has no lookbehind, so the label is matched and the value is
-// reported through capture group 1.
+// Label and value shapes follow Presidio's us_healthcare_admin_recognizers. RE2 has no
+// lookbehind, so the value is reported via capture group 1. English only.
 //
 // Two tiers per recognizer:
-//   - labelled, score 0.9: the label directly precedes the value. That beats
-//     the generic patterns that also match a run of digits next to a label
-//     (DEClinicalIDRecognizer's "ID"-anchored 0.85, USDriverLicenseRecognizer
-//     on nine digits at 0.6, MedicalLicenseRecognizer on "PA-1234567" at 0.5
-//     or 0.85 boosted) and stays below the checksum recognizers (UK NHS,
-//     US NPI, AU TFN at 1.0) when a number happens to pass one of them.
-//   - prefixed, score 0.6: a value with its own prefix ("PA-", "CLM-", "RX",
-//     "REF-"/"INF-", or a valid EIN) and a cue word nearby. 0.6 beats
-//     MedicalLicenseRecognizer's unboosted 0.5 on "PA-1234567".
-//
-// English only, like the other US healthcare recognizers.
+//   - labelled, 0.9: the label directly precedes the value. Beats the generic digit
+//     patterns (DEClinicalID 0.85, USDriverLicense 0.6, MedicalLicense 0.5/0.85) and stays
+//     below checksum recognizers (1.0).
+//   - prefixed, 0.6: own prefix ("PA-", "CLM-", "RX", "REF-"/"INF-", valid EIN) plus a
+//     nearby cue. Beats MedicalLicense's unboosted 0.5.
 
-// ukusAdminSep is the separator Presidio accepts between label and value:
-// "#", "no.", "number" or "id" (optionally followed by a colon), a bare colon,
-// or whitespace. Extended for key-value data: '_' or nothing before the
-// suffix ("claim_number", "claimId"), '=' as well as ':', and quotes around
-// the key end and the value ("\"rx_number\": \"1234567\"").
+// ukusAdminSep is the label-value separator Presidio accepts ("#", "no.", "number", "id",
+// colon, whitespace), extended for key-value data: '_' or nothing, '=' as well as ':',
+// and quotes.
 const ukusAdminSep = `(?:[\s_]*(?:#|no\.?|number|id)["']?\s*[:=]?\s*["']?|["']?\s*[:=]\s*["']?|\s+)`
 
 // ukusW separates the words of a multi-word label: blanks, '_' or nothing
@@ -69,8 +51,7 @@ var (
 	)
 	ukusReferralPrefixedRE = regexp.MustCompile(`\b(?i:REF|INF)-?\d{6,12}\b`)
 
-	// Provider tax ID labels, from Presidio: "billing provider tax ID",
-	// "rendering provider TIN", "provider EIN", "billing provider", ...
+	// Provider tax ID labels, from Presidio.
 	ukusProviderTaxIDLabelledRE = regexp.MustCompile(
 		`(?i:\b(?:(?:(?:billing|rendering|healthcare)` + ukusW + `provider|provider` + ukusW + `organi[sz]ation|provider)` +
 			ukusW + `(?:tax` + ukusW + `(?:id|number|identification` + ukusW + `number)|tin|ein)|billing` + ukusW + `provider)` +
@@ -87,10 +68,9 @@ var (
 	ukusProviderTaxCues = []string{"tax", "tin", "ein", "fein", "employer identification", "billing", "provider"}
 )
 
-// ukusEINPrefixValid reports whether the first two digits are a prefix the
-// IRS lists as assigned (irs.gov, "How EINs are assigned and valid EIN
-// prefixes", read 2026-12-21). Unlisted: 00, 07-09, 17-19, 28-29, 49, 69-70,
-// 78-79, 89, 96-97.
+// ukusEINPrefixValid reports whether the first two digits are an IRS-assigned EIN
+// prefix (irs.gov, "How EINs are assigned and valid EIN prefixes"). Unassigned: 00,
+// 07-09, 17-19, 28-29, 49, 69-70, 78-79, 89, 96-97.
 func ukusEINPrefixValid(s string) bool {
 	if len(s) < 2 || s[0] < '0' || s[0] > '9' || s[1] < '0' || s[1] > '9' {
 		return false
@@ -158,10 +138,9 @@ func NewUSReferralNumberRecognizer() *ukusRecognizer {
 	}
 }
 
-// NewUSProviderTaxIDRecognizer detects provider EINs (US_PROVIDER_TAX_ID).
-// Only the EIN shape (XX-XXXXXXX), so an SSN (XXX-XX-XXXX) never matches;
-// without a label, the prefix must also be one the IRS lists. Presidio ships this recognizer disabled;
-// anonde keeps it on but hard-gated: a provider label, or a tax cue nearby.
+// NewUSProviderTaxIDRecognizer detects provider EINs (US_PROVIDER_TAX_ID): only the
+// XX-XXXXXXX shape, so an SSN never matches. Presidio ships it disabled; anonde hard-gates
+// it on a provider label or tax cue, and unlabelled values need an IRS-listed prefix.
 func NewUSProviderTaxIDRecognizer() *ukusRecognizer {
 	return &ukusRecognizer{
 		name:      "USProviderTaxIDRecognizer",

@@ -3,25 +3,20 @@ package recognizers
 import "regexp"
 
 // NewTHTNINRecognizer detects the Thai national identification number
-// (เลขประจำตัวประชาชน, TNIN), emitted as TH_TNIN.
+// (TNIN), emitted as TH_TNIN.
 //
-// Format: thirteen digits. N1 is the person category, N2-N3 the province of
-// the registration office (an ISO 3166-2:TH province code), N13 a check digit:
+// Format: thirteen digits, N1 the person category, N2-N3 a province code, N13
+// a check digit:
 //
 //	x   = (13·N1 + 12·N2 + … + 2·N12) mod 11
 //	N13 = (11 − x) mod 10
 //
-// Issuing authority: Bureau of Registration Administration, Department of
-// Provincial Administration (DOPA). DOPA does not publish the check-digit
-// algorithm in a form we could reach; the formula and the province ranges
-// are the ones Presidio's th_tnin_recognizer.py implements (citing the Thai
-// Wikipedia article and ISO 3166-2:TH). Because no issuing-authority text
-// was reachable the recognizer is context-gated.
+// The formula and province ranges are those of Presidio's
+// th_tnin_recognizer.py; the issuing authority (DOPA) publishes no algorithm
+// we could reach, so the recognizer is context-gated.
 //
-// Surfaces: thirteen bare digits, and the 1-4-5-2-1 grouping printed on the
-// ID card ("1 2345 67890 12 3", also with hyphens). The province rule is
-// Presidio's: N1 1-9, N2N3 a code that exists (10-27, 30-58, 60-67, 70-77,
-// 80-86, 90-96).
+// Surfaces: thirteen bare digits and the 1-4-5-2-1 card grouping (spaces or
+// hyphens). N1 is 1-9, N2N3 an existing province code.
 func NewTHTNINRecognizer() *intlaRecognizer {
 	const prov = `(?:[134]\d|2[0-7]|5[0-8]|[67][0-7]|8[0-6]|9[0-6])`
 	return &intlaRecognizer{
@@ -49,8 +44,8 @@ func NewTHTNINRecognizer() *intlaRecognizer {
 }
 
 // intlaTHTNINScore is the TH_TNIN score (final, see intlaRecognizer). Below
-// 1.0 so a thirteen-digit span that also passes the KR RRN checksum (1.0)
-// resolves to the existing recognizer deterministically, not on a tie.
+// 1.0 so a span that also passes the KR RRN checksum (1.0) resolves
+// deterministically, not on a tie.
 const intlaTHTNINScore = 0.9
 
 // intlaValidTHTNIN checks the TNIN mod-11 check digit.

@@ -7,10 +7,7 @@ import (
 	"unicode"
 )
 
-// TestNoFindingWithoutLetterOrDigit: in this log PhoneRecognizer matches
-// across the line break ("112\n2026") and loses to the IP address and the
-// timestamp on both sides. Its leftover, the "\n", must not be reported as
-// a finding of its own.
+// TestNoFindingWithoutLetterOrDigit: a phone-match leftover of only "\n" is not a finding.
 func TestNoFindingWithoutLetterOrDigit(t *testing.T) {
 	dir := t.TempDir()
 	f := filepath.Join(dir, "app.log")

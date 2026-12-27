@@ -10,10 +10,8 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// The normalization pass back-fills a shadow finding's stretches that no
-// kept finding covers. A stretch with no letter or digit (here a "." between
-// two IP findings, beside a zero-width non-joiner) is not PII: as a finding
-// it would become a token and take the "." out of the text.
+// A back-filled stretch with no letter or digit (a "." between two IPs) is
+// not PII and must not become a token.
 func TestNormalization_BackfillNeedsLetterOrDigit(t *testing.T) {
 	text := "ip 240.252.\u200c157.112.10.0.0.1 ok"
 	res, err := anonde.DefaultAnalyzerEngine().Analyze(context.Background(), text, analyzer.AnalysisConfig{

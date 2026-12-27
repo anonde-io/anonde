@@ -8,13 +8,9 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// presidioAliases maps a Presidio entity name to the anonde entity types
-// that cover it, where the two differ. A request may name either side.
-//
-//   - Address-family entities use anonde's generic POSTAL_CODE: Presidio's
-//     UK_POSTCODE, CA_POSTAL_CODE and DE_PLZ all land there.
-//   - Presidio's DE_TAX_ID is anonde's DE_STEUER_ID (the 11-digit
-//     Steuer-Identifikationsnummer), in both directions.
+// presidioAliases maps Presidio entity names to the anonde types that cover
+// them; a request may name either side. UK_POSTCODE, CA_POSTAL_CODE and
+// DE_PLZ map to POSTAL_CODE; DE_TAX_ID and DE_STEUER_ID map to each other.
 var presidioAliases = map[string][]string{
 	"UK_POSTCODE":    {"POSTAL_CODE"},
 	"CA_POSTAL_CODE": {"POSTAL_CODE"},
@@ -23,14 +19,11 @@ var presidioAliases = map[string][]string{
 	"DE_STEUER_ID":   {"DE_TAX_ID"},
 }
 
-// expandEntities resolves the request's entities. want holds every
-// requested name, upper-cased, plus the anonde types its aliases cover;
-// nil when the request named none (all entities). reportAs maps an
-// entity type a result may carry to the requested names, in request
-// order, it is reported under: a client that asked for DE_TAX_ID gets
-// DE_TAX_ID back, so its per-entity rules (a gateway's BLOCK list) see
-// the name they were written for. A type several requested names cover
-// (POSTAL_CODE for UK_POSTCODE and DE_PLZ) is reported once per name.
+// expandEntities resolves the request's entities. want is every requested
+// name upper-cased plus the anonde types its aliases cover (nil: all).
+// reportAs maps a result's type to the requested names it is reported under,
+// so a client that asked for DE_TAX_ID gets DE_TAX_ID back; a type covered by
+// several names is reported once per name.
 func expandEntities(requested []string) (want map[string]bool, reportAs map[string][]string) {
 	if len(requested) == 0 {
 		return nil, nil
@@ -59,10 +52,8 @@ func expandEntities(requested []string) (want map[string]bool, reportAs map[stri
 	return want, reportAs
 }
 
-// operatorAliasKeys lists the operator-map keys that may configure the
-// operator for an anonde entity type when the map has no key for the type
-// itself: a client configured for Presidio names its operators by
-// Presidio's entity names.
+// operatorAliasKeys lists the operator-map keys that may configure an entity
+// type when the map has no key for the type itself (Presidio's names).
 func operatorAliasKeys(entityType string) []string {
 	var keys []string
 	for presidioName, targets := range presidioAliases {
@@ -76,9 +67,8 @@ func operatorAliasKeys(entityType string) []string {
 	return keys
 }
 
-// normalizeLanguage maps a request language to the code anonde's
-// recognizers are registered under: lower case, primary subtag only
-// ("en-US" -> "en").
+// normalizeLanguage maps a request language to the registered code: lower
+// case, primary subtag only ("en-US" -> "en").
 func normalizeLanguage(lang string) string {
 	lang = strings.ToLower(strings.TrimSpace(lang))
 	if i := strings.IndexAny(lang, "-_"); i > 0 {
@@ -87,17 +77,14 @@ func normalizeLanguage(lang string) string {
 	return lang
 }
 
-// isModelBackedName reports whether a recognizer runs a neural model,
-// by the naming convention the analyzer itself relies on: model-backed
-// recognizers end in "NERRecognizer", and the GLiNER pool / ensemble
-// wrappers whose names do not are all "GLiNER…".
+// isModelBackedName reports whether a recognizer runs a neural model, by the
+// analyzer's naming convention: "...NERRecognizer" or "GLiNER...".
 func isModelBackedName(name string) bool {
 	return strings.HasSuffix(name, "NERRecognizer") || strings.HasPrefix(name, "GLiNER")
 }
 
-// recognizersFor returns the live recognizers that serve language (all
-// of them when language is empty), without the model-backed ones when
-// the server runs compat requests with NER off.
+// recognizersFor returns the live recognizers serving language (all when
+// empty), minus model-backed ones when NER is off.
 func (s *server) recognizersFor(language string) []analyzer.EntityRecognizer {
 	var out []analyzer.EntityRecognizer
 	for _, rec := range s.deps.Recognizers() {
@@ -124,8 +111,7 @@ func servesLanguage(rec analyzer.EntityRecognizer, language string) bool {
 	return false
 }
 
-// handleRecognizers answers the recognizer names serving ?language=
-// (every language when absent), deduplicated, in registry order.
+// handleRecognizers answers recognizer names serving ?language=, deduplicated.
 func (s *server) handleRecognizers(w http.ResponseWriter, r *http.Request) {
 	lang := normalizeLanguage(r.URL.Query().Get("language"))
 	seen := map[string]bool{}
@@ -140,9 +126,8 @@ func (s *server) handleRecognizers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, names)
 }
 
-// handleSupportedEntities answers the entity types the recognizers
-// serving ?language= can emit, sorted. Names are anonde's; the Presidio
-// aliases in presidioAliases are accepted on input but not listed here.
+// handleSupportedEntities answers the sorted entity types ?language=
+// recognizers can emit, under anonde's names (aliases are input-only).
 func (s *server) handleSupportedEntities(w http.ResponseWriter, r *http.Request) {
 	lang := normalizeLanguage(r.URL.Query().Get("language"))
 	seen := map[string]bool{}
@@ -159,11 +144,9 @@ func (s *server) handleSupportedEntities(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, ents)
 }
 
-// anonymizerNames / deanonymizerNames are the operators this surface
-// implements. Presidio also lists "custom" (a Python lambda, not
-// expressible over REST, and refused by Presidio's own server) and, when
-// its Azure extra is installed, "surrogate_ahds" (a cloud call); neither
-// is offered here.
+// anonymizerNames / deanonymizerNames are the operators offered. Presidio
+// also lists "custom" (a Python lambda, refused by its own server) and
+// "surrogate_ahds" (a cloud call); neither is offered here.
 var (
 	anonymizerNames   = []string{"encrypt", "hash", "keep", "mask", "redact", "replace"}
 	deanonymizerNames = []string{"decrypt", "deanonymize_keep"}

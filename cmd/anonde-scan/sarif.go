@@ -8,12 +8,8 @@ import (
 	"strings"
 )
 
-// SARIF 2.1.0 output, hand-rolled with encoding/json (no SARIF dependency).
-// Spec: OASIS SARIF v2.1.0 (errata01). GitHub code scanning reads the
-// subset described in "SARIF support for code scanning"; the fields below
-// cover what that page lists as required (tool.driver.name, rules with
-// id / shortDescription / fullDescription / help, result message and one
-// physical location with a region).
+// SARIF 2.1.0 output (OASIS errata01), hand-rolled, covering the subset GitHub
+// code scanning requires.
 
 const (
 	sarifSchema  = "https://json.schemastore.org/sarif-2.1.0.json"
@@ -200,11 +196,9 @@ func writeSARIF(w io.Writer, rep *report, code int) error {
 	return encodeLogSafeJSON(w, doc)
 }
 
-// sarifURI turns a display path into a SARIF artifact URI. Relative paths
-// stay relative with forward slashes (GitHub resolves them from the
-// repository root); absolute paths become file:// URIs. Both are
-// percent-encoded, and net/url prefixes "./" when a relative path's first
-// segment holds a colon, so it cannot be misread as a URI scheme.
+// sarifURI turns a display path into an artifact URI: relative paths stay
+// relative (GitHub resolves them from the repo root), absolute ones become
+// file:// URIs. net/url prefixes "./" when the first segment holds a colon.
 func sarifURI(p string) string {
 	slash := filepath.ToSlash(p)
 	if filepath.IsAbs(p) {
@@ -216,8 +210,7 @@ func sarifURI(p string) string {
 	return (&url.URL{Path: slash}).String()
 }
 
-// ruleName turns EMAIL_ADDRESS into EmailAddress (SARIF rule names are
-// conventionally PascalCase identifiers).
+// ruleName turns EMAIL_ADDRESS into EmailAddress.
 func ruleName(entity string) string {
 	var b strings.Builder
 	for _, part := range strings.Split(entity, "_") {

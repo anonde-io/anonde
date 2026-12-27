@@ -1,10 +1,7 @@
-# A custom recognizer file in the layout of Presidio's ad-hoc recognizer
-# YAML. Porting such a file to anonde takes these edits:
+# A recognizer file in Presidio's ad-hoc YAML layout. To port one to anonde:
 #   1. add "version: 1" at the top;
-#   2. keep every regex valid Go RE2 (no lookahead, lookbehind or
-#      backreferences);
-#   3. make sure each recognizer has supported_language (anonde does not
-#      default it to "en").
+#   2. keep every regex valid Go RE2 (no lookahead, lookbehind, backreferences);
+#   3. give each recognizer a supported_language (there is no "en" default).
 # See "Differences from Presidio" in docs/CONFIG.md.
 version: 1
 recognizers:

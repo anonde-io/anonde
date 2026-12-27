@@ -22,8 +22,7 @@ func TestTHTNINRecognizer(t *testing.T) {
 		{"bad check digit", "Thai ID " + intlaTestBump(id), ""},
 		{"province that does not exist", "Thai ID " + badProv, ""},
 		{"gated: no keyword", "Order " + id, ""},
-		// The keyword ends 42 runes (126 bytes) before the number: inside the
-		// 64-rune window although it is far outside 64 bytes.
+		// 42 runes (126 bytes) from the keyword: inside the 64-rune window.
 		{"rune window, not bytes", "บัตรประชาชน " + strings.Repeat("ก", 40) + " " + id, id},
 		{"keyword beyond the rune window", "บัตรประชาชน " + strings.Repeat("ก", 70) + " " + id, ""},
 		{"EAN-13 style barcode without keyword", "EAN " + id, ""},

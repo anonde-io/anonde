@@ -1,9 +1,7 @@
 # Dockerfile.anonde-ner — anonde server with the GLiNER NER backend
-# baked in. Larger image (the 0.2.0 linux/arm64 image is 1.19 GB
-# compressed, 2.66 GB on disk with containerd; see docs/DEPLOYMENT.md;
-# see the INT8 note and SIGNATURE_QUANT below for smaller builds) but
-# self-contained: no model download at startup, no outbound network
-# needed, deterministic cold start.
+# baked in. Large image (sizes in docs/DEPLOYMENT.md) but self-contained:
+# no model download at startup, no outbound network, deterministic cold
+# start.
 #
 # For lighter deployments serving only structured German clinical text
 # (Patient: …, MRN, etc.), use Dockerfile.anonde instead — that builds
@@ -19,12 +17,10 @@
 #     yalue/onnxruntime_go, which is a CGO binding to libonnxruntime. The
 #     gomlx/onnx-gomlx pure-Go ONNX path was tried but cannot lower
 #     GLiNER's `NonZero` op (data-dependent shape).
-#   - The runtime base is debian:bookworm-slim: it has glibc and the
-#     dynamic linker (ld-linux) that libonnxruntime needs, and the
-#     poppler and tesseract packages the PDF endpoint uses.
-#   - libonnxruntime.so.1 is fetched from Microsoft's NuGet package
-#     (Microsoft.ML.OnnxRuntime) at build time, checked against a pinned
-#     SHA-256, and COPYed into the runtime image.
+#   - Runtime base is debian:bookworm-slim: glibc and ld-linux for
+#     libonnxruntime, plus poppler and tesseract for the PDF endpoint.
+#   - libonnxruntime.so.1 comes from the Microsoft.ML.OnnxRuntime NuGet
+#     package, checked against a pinned SHA-256.
 #   - The English-trained PII model (`knowledgator/gliner-pii-base-v1.0`,
 #     ~370 MB FP32 ONNX) is downloaded during the build stage and baked
 #     into /models in the runtime image. The matrix proved FP32 leaks
@@ -34,8 +30,7 @@
 #     the threshold on multilingual legal / clinical text. Memory-
 #     constrained deployments can swap back to INT8 by setting
 #     `GLINER_ONNX_FILE=onnx/model_quint8.onnx` in both ENV blocks below
-#     and rebuilding (a smaller ONNX file, so a smaller image); it is an
-#     ENV, not a build argument. The multilingual variant was tried first but its sigmoid
+#     (an ENV, not a build argument). The multilingual variant was tried first but its sigmoid
 #     scores ran 4-5x lower than the English base on identical text
 #     (e.g. PERSON@0.17 vs 0.80 on "Elena Rossi"), making per-deployment
 #     threshold tuning brittle.
@@ -152,9 +147,7 @@ RUN mkdir -p /models/signature && \
 # buildx multi-arch story from the distroless variant carries over via
 # $TARGETPLATFORM.
 #
-# Image size (signature model is always baked): the fp32 default is the
-# size in the header; fp16 and int8 shrink the image by the model-size
-# deltas listed at SIGNATURE_QUANT above (not re-measured as whole images).
+# The signature model is always baked; SIGNATURE_QUANT (above) trades size for recall.
 FROM debian:bookworm-slim
 ARG TARGETARCH
 

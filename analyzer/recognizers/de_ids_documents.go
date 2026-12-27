@@ -6,79 +6,42 @@ import (
 )
 
 // German identity documents and health-system numbers that share one surface
-// (eight to ten upper-case letters and digits): Personalausweis, Reisepass,
-// Krankenversichertennummer (KVNR), lebenslange Arztnummer (LANR) and
-// Betriebsstättennummer (BSNR).
-//
-// One token can satisfy several of these formats: "M700048120" (synthetic)
-// is a valid KVNR and a valid ICAO document number, and a nine-digit number
-// can be a LANR, a BSNR or a passport number. deIDsScanDocuments therefore
-// classifies every token once, giving it to exactly one kind: the kind whose
-// context word is nearest, else the only kind valid without context, else a
-// fixed priority. The five recognizers below each keep their own kind, so no
-// two of them ever report the same span (an exact tie the engine would
-// settle at random).
+// (8 to 10 upper-case letters and digits): Personalausweis, Reisepass, KVNR,
+// LANR and BSNR. One token can fit several formats, so deIDsScanDocuments gives
+// each token to exactly one kind: nearest context word, else the only kind
+// valid without context, else a fixed priority.
 //
 // Sources:
 //
-//   - Personalausweis: PAuswV Anlage 3 (serial number of nine characters from
-//     C F G H J K L M N P R T V W X Y Z and digits; provisional and
-//     replacement ID cards: one letter plus seven digits).
-//     https://www.gesetze-im-internet.de/pauswv/anlage_3.html
-//     The PAuswV lists digits 1-9 only; cards issued earlier carry 0, so 0 is
-//     accepted.
-//   - Reisepass: PassV Anlage 11 note 9 (same alphabet, nine characters;
-//     provisional passports: one letter plus seven digits).
-//     https://www.gesetze-im-internet.de/passv_2007/anlage_11.html
-//   - Check digit of both: ICAO Doc 9303 Part 3, check digits in the MRZ
-//     (weights 7, 3, 1; A-Z = 10-35; filler "<" = 0; modulo 10). The check
-//     digit is NOT one of the nine serial characters: it follows them in the
-//     machine-readable zone (TD1 line 1 for the ID card, TD3 line 2 for the
-//     passport) and on forms that ask for the ten-character number. Presidio's
-//     DeIdCardRecognizer and DePassportRecognizer validate the ninth serial
-//     character as a check digit over the first eight, which rejects about
-//     nine in ten real serial numbers; this file does not copy that.
-//   - KVNR: § 290 SGB V; format and check digit from KBV Datensatzbeschreibung
-//     KVDT v6.10 (27.11.2026), field 3119 "Versicherten_ID" and rule 054
-//     (format "annnnnnnnP"): the letter becomes two digits (A=01 ... Z=26),
-//     the ten digits are weighted 1, 2, 1, 2, ..., the digit sums of the
-//     products are added, and the check digit is that sum modulo 10.
-//     https://update.kbv.de/ita-update/Abrechnung/KBV_ITA_VGEX_Datensatzbeschreibung_KVDT.pdf
-//   - LANR: KBV Richtlinie nach § 75 Abs. 7 SGB V (Arztnummern-Richtlinie,
-//     1.1.2024) § 2: six-digit number, check digit, two-digit Fachgruppe.
-//     Check digit from KVDT v6.10 rules 050 / 056 and their footnote 5: digits
-//     1-6 weighted 4, 9, 4, 9, 4, 9; the check digit is the difference of the
-//     sum modulo 10 to 10 (a difference of 10 gives 0).
-//     https://www.kbv.de/documents/infothek/rechtsquellen/weitere-vertraege/praxen/arzt-und-betriebsstaettennummer/Arztnummern_Richtlinie.pdf
-//   - BSNR: Arztnummern-Richtlinie § 6 and Anlage 1 (nine digits, the first
-//     two a KV Landes- or Bezirksstelle code), KVDT v6.10 rules 049, 061, 062
-//     and 162 (allowed region codes; "35kk..." hospital and "74kk..." SAPV
-//     numbers carry the region in digits 3-4). No check digit exists, so a
-//     BSNR is context-gated.
+//   - Personalausweis: PAuswV Anlage 3 (nine characters from CFGHJKLMNPRTVWXYZ
+//     and digits; provisional cards: one letter plus seven digits). The
+//     PAuswV lists digits 1-9; 0 is accepted because older cards carry it.
+//   - Reisepass: PassV Anlage 11 note 9 (same alphabet and shapes).
+//   - Check digit of both: ICAO Doc 9303 Part 3 (weights 7, 3, 1; A-Z = 10-35;
+//     "<" = 0). It is a tenth character after the nine-character serial.
+//     Presidio validates the ninth serial character as a check digit over
+//     the first eight, which rejects most real serials; this file does not.
+//   - KVNR: § 290 SGB V; KBV KVDT v6.10 field 3119 and rule 054.
+//   - LANR: Arztnummern-Richtlinie (§ 75 Abs. 7 SGB V) § 2; check digit from
+//     KVDT v6.10 rules 050 / 056.
+//   - BSNR: Arztnummern-Richtlinie § 6 and Anlage 1; KVDT v6.10 rules 049, 061,
+//     062, 162. No check digit exists, so a BSNR is context-gated.
 //
 // Gating:
 //
 //   - KVNR: checksum, no context needed.
-//   - ID card / passport: ten characters whose last is the ICAO check digit
-//     of the nine before it, with at least one letter: no context needed. All
-//     other forms (nine-character serial, failed check digit, provisional
-//     eight-character numbers) need a German document word nearby
-//     (deIDsDocGated). In a German-language request ("de", "de-DE", ...) an
-//     English document word ("passport", "id card") counts too. All-digit
-//     tokens are never documents here (except in an ID card MRZ line), see
-//     deIDsClassifyDocument.
-//   - LANR: checksum and a context word (bare nine digits; a tenth of all
-//     nine-digit numbers pass the checksum).
+//   - ID card / passport: ten characters with a valid ICAO check digit and at
+//     least one letter need no context. Other forms need a German document
+//     word nearby (deIDsDocGated), or any document word in a German-language
+//     request. All-digit tokens are never documents, except in an ID card MRZ.
+//   - LANR: checksum and a context word (a tenth of nine-digit numbers pass).
 //   - BSNR: region code and a context word.
 
 var (
 	// deIDsIDCardContext and deIDsPassportContext decide between the two
-	// documents and feed the engine's context boost. They hold English words
-	// too ("passport"), so they gate only in German-language requests: in
-	// English text a "passport number" is more often American or Indian,
-	// and the 8- and 9-character German shapes overlap those (US_PASSPORT
-	// "[A-Z]\d{8}", IN_PASSPORT "[A-Z]\d{7}", both English-only).
-	// deIDsDocGateContext gates in every language.
+	// documents. They hold English words, so they gate only in German-language
+	// requests: elsewhere a "passport number" is more often US_PASSPORT or
+	// IN_PASSPORT, whose shapes overlap these. deIDsDocGateContext gates always.
 	deIDsIDCardContext = deIDsContext{
 		words: []string{"perso", "id card", "identity card", "national id", "id-karte", "personalausweis", "personalausweisnummer", "ausweis", "ausweisnummer"},
 		stems: []string{"ausweis", "identitätskarte"},
@@ -87,13 +50,11 @@ var (
 		words: []string{"pass", "pass-nr", "passnr", "passport", "passport no", "passport number", "travel document", "mrz", "reisepassnummer"},
 		stems: []string{"reisepass", "passnummer", "passport"},
 	}
-	// deIDsDocGateContext is what a document number without a passing check
-	// digit needs nearby: German document words, or an English phrase that
-	// names the German document.
+	// deIDsDocGateContext is what a document number without a valid check
+	// digit needs nearby.
 	deIDsDocGateContext = deIDsContext{
-		// The lower-case word "pass" does not gate: it is also English
-		// ("boarding pass"). The capitalised German noun "Pass" does (see
-		// deIDsDocGated), and so do "pass:" and "Pass-Nr." in any case.
+		// Lower-case "pass" does not gate ("boarding pass"); the capitalised
+		// noun "Pass" does (deIDsDocGated), as do "pass:" and "Pass-Nr.".
 		words: []string{"pass-nr", "passnr", "pass nr", "perso"},
 		stems: []string{
 			"pass:", "ausweis", "reisepass", "passnummer", "identitätskarte",
@@ -120,9 +81,8 @@ var (
 	}
 )
 
-// deIDsICAOAlphabet reports whether c may appear in a German ID card or
-// passport serial number (PAuswV Anlage 3, PassV Anlage 11; 0 accepted for
-// older documents).
+// deIDsICAOAlphabet reports whether c may appear in an ID card or passport
+// serial number (PAuswV Anlage 3, PassV Anlage 11).
 func deIDsICAOAlphabet(c byte) bool {
 	if c >= '0' && c <= '9' {
 		return true
@@ -139,9 +99,8 @@ func deIDsAllICAOAlphabet(s string) bool {
 	return s != ""
 }
 
-// deIDsICAOCheck returns the ICAO Doc 9303 check digit of s (weights 7, 3,
-// 1; digits at face value; A-Z = 10-35; "<" = 0), or -1 if s holds another
-// character.
+// deIDsICAOCheck returns the ICAO Doc 9303 check digit of s, or -1 if s holds
+// another character.
 func deIDsICAOCheck(s string) int {
 	weights := [3]int{7, 3, 1}
 	sum := 0
@@ -163,8 +122,9 @@ func deIDsICAOCheck(s string) int {
 	return sum % 10
 }
 
-// deIDsKVNRValid checks a KVNR: one letter, eight digits, check digit (KVDT
-// field 3119).
+// deIDsKVNRValid checks a KVNR: letter, eight digits, check digit. The letter
+// becomes two digits (A=01), weights alternate 1, 2, digit sums are added,
+// modulo 10 (KVDT rule 054).
 func deIDsKVNRValid(s string) bool {
 	if len(s) != 10 || s[0] < 'A' || s[0] > 'Z' || !digitsOnly(s[1:]) {
 		return false
@@ -182,7 +142,8 @@ func deIDsKVNRValid(s string) bool {
 	return sum%10 == int(s[9]-'0')
 }
 
-// deIDsLANRValid checks the LANR check digit at position 7 (KVDT rules 050 / 056).
+// deIDsLANRValid checks the LANR check digit at position 7: digits 1-6 weighted
+// 4, 9, 4, 9, 4, 9, and 10 minus the sum modulo 10 (KVDT rules 050 / 056).
 func deIDsLANRValid(s string) bool {
 	if len(s) != 9 || !digitsOnly(s) {
 		return false
@@ -195,9 +156,8 @@ func deIDsLANRValid(s string) bool {
 	return (10-sum%10)%10 == int(s[6]-'0')
 }
 
-// deIDsBSNRRegion reports whether kk is a KV Landes- or Bezirksstelle code:
-// KVDT rule 162 plus the Bezirksstellen 89-91 that Anlage 1 of the
-// Arztnummern-Richtlinie still lists.
+// deIDsBSNRRegion reports whether kk is a KV region code: KVDT rule 162 plus
+// the Bezirksstellen 89-91 from Anlage 1 of the Arztnummern-Richtlinie.
 func deIDsBSNRRegion(kk int) bool {
 	switch {
 	case kk >= 1 && kk <= 3, kk >= 6 && kk <= 21, kk == 24, kk == 25, kk == 27,
@@ -208,8 +168,8 @@ func deIDsBSNRRegion(kk int) bool {
 	return false
 }
 
-// deIDsBSNRValid checks the structure of a BSNR: nine digits led by a region
-// code, or by 35 (hospitals) or 74 (SAPV) followed by a region code.
+// deIDsBSNRValid checks a BSNR: nine digits led by a region code, or by 35
+// (hospitals) or 74 (SAPV) plus a region code.
 func deIDsBSNRValid(s string) bool {
 	if len(s) != 9 || !digitsOnly(s) {
 		return false
@@ -224,7 +184,6 @@ func deIDsBSNRValid(s string) bool {
 	return false
 }
 
-// deIDsDocKind is the kind deIDsScanDocuments gives a token.
 type deIDsDocKind uint8
 
 const (
@@ -234,27 +193,23 @@ const (
 	deIDsKindKVNR
 	deIDsKindLANR
 	deIDsKindBSNR
-	// deIDsKindDocument is an ID card or a passport, before
-	// deIDsScanDocuments decides which.
+	// deIDsKindDocument is an ID card or passport, not yet decided.
 	deIDsKindDocument
 )
 
-// deIDsDocHit is a classified token.
 type deIDsDocHit struct {
 	deIDsSpan
 	kind deIDsDocKind
 }
 
-// deIDsDocCandidate is one reading of a token.
 type deIDsDocCandidate struct {
 	kind  deIDsDocKind
 	score float64
 	gated bool // needs a context word of its kind
 }
 
-// deIDsDocPriority breaks a tie when no context word decides: the shape
-// that defines the kind beats one that merely allows it ("M700048120" is a
-// KVNR by definition; an ID card serial only sometimes looks like that).
+// deIDsDocPriority breaks a tie when no context word decides: the shape that
+// defines a kind beats one that merely allows it.
 var deIDsDocPriority = map[deIDsDocKind]int{
 	deIDsKindKVNR:     0,
 	deIDsKindLANR:     1,
@@ -262,20 +217,16 @@ var deIDsDocPriority = map[deIDsDocKind]int{
 	deIDsKindDocument: 3,
 }
 
-// deIDsMRZPassportRE finds the document number of a passport's MRZ line 2
-// (TD3): nine characters, the check digit, then the nationality "D<<". The
-// nationality is glued to the check digit, so deIDsTokens alone would see
-// an eleven-character token.
+// deIDsMRZPassportRE finds the document number of passport MRZ line 2 (TD3).
+// "D<<" is glued to the check digit, so deIDsTokens would see one long token.
 var deIDsMRZPassportRE = regexp.MustCompile(`([0-9A-Z]{9}[0-9])D<<`)
 
-// deIDsScanDocuments classifies every identity-document and health-system
-// token in text.
+// deIDsScanDocuments classifies every document and health-system token in text.
 func deIDsScanDocuments(text, language string) []deIDsDocHit {
-	var lower string // lower-cased on the first candidate token
+	var lower string
 	var hits []deIDsDocHit
 	urls := deIDsURLs(text)
 
-	// MRZ passport line: the "D<<" after the check digit marks a passport.
 	for _, m := range deIDsMRZPassportRE.FindAllStringSubmatchIndex(text, -1) {
 		s, e := m[2], m[3]
 		if urls.contains(s) {
@@ -309,7 +260,6 @@ func deIDsScanDocuments(text, language string) []deIDsDocHit {
 	return hits
 }
 
-// deIDsClassifyDocument gives the token text[s:e] one kind, or none.
 func deIDsClassifyDocument(text, lower, language string, s, e int) (deIDsDocHit, bool) {
 	tok := text[s:e]
 	allDigits := digitsOnly(tok)
@@ -333,11 +283,8 @@ func deIDsClassifyDocument(text, lower, language string, s, e int) (deIDsDocHit,
 			}
 		}
 	case 9:
-		// At least one letter is required. The alphabet allows an all-digit
-		// serial, but drawn uniformly from its 26 characters that happens
-		// for fewer than one in 10,000 serials, while all-digit
-		// nine-character numbers are often LANRs, BSNRs or other
-		// countries' passport numbers.
+		// A letter is required: all-digit serials are very rare, while
+		// nine-digit numbers are often LANRs, BSNRs or foreign passports.
 		if deIDsAllICAOAlphabet(tok) && deIDsHasDigit(tok) && deIDsHasLetter(tok) {
 			cands = append(cands, deIDsDocCandidate{deIDsKindDocument, deIDsScoreContext, true})
 		}
@@ -350,7 +297,7 @@ func deIDsClassifyDocument(text, lower, language string, s, e int) (deIDsDocHit,
 			}
 		}
 	case 8:
-		// Provisional or replacement ID card / passport: letter + 7 digits.
+		// Provisional or replacement document: letter + 7 digits.
 		if tok[0] >= 'A' && tok[0] <= 'Z' && digitsOnly(tok[1:]) {
 			cands = append(cands, deIDsDocCandidate{deIDsKindDocument, deIDsScoreContext, true})
 		}
@@ -375,8 +322,7 @@ func deIDsClassifyDocument(text, lower, language string, s, e int) (deIDsDocHit,
 			}
 			r := deIDsMinRank(rankID, rankPass)
 			if r == deIDsNoRank && deIDsDocGated(text, lower, s, e) {
-				// Only a gate word is near ("dokumentennummer"): eligible,
-				// ranked behind any kind with a word of its own.
+				// Only a gate word is near: eligible, ranked last.
 				r = 2*deIDsContextWindow + 2
 			}
 			return r
@@ -384,11 +330,9 @@ func deIDsClassifyDocument(text, lower, language string, s, e int) (deIDsDocHit,
 		return deIDsNoRank
 	}
 
-	// In a German-language request any document word opens the gate,
-	// English labels included ("Passport: …" in a German form): no English
-	// recognizer runs there to claim the number. Elsewhere only German
-	// gate words do, so US_PASSPORT and IN_PASSPORT keep "passport number
-	// X12345678".
+	// In a German-language request any document word opens the gate, since no
+	// English recognizer runs there. Elsewhere only German gate words do, so
+	// US_PASSPORT and IN_PASSPORT keep "passport number X12345678".
 	docGate := deIDsDocGated(text, lower, s, e) ||
 		(deIDsGermanLanguage(language) && deIDsMinRank(rankID, rankPass) != deIDsNoRank)
 
@@ -419,22 +363,19 @@ func deIDsClassifyDocument(text, lower, language string, s, e int) (deIDsDocHit,
 	return deIDsDocHit{deIDsSpan{s, e, c.score}, kind}, true
 }
 
-// deIDsGermanLanguage reports whether language is German ("de", "de-DE",
-// "de_AT", ...).
+// deIDsGermanLanguage reports whether language is German ("de", "de-DE", ...).
 func deIDsGermanLanguage(language string) bool {
 	return language == "de" || strings.HasPrefix(language, "de-") || strings.HasPrefix(language, "de_")
 }
 
-// deIDsDocGated reports whether a document number without a passing check
-// digit at text[s:e] has a gate word near: one of deIDsDocGateContext, or
-// the German noun "Pass" written with its capital ("Pass-ID", "mit dem Pass").
+// deIDsDocGated reports whether text[s:e] has a gate word near: one of
+// deIDsDocGateContext, or the capitalised noun "Pass".
 func deIDsDocGated(text, lower string, s, e int) bool {
 	return deIDsHasContext(lower, s, e, deIDsDocGateContext) || deIDsCasedWordNear(text, s, e, "Pass")
 }
 
-// deIDsCasedWordNear reports whether w, matched case-sensitively as a whole
-// word (no ASCII letter or digit on either side), occurs within
-// deIDsContextWindow bytes of text[s:e].
+// deIDsCasedWordNear reports whether w occurs, case-sensitive and as a whole
+// word, within deIDsContextWindow bytes of text[s:e].
 func deIDsCasedWordNear(text string, s, e int, w string) bool {
 	lo, hi := s-deIDsContextWindow, e+deIDsContextWindow
 	if lo < 0 {
@@ -465,8 +406,7 @@ func deIDsCasedWordNear(text string, s, e int, w string) bool {
 	return false
 }
 
-// deIDsRankLess reports whether rank a is closer than rank b; deIDsNoRank is
-// farthest.
+// deIDsRankLess reports whether rank a is closer than b; deIDsNoRank is farthest.
 func deIDsRankLess(a, b int) bool {
 	if a == deIDsNoRank {
 		return false
@@ -474,7 +414,6 @@ func deIDsRankLess(a, b int) bool {
 	return b == deIDsNoRank || a < b
 }
 
-// deIDsMinRank returns the closer of two ranks.
 func deIDsMinRank(a, b int) int {
 	if deIDsRankLess(b, a) {
 		return b
@@ -482,8 +421,7 @@ func deIDsMinRank(a, b int) int {
 	return a
 }
 
-// deIDsNewDocRecognizer builds one recognizer over deIDsScanDocuments that
-// keeps the tokens of kind.
+// deIDsNewDocRecognizer builds a recognizer that keeps the tokens of kind.
 func deIDsNewDocRecognizer(name, entity string, kind deIDsDocKind, ctx deIDsContext) *deIDsRecognizer {
 	return &deIDsRecognizer{
 		name:   name,
@@ -502,33 +440,27 @@ func deIDsNewDocRecognizer(name, entity string, kind deIDsDocKind, ctx deIDsCont
 }
 
 // NewDEIDCardRecognizer detects German Personalausweis numbers (DE_ID_CARD).
-// See the file comment for format, check digit and gating.
 func NewDEIDCardRecognizer() *deIDsRecognizer {
 	return deIDsNewDocRecognizer("DEIDCardRecognizer", "DE_ID_CARD", deIDsKindIDCard, deIDsIDCardContext)
 }
 
-// NewDEPassportRecognizer detects German Reisepass numbers (DE_PASSPORT). A
-// token goes to the passport rather than the ID card when a passport context
-// word is closer than an ID-card one, or when it sits in a passport MRZ line.
+// NewDEPassportRecognizer detects German Reisepass numbers (DE_PASSPORT).
 func NewDEPassportRecognizer() *deIDsRecognizer {
 	return deIDsNewDocRecognizer("DEPassportRecognizer", "DE_PASSPORT", deIDsKindPassport, deIDsPassportContext)
 }
 
-// NewDEHealthInsuranceRecognizer detects the Krankenversichertennummer
-// (KVNR, DE_HEALTH_INSURANCE): the ten-character unchangeable part printed on
-// the eGK. Checksum-validated, so it runs without context.
+// NewDEHealthInsuranceRecognizer detects the KVNR (DE_HEALTH_INSURANCE).
+// Checksum-validated, so it needs no context.
 func NewDEHealthInsuranceRecognizer() *deIDsRecognizer {
 	return deIDsNewDocRecognizer("DEHealthInsuranceRecognizer", "DE_HEALTH_INSURANCE", deIDsKindKVNR, deIDsKVNRContext)
 }
 
-// NewDELANRRecognizer detects the lebenslange Arztnummer (DE_LANR). It needs
-// both a valid check digit and a context word.
+// NewDELANRRecognizer detects the lebenslange Arztnummer (DE_LANR).
 func NewDELANRRecognizer() *deIDsRecognizer {
 	return deIDsNewDocRecognizer("DELANRRecognizer", "DE_LANR", deIDsKindLANR, deIDsLANRContext)
 }
 
-// NewDEBSNRRecognizer detects the Betriebsstättennummer (DE_BSNR). It has no
-// check digit, so it needs a valid region code and a context word.
+// NewDEBSNRRecognizer detects the Betriebsstättennummer (DE_BSNR).
 func NewDEBSNRRecognizer() *deIDsRecognizer {
 	return deIDsNewDocRecognizer("DEBSNRRecognizer", "DE_BSNR", deIDsKindBSNR, deIDsBSNRContext)
 }

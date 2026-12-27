@@ -101,14 +101,8 @@ var validatedStructuredRecognizers = map[string]bool{
 	"USNPIRecognizer": true,
 	"USDEARecognizer": true,
 	"USMBIRecognizer": true,
-	// Recognizers added for Presidio parity. Each emits a finding only when
-	// its check passes (the guard test proves that a broken check digit
-	// yields no finding): Rentenversicherungsnummer,
-	// KVNR and LANR check digits; the ABA routing checksum; Luhn for CA_SIN,
-	// the Swedish numbers and ZA_ID (with date and citizenship) and the ZA
-	// income tax number; the TCKN digits 10 and 11; the Thai TNIN mod 11;
-	// the GSTIN mod 36 check character. Some of them are also context-gated;
-	// that does not matter here, since the gate only removes findings.
+	// Presidio-parity recognizers: each emits a finding only when its
+	// checksum passes (the guard test proves it).
 	"DESocialSecurityRecognizer":      true,
 	"DEHealthInsuranceRecognizer":     true,
 	"DELANRRecognizer":                true,
@@ -144,19 +138,15 @@ func ValidatedStructuredRecognizerCount() int {
 	return len(validatedStructuredRecognizers)
 }
 
-// neverEvictEntities are the entity types that never displace an
-// overlapping finding in RemoveConflicts: UUID (detect-only, default
-// operator Keep) and GEO_COORDINATES. Their recognizers score 0.30, the
-// server threshold, so with the default threshold they could only win an
-// exact tie; with a lower threshold (the library default is 0) they would
-// also beat lower-scored findings. This rule closes both.
+// neverEvictEntities never displace an overlapping finding in
+// RemoveConflicts: UUID is detect-only (operator Keep), and both score at the
+// server threshold, so they could win ties or, at a lower threshold, more.
 var neverEvictEntities = map[string]bool{
 	"UUID":            true,
 	"GEO_COORDINATES": true,
 }
 
-// neverEvicts reports whether r is of a type that never displaces another
-// finding.
+// neverEvicts reports whether r's type never displaces another finding.
 func neverEvicts(r RecognizerResult) bool {
 	return neverEvictEntities[r.EntityType]
 }
@@ -189,22 +179,17 @@ func (r RecognizerResult) Overlaps(other RecognizerResult) bool {
 }
 
 // SortResults sorts results by start position, then by score descending,
-// then by length descending, and breaks the remaining ties deterministically:
-// a validated-structured finding (see validatedStructuredRecognizers) first,
-// then EntityType, then RecognizerName, all ascending. The sort is stable, so
-// findings equal in every one of these keys keep their input order.
+// then by length descending, then validated-structured first, EntityType and
+// RecognizerName ascending, so the order is deterministic.
 //
 // The length tiebreaker is what lets RemoveConflicts merge a full date
 // like "12.08.2025" with two same-score partials emitted on overlapping
 // offsets ("12.08." + "2025"); the longer span sorts first and the
 // shorter overlapping ones get dropped.
 //
-// The last three keys only order findings with the same start, score and
-// length, i.e. identical spans. Recognizers run concurrently, so their
-// findings arrive in a different order on every call; without a total order
-// an exact tie (a bare South African ID that is also a Luhn-valid 13-digit
-// CREDIT_CARD, a number valid as both AU_ACN and AU_TFN, an NHS number shaped
-// like a phone number) would get a different label from run to run.
+// The last three keys only break ties between identical spans. Recognizers
+// run concurrently, so without them an exact tie would get a different label
+// from run to run.
 func SortResults(results []RecognizerResult) {
 	sort.SliceStable(results, func(i, j int) bool { return resultLess(results[i], results[j]) })
 }
@@ -229,10 +214,10 @@ func resultLess(a, b RecognizerResult) bool {
 	return a.RecognizerName < b.RecognizerName
 }
 
-// RemoveConflicts removes overlapping results without uncovering any byte
-// that an input finding covered.
+// RemoveConflicts removes overlapping results without uncovering any byte an
+// input finding covered.
 //
-// Resolution rule (which finding keeps an overlapped stretch):
+// Resolution rule:
 //  1. For entity types in nerPreferredEntities (PERSON, ORGANIZATION,
 //     LOCATION, AGE, PROFESSION, NRP); when an NER finding overlaps a
 //     pattern finding, the NER finding wins regardless of score. Pattern
@@ -245,37 +230,23 @@ func resultLess(a, b RecognizerResult) bool {
 //     two findings of the same recognizer class); keep the
 //     higher-scoring span. This preserves the regex+checksum precision
 //     win on shapes patterns match exactly.
-//  3. A UUID or GEO_COORDINATES finding never displaces another finding
-//     (see neverEvicts), and the carve-outs in shouldReplace apply.
+//  3. A UUID or GEO_COORDINATES finding never displaces another (neverEvicts);
+//     the carve-outs in shouldReplace apply.
 //
-// Coverage rule: the loser of a conflict is not dropped whole. Every stretch
-// of it that no kept finding covers comes back as a finding of its own, with
-// the loser's EntityType, Score and RecognizerName. Without this, a narrower,
-// higher-scoring finding inside a wider one left the rest of the wider span
-// in clear text: a deny-list hit "Anna" (1.0) evicted PERSON "Anna Schulz"
-// (0.85) and exposed "Schulz"; DEPhoneRecognizer's "+491-558" (0.85) evicted
-// PhoneRecognizer's whole number (0.75); INAadhaarRecognizer (1.0) on the
-// last group of a UUID evicted the UUID. The output therefore covers exactly
-// the union of the input spans, and no two output findings overlap.
+// Coverage rule: a loser is not dropped whole. Every stretch of it that no
+// kept finding covers comes back as a finding with the loser's type, score and
+// recognizer (a deny-list hit "Anna" must not expose "Schulz" of PERSON
+// "Anna Schulz"). The output covers exactly the union of the input spans and
+// no two output findings overlap.
 //
-// How: the scan compares each finding (in SortResults order) with the last
-// kept one only, exactly as before the coverage rule existed, so it takes the
-// same decisions. A single sweep then gives every stretch that some loser
-// covers and no kept finding covers to the strongest loser over it (see
-// leftoverLess); consecutive stretches of one loser join into one finding.
-// The sweep is O(n log n) in the number of findings, however many losers
-// overlap one stretch.
+// The scan compares each finding with the last kept one only; a sweep then
+// gives each leftover stretch to the strongest loser over it (leftoverLess),
+// in O(n log n). A kept UUID or GEO_COORDINATES finding is not coverage for
+// the sweep: it joins it ranked last, so it keeps only bytes no other finding
+// covers.
 //
-// A kept UUID or GEO_COORDINATES finding is not coverage for the sweep: a
-// loser the scan never compared with it (one that lost to an earlier
-// finding and runs into it) would otherwise give up those bytes to a
-// detect-only finding. It joins the sweep instead, where leftoverLess ranks
-// it last, so it keeps only the bytes no other finding covers.
-//
-// RemoveConflicts has no text, so it cannot tell a stretch of white space or
-// punctuation from one that holds PII, and returns every stretch. Callers
-// that have the text should use RemoveConflictsInText, which drops a
-// returned stretch with no letter or digit in it.
+// With no text, every stretch is returned; use RemoveConflictsInText to drop
+// stretches with no letter or digit.
 func RemoveConflicts(results []RecognizerResult) []RecognizerResult {
 	return removeConflicts(results, nil, "", false)
 }
@@ -284,9 +255,7 @@ func RemoveConflicts(results []RecognizerResult) []RecognizerResult {
 // per-conflict observer. The callback fires once per overlapping
 // pair the resolver examines among the input findings, passing the winner
 // (kept) and loser (discarded) findings in that order. It does not fire for
-// the sweep that gives out the losers' leftover stretches, so the count
-// means what it meant before the coverage rule. nil cb is identical to
-// RemoveConflicts.
+// the leftover sweep. nil cb is identical to RemoveConflicts.
 //
 // Wired through the analyzer engine's metrics Recorder so
 // anonde_conflicts_resolved_total tracks NER-vs-pattern arbitration
@@ -295,20 +264,17 @@ func RemoveConflictsWithCallback(results []RecognizerResult, cb func(winner, los
 	return removeConflicts(results, cb, "", false)
 }
 
-// RemoveConflictsInText is RemoveConflicts for findings on text. It takes
-// the same decisions, but a leftover stretch that holds no letter or digit
-// (white space, punctuation, a lone "+" or "(") is dropped instead of
-// returned as a finding of its own. Every letter and digit an input finding
-// covered stays covered. A stretch that holds one keeps its white space, so
-// every byte of "Gabriele Koch" stays covered when "Koch" wins, except a run
-// of white space at its edge that holds a line break (trimLineBreakEdges):
-// the line break stays in the text.
+// RemoveConflictsInText is RemoveConflicts for findings on text. A leftover
+// stretch with no letter or digit is dropped, and white space at a piece's
+// edge that holds a line break is trimmed (trimLineBreakEdges), so layout
+// stays in the text. Every letter and digit an input finding covered stays
+// covered.
 func RemoveConflictsInText(text string, results []RecognizerResult) []RecognizerResult {
 	return removeConflicts(results, nil, text, true)
 }
 
-// RemoveConflictsInTextWithCallback is RemoveConflictsInText with the
-// per-conflict observer of RemoveConflictsWithCallback.
+// RemoveConflictsInTextWithCallback is RemoveConflictsInText with the observer
+// of RemoveConflictsWithCallback.
 func RemoveConflictsInTextWithCallback(text string, results []RecognizerResult, cb func(winner, loser RecognizerResult)) []RecognizerResult {
 	return removeConflicts(results, cb, text, true)
 }
@@ -324,8 +290,7 @@ func removeConflicts(results []RecognizerResult, cb func(winner, loser Recognize
 	if len(losers) == 0 {
 		return kept
 	}
-	// A kept UUID or GEO finding competes in the sweep instead of counting
-	// as coverage (see RemoveConflicts).
+	// Kept UUID/GEO findings compete in the sweep rather than count as coverage.
 	if slices.ContainsFunc(kept, neverEvicts) {
 		hard := make([]RecognizerResult, 0, len(kept))
 		for _, k := range kept {
@@ -346,10 +311,9 @@ func removeConflicts(results []RecognizerResult, cb func(winner, loser Recognize
 	return kept
 }
 
-// resolveScan is the conflict scan: sorted findings in, non-overlapping kept
-// findings (in start order) and the losers out. It compares each finding with
-// the last kept one only; with the SortResults order that is anonde's
-// documented behaviour, not an optimal cover.
+// resolveScan splits sorted findings into non-overlapping kept ones and
+// losers, comparing each finding with the last kept one only (not an optimal
+// cover).
 func resolveScan(sorted []RecognizerResult, cb func(winner, loser RecognizerResult)) (kept, losers []RecognizerResult) {
 	kept = make([]RecognizerResult, 0, len(sorted))
 	kept = append(kept, sorted[0])
@@ -375,11 +339,9 @@ func resolveScan(sorted []RecognizerResult, cb func(winner, loser RecognizerResu
 	return kept, losers
 }
 
-// leftoverLess orders losers for the leftover sweep, strongest first: a
-// UUID or GEO_COORDINATES loser last (it never takes a stretch another loser
-// covers, as in shouldReplace), then higher score, longer span,
-// validated-structured, EntityType, RecognizerName, earlier start, earlier
-// end. The order is total, so the result does not depend on input order.
+// leftoverLess orders losers strongest first: UUID/GEO last (as in
+// shouldReplace), then score, length and the SortResults keys. It is total, so
+// input order does not matter.
 func leftoverLess(a, b RecognizerResult) bool {
 	if na, nb := neverEvicts(a), neverEvicts(b); na != nb {
 		return nb
@@ -405,8 +367,8 @@ func leftoverLess(a, b RecognizerResult) bool {
 	return a.End < b.End
 }
 
-// rankHeap is a min-heap of loser ranks (indexes into the losers sorted by
-// leftoverLess), so its top is the strongest loser.
+// rankHeap is a min-heap of indexes into losers sorted by leftoverLess; the top
+// is the strongest loser.
 type rankHeap []int
 
 func (h rankHeap) Len() int           { return len(h) }
@@ -420,13 +382,10 @@ func (h *rankHeap) Pop() any {
 	return x
 }
 
-// leftoverStretches returns the stretches that some loser covers and no kept
-// finding covers, each as a finding with the type, score and recognizer of
-// the strongest loser over it (leftoverLess). It sweeps the span boundaries
-// once, with a heap of the losers open at each point: O(n log n) time and
-// O(n) memory for n findings. The returned findings do not overlap each
-// other or kept. With haveText, one that holds no letter or digit is
-// dropped (one outside text is kept as is).
+// leftoverStretches returns the stretches some loser covers and no kept
+// finding covers, each owned by the strongest loser over it. One sweep over
+// span boundaries with a heap of open losers. With haveText, a stretch with no
+// letter or digit is dropped.
 func leftoverStretches(kept, losers []RecognizerResult, text string, haveText bool) []RecognizerResult {
 	ls := make([]RecognizerResult, 0, len(losers))
 	for _, l := range losers {
@@ -486,8 +445,8 @@ func leftoverStretches(kept, losers []RecognizerResult, text string, haveText bo
 		out = append(out, piece)
 	}
 
-	// Between two consecutive points every loser and every covered interval
-	// either spans the whole stretch or none of it.
+	// Between consecutive points each loser and covered interval spans the
+	// whole stretch or none of it.
 	open := &rankHeap{}
 	next, ci := 0, 0
 	run, runStart, runEnd := -1, 0, 0
@@ -522,13 +481,10 @@ func leftoverStretches(kept, losers []RecognizerResult, text string, haveText bo
 	return out
 }
 
-// trimLineBreakEdges narrows [start, end) past a run of white space at
-// either edge when that run holds a line break. A leftover piece is what
-// remains of a losing finding beside the winner, and a line break between
-// two findings is layout, not PII: kept in a piece it would go into the
-// token and the anonymized text would lose the line. An edge run without a
-// line break stays, so the space inside a name split by another finding
-// stays covered. A span outside text is returned unchanged.
+// trimLineBreakEdges narrows [start, end) past edge white space that holds a
+// line break: a line break between findings is layout, and covering it would
+// make the anonymized text lose the line. Edge white space without a line
+// break stays covered.
 func trimLineBreakEdges(text string, start, end int) (int, int) {
 	if start < 0 || end > len(text) || start >= end {
 		return start, end
@@ -560,8 +516,7 @@ func trimLineBreakEdges(text string, start, end int) (int, int) {
 	return start, end
 }
 
-// isLineBreak reports whether r ends a line: LF, CR, VT, FF, NEL, and the
-// Unicode line and paragraph separators.
+// isLineBreak reports whether r ends a line.
 func isLineBreak(r rune) bool {
 	switch r {
 	case '\n', '\r', '\v', '\f', 0x85, 0x2028, 0x2029:
@@ -570,10 +525,9 @@ func isLineBreak(r rune) bool {
 	return false
 }
 
-// hasLetterOrDigit reports whether text[start:end] holds a letter or a digit.
-// A span outside text counts as holding one, and so does a byte that does
-// not decode on its own (a span cut through a multibyte rune), so neither is
-// dropped.
+// hasLetterOrDigit reports whether text[start:end] holds a letter or digit.
+// Out-of-range spans and undecodable bytes count as holding one, so they are
+// never dropped.
 func hasLetterOrDigit(text string, start, end int) bool {
 	if start < 0 || end > len(text) || start > end {
 		return true
@@ -594,12 +548,9 @@ func hasLetterOrDigit(text string, start, end int) bool {
 // shouldReplace decides whether `candidate` should displace `kept` when
 // they overlap. Implements the NER-preference rule from RemoveConflicts.
 func shouldReplace(kept, candidate RecognizerResult) bool {
-	// Detect-only types never displace another finding. UUID's default
-	// operator is Keep, so a UUID that won an overlap would leave the bytes
-	// it took from a redacting finding in clear text; GEO_COORDINATES scores
-	// at the server threshold and must not win either.
-	// The UUID or GEO finding keeps whatever the other finding does not
-	// cover, through the coverage rule in RemoveConflicts.
+	// UUID defaults to operator Keep, so winning an overlap would leave the
+	// bytes it took in clear text; GEO must not win either. They keep only
+	// what the other finding does not cover (coverage rule).
 	if neverEvicts(candidate) != neverEvicts(kept) {
 		return neverEvicts(kept)
 	}

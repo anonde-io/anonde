@@ -118,10 +118,7 @@ func (r *DEPostalCodeRecognizer) Analyze(_ context.Context, text string, _ []str
 			continue
 		}
 		winStart := max(m[0]-dePLZContextWindow, 0)
-		// Cut the window from text, then lower-case it: slicing a
-		// lower-cased copy of the whole text with these offsets reads the
-		// wrong bytes, or panics, after a rune whose lower case has another
-		// length ("STRAẞE" -> "straße").
+		// Lower-case after cutting: ToLower(text) offsets drift ("ẞ" -> "ß").
 		window := strings.ToLower(text[winStart:m[0]])
 		hasContext := false
 		for _, trig := range dePLZContextTriggers {

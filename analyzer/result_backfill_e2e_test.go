@@ -1,11 +1,8 @@
 package analyzer_test
 
 // End-to-end tests for coverage-preserving conflict resolution through the
-// default patterns-only engine (anonde.DefaultAnalyzerEngine). They live in
-// the external test package because the engine wiring imports analyzer.
-//
-// All identifiers are synthetic: generated from random digits and checked
-// against the engine's own recognizers at test time.
+// default engine. External test package: the engine wiring imports analyzer.
+// All identifiers are synthetic.
 
 import (
 	"context"
@@ -43,10 +40,8 @@ func backfillLeaks(text string, s, e int, cov []bool) string {
 	return string(out)
 }
 
-// TestEngine_ConflictsNeverUncoverPII runs the plan's reproductions through
-// the default engine. Before the coverage rule each one left part of the PII
-// in clear text; now every letter and digit of it is covered, and the part
-// the winner does not cover keeps the loser's type.
+// TestEngine_ConflictsNeverUncoverPII: every letter and digit is covered, and
+// the part the winner does not cover keeps the loser's type.
 func TestEngine_ConflictsNeverUncoverPII(t *testing.T) {
 	eng := anonde.DefaultAnalyzerEngine()
 	cases := []struct {
@@ -123,13 +118,8 @@ func backfillDigits(r *rand.Rand, n int) string {
 	return string(b)
 }
 
-// TestEngine_TiePairsAreDeterministic: an exact tie (same span, same score,
-// two types) used to get whichever label the concurrent recognizers delivered
-// first. For each tie pair seen on the bench corpora (plus ZA_ID/CREDIT_CARD,
-// which needs a synthetic input), the test first finds a synthetic value the
-// raw engine reports under both types at one score, then runs the engine 31
-// times and requires one label, the one SortResults' tie-break picks:
-// validated-structured first, then the entity type in byte order.
+// TestEngine_TiePairsAreDeterministic: an exact tie between two types always
+// gets the label SortResults' tie-break picks, over 31 runs.
 func TestEngine_TiePairsAreDeterministic(t *testing.T) {
 	eng := anonde.DefaultAnalyzerEngine()
 	r := rand.New(rand.NewSource(42))

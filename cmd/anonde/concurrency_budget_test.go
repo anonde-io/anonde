@@ -5,10 +5,8 @@ import (
 	"testing"
 )
 
-// TestConcurrencyPeakMiB pins the boot log's estimate to the formula the
-// Helm chart sizes pods with (deploy/helm/anonde/templates/_helpers.tpl:
-// body rounded up to whole MiB, 64 + body × (40 + 20 × (cap − 1))) and to
-// the figures docs/DEPLOYMENT.md derives from it.
+// TestConcurrencyPeakMiB pins the boot log's estimate to the Helm chart's pod-sizing formula
+// (deploy/helm/anonde/templates/_helpers.tpl) and docs/DEPLOYMENT.md.
 func TestConcurrencyPeakMiB(t *testing.T) {
 	const mib = 1 << 20
 	cases := []struct {
@@ -29,10 +27,7 @@ func TestConcurrencyPeakMiB(t *testing.T) {
 	}
 }
 
-// TestConcurrencyBudgetLine checks the boot log's memory figures: none
-// without a body cap, ×1.5 with the bbolt store as in the Helm chart, and
-// the first request apart from each further one when nothing caps
-// concurrency.
+// TestConcurrencyBudgetLine checks the boot log's memory figures: no body cap, bbolt (x1.5), uncapped concurrency.
 func TestConcurrencyBudgetLine(t *testing.T) {
 	const mib = 1 << 20
 	cases := []struct {
@@ -64,8 +59,7 @@ func TestConcurrencyBudgetLine(t *testing.T) {
 	}
 }
 
-// TestStoreIsBbolt checks the boot log's bbolt test against the labels
-// selectStoreBackend really returns.
+// TestStoreIsBbolt checks the boot log's bbolt test against selectStoreBackend's labels.
 func TestStoreIsBbolt(t *testing.T) {
 	for _, backend := range []string{"memory", "bbolt"} {
 		t.Run(backend, func(t *testing.T) {

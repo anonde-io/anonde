@@ -59,9 +59,7 @@ func (r *USBankRecognizer) Analyze(_ context.Context, text string, _ []string, _
 		if windowEnd > n {
 			windowEnd = n
 		}
-		// Lower-case each window after cutting it from text: a lower-cased
-		// copy of the whole text can be shorter or longer ("İ" -> "i"), and
-		// slicing it with these offsets reads the wrong bytes or panics.
+		// Lower-case after cutting: ToLower(text) offsets drift ("İ" -> "i").
 		before := strings.ToLower(text[windowStart:start])
 		after := strings.ToLower(text[end:windowEnd])
 		if !hasContextKeyword(before, usBankContextKeywords) && !hasContextKeyword(after, usBankContextKeywords) {
