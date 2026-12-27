@@ -7,10 +7,6 @@ import (
 	"github.com/anonde-io/anonde/analyzer/recognizers"
 )
 
-// TestParityHooks_ReachDefaultEngine proves every recognizer a per-region
-// hook returns is registered in the default engine. Vacuous while the
-// hooks return nil; it starts biting as soon as a hook returns something
-// and patternRecognizers() stops appending it.
 func TestParityHooks_ReachDefaultEngine(t *testing.T) {
 	registered := map[string]bool{}
 	for _, r := range DefaultAnalyzerEngine().Registry.All() {
@@ -33,9 +29,7 @@ func TestParityHooks_ReachDefaultEngine(t *testing.T) {
 	}
 }
 
-// TestPatternRecognizers_NamesUnique guards Name() uniqueness across the
-// default engine. Registry.Remove and any name-based disable list match
-// on Name(), so two recognizers sharing one would be removed together.
+// Registry.Remove and name-based disable lists match on Name().
 func TestPatternRecognizers_NamesUnique(t *testing.T) {
 	seen := map[string]int{}
 	for _, r := range patternRecognizers() {
