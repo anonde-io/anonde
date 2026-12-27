@@ -2,6 +2,7 @@ package recognizers_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/anonde-io/anonde/analyzer/recognizers"
@@ -159,5 +160,53 @@ func TestCryptoRecognizer(t *testing.T) {
 	results, _ := rec.Analyze(context.Background(), "wallet 1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2", nil, "en")
 	if len(results) != 1 {
 		t.Errorf("expected 1, got %d", len(results))
+	}
+}
+
+func TestCryptoRecognizerNano(t *testing.T) {
+	rec := recognizers.NewCryptoRecognizer()
+	for _, tc := range []struct {
+		text  string
+		want  []string
+		score float64
+	}{
+		{"pay nano_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3 in XNO",
+			[]string{"nano_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3"}, 1.0},
+		{"burn nano_1111111111111111111111111111111111111111111111111111hifc8npp.",
+			[]string{"nano_1111111111111111111111111111111111111111111111111111hifc8npp"}, 1.0},
+		{"legacy xrb_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3",
+			[]string{"xrb_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3"}, 1.0},
+		// last checksum character changed: most likely a typo in a real
+		// address, so it is still redacted, at a lower score
+		{"nano_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr4",
+			[]string{"nano_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr4"}, 0.85},
+		// padding bits set: not an address
+		{"nano_4t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3", nil, 0},
+	} {
+		results, err := rec.Analyze(context.Background(), tc.text, nil, "en")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, r := range results {
+			got = append(got, tc.text[r.Start:r.End])
+			if r.Score != tc.score || r.EntityType != "CRYPTO" {
+				t.Errorf("%q: got score %v entity %s, want score %v", tc.text, r.Score, r.EntityType, tc.score)
+			}
+		}
+		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Errorf("%q: got %v, want %v", tc.text, got, tc.want)
+		}
+	}
+}
+
+// TestCryptoRecognizerNanoNoEditorBoost checks that "nano" (the editor) on a
+// nearby line is not a context keyword, so it cannot boost an ETH-looking
+// fragment of a secret above SECRET.
+func TestCryptoRecognizerNanoNoEditorBoost(t *testing.T) {
+	for _, kw := range recognizers.NewCryptoRecognizer().ContextKeywords()["CRYPTO"] {
+		if kw == "nano" || kw == "xno" {
+			t.Errorf("context keyword %q boosts unrelated matches", kw)
+		}
 	}
 }

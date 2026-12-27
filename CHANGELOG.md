@@ -9,6 +9,13 @@ each such change is called out under a **Changed** or **Removed** heading.
 
 ## [Unreleased]
 
+### Added
+
+- **Nano (XNO) wallet addresses are detected as `CRYPTO`.** The crypto
+  recognizer matches `nano_` addresses (and the legacy `xrb_` prefix) and
+  keeps a match only when its Blake2b-40 checksum is valid, the same way
+  Bitcoin legacy addresses are kept only on a valid Base58Check.
+
 ### Fixed
 
 - **IBANs written in groups of four are detected.** The IBAN recognizer
