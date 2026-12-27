@@ -5,10 +5,8 @@ import (
 	"testing"
 )
 
-// Checksum vectors for the German identifiers in de_ids_*.go. Every value here is
-// synthetic: the bodies were made up and the check digits computed by an
-// independent reference implementation written from the cited specs (not by
-// the code under test). None is a real person's or company's number.
+// Checksum vectors for the German identifiers. All values are synthetic, with
+// check digits computed independently from the cited specs.
 
 func TestDEIDs_ICAOCheck(t *testing.T) {
 	t.Parallel()
@@ -164,9 +162,8 @@ func TestDEIDs_TaxNumberShapes(t *testing.T) {
 	}
 }
 
-// TestDEIDs_OneCheckDigitPasses proves each mod-10 checksum accepts exactly
-// one of the ten possible final digits for a spread of bodies, so a single
-// changed check digit is always caught.
+// TestDEIDs_OneCheckDigitPasses pins that each mod-10 checksum accepts exactly
+// one of ten final digits.
 func TestDEIDs_OneCheckDigitPasses(t *testing.T) {
 	t.Parallel()
 	type scheme struct {
@@ -178,8 +175,6 @@ func TestDEIDs_OneCheckDigitPasses(t *testing.T) {
 		{"KVNR", func(i int, d byte) string { return fmt.Sprintf("%c%08d%c", 'A'+i%26, i*7919%100000000, d) }, deIDsKVNRValid},
 		{"RVNR", func(i int, d byte) string { return fmt.Sprintf("%08d%c%02d%c", i*104729%100000000, 'A'+i%26, i%100, d) }, deIDsRVNRValid},
 		{"LANR", func(i int, d byte) string { return fmt.Sprintf("%06d%c%02d", i*7907%1000000, d, i%100) }, deIDsLANRValid},
-		// VAT through the recognizer's finder: only a passing check digit
-		// scores deIDsScoreValidated, so exactly one of the ten must.
 		{"VAT", func(i int, d byte) string { return fmt.Sprintf("USt-IdNr. DE%08d%c", i*15485863%100000000, d) },
 			func(s string) bool {
 				sp := deIDsFindVAT(s)

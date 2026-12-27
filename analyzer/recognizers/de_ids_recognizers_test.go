@@ -10,7 +10,7 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// Recognizer-level tests for the German ID recognizers. All identifiers are synthetic (see
+// Recognizer-level tests. All identifiers are synthetic (see
 // de_ids_checksums_test.go).
 
 // deIDsHit is a finding reduced to what the tests compare.
@@ -20,14 +20,12 @@ type deIDsHit struct {
 	Score   float64
 }
 
-// deIDsAnalyzeAll runs every ParityDE recognizer over text and returns the
-// findings sorted by start offset, then entity.
+// deIDsAnalyzeAll runs every ParityDE recognizer over text, sorted by start, then entity.
 func deIDsAnalyzeAll(t *testing.T, text string) []deIDsHit {
 	t.Helper()
 	return deIDsAnalyzeLang(t, text, "de")
 }
 
-// deIDsAnalyzeLang is deIDsAnalyzeAll for a given request language.
 func deIDsAnalyzeLang(t *testing.T, text, language string) []deIDsHit {
 	t.Helper()
 	var all []analyzer.RecognizerResult
@@ -258,8 +256,7 @@ func TestDEIDs_Recognizers(t *testing.T) {
 	}
 }
 
-// TestDEIDs_Negatives runs every German ID recognizer over shapes that must not
-// be reported, each with the context words that would open the gates.
+// TestDEIDs_Negatives pins shapes that must not be reported even with context words.
 func TestDEIDs_Negatives(t *testing.T) {
 	t.Parallel()
 	const ctx = "Ausweis Reisepass Versichertennummer LANR BSNR USt-IdNr Steuernummer Kennzeichen Amtsgericht Führerschein: "
@@ -298,8 +295,7 @@ func TestDEIDs_Negatives(t *testing.T) {
 	}
 }
 
-// TestDEIDs_MultibyteOffsets checks byte offsets after multi-byte text: the
-// span must cut the original string exactly at the identifier.
+// TestDEIDs_MultibyteOffsets pins byte offsets after multi-byte text.
 func TestDEIDs_MultibyteOffsets(t *testing.T) {
 	t.Parallel()
 	text := "Frau Müller 🙂 (Größe 1,70 m), 東京: Versichertennummer Q482073154, Führerschein Q217TKZ83X1."
@@ -321,8 +317,7 @@ func TestDEIDs_MultibyteOffsets(t *testing.T) {
 	}
 }
 
-// TestDEIDs_ParityDEShape pins the recognizer set: names, entity types
-// (Presidio's supported_entity strings), languages and context keywords.
+// TestDEIDs_ParityDEShape pins names, entity types, languages and context keywords.
 func TestDEIDs_ParityDEShape(t *testing.T) {
 	t.Parallel()
 	want := map[string]string{
@@ -373,8 +368,7 @@ func TestDEIDs_Lower(t *testing.T) {
 	}
 }
 
-// TestDEIDs_KFZEntityFilter checks that a request naming DE_KFZ without
-// PERSON keeps the full plate: no PERSON finding exists to take the district.
+// TestDEIDs_KFZEntityFilter pins the full plate span when PERSON is not requested.
 func TestDEIDs_KFZEntityFilter(t *testing.T) {
 	t.Parallel()
 	text := "Kfz-Liste:\nErika Mustermann B-XY 98E"
@@ -397,7 +391,7 @@ func TestDEIDs_KFZEntityFilter(t *testing.T) {
 	}
 }
 
-// TestDEIDs_URLIndex checks the URL ranges deIDsIsolated consults.
+// TestDEIDs_URLIndex pins the URL ranges deIDsIsolated consults.
 func TestDEIDs_URLIndex(t *testing.T) {
 	t.Parallel()
 	text := "a Q482073154 https://x.de/?k=Q482073154&y=1 b Q482073154 WWW.x.de#Q482073154 c"
