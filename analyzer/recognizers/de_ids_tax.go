@@ -5,28 +5,19 @@ import (
 	"strings"
 )
 
-// German tax identifiers other than the Steuer-ID (DE_STEUER_ID, which
-// de_steuer_id.go covers): the Umsatzsteuer-Identifikationsnummer and the
-// Steuernummer.
+// German tax identifiers other than the Steuer-ID (de_steuer_id.go): the
+// Umsatzsteuer-Identifikationsnummer and the Steuernummer.
 
 // ---------------------------------------------------------------------------
 // USt-IdNr. (DE_VAT_ID)
 // ---------------------------------------------------------------------------
 //
-// Issued by the Bundeszentralamt für Steuern under § 27a Abs. 1 UStG
-// (https://www.gesetze-im-internet.de/ustg_1980/__27a.html). Format "DE" plus
-// nine digits, per the IHK München overview of EU VAT number formats
-// (https://www.ihk-muenchen.de/ratgeber/steuern/umsatzsteuer/umsatzsteuer-identifikationsnummer/);
-// the BZSt page itself was not reachable. Printed contiguous or grouped 3-3-3
-// with spaces, dots or hyphens.
+// Source: § 27a Abs. 1 UStG; format "DE" plus nine digits (IHK München
+// overview of EU VAT formats), contiguous or grouped 3-3-3.
 //
-// Check digit: no BZSt or EU publication of one was found. The ninth digit
-// is an ISO 7064 MOD 11,10 check digit over the first eight by community
-// consensus (python-stdnum stdnum.de.vat, Presidio DeVatIdRecognizer), not by
-// a normative source. Following plan rule §1.9 (no authoritative source →
-// context-gated), every match needs a context word near; the check digit
-// only sets the score (deIDsScoreValidated when it passes, deIDsScoreSoft
-// when it fails).
+// The ninth digit is an ISO 7064 MOD 11,10 check digit by community consensus
+// (python-stdnum, Presidio), not a normative source, so every match needs a
+// context word and the check digit only sets the score.
 
 var deIDsVATRE = regexp.MustCompile(`DE[ .\-]?\d{3}[ .\-]?\d{3}[ .\-]?\d{3}`)
 
@@ -35,8 +26,7 @@ var deIDsVATContext = deIDsContext{
 	stems: []string{"umsatzsteuer", "ust-id", "ust.-id", "ustid", "ust-nr", "mehrwertsteuer"},
 }
 
-// deIDsISO7064Mod1110 returns the ISO 7064 MOD 11,10 check digit of the
-// digit string s.
+// deIDsISO7064Mod1110 returns the ISO 7064 MOD 11,10 check digit of s.
 func deIDsISO7064Mod1110(s string) int {
 	p := 10
 	for i := 0; i < len(s); i++ {
@@ -76,8 +66,7 @@ func deIDsFindVAT(text string) []deIDsSpan {
 	return out
 }
 
-// NewDEVATIDRecognizer detects the Umsatzsteuer-Identifikationsnummer
-// (DE_VAT_ID). It needs a context word; the check digit only sets the score.
+// NewDEVATIDRecognizer detects the USt-IdNr. (DE_VAT_ID).
 func NewDEVATIDRecognizer() *deIDsRecognizer {
 	return &deIDsRecognizer{
 		name:   "DEVATIDRecognizer",
@@ -91,42 +80,31 @@ func NewDEVATIDRecognizer() *deIDsRecognizer {
 // Steuernummer (DE_TAX_NUMBER)
 // ---------------------------------------------------------------------------
 //
-// The Steuernummer is assigned by the local Finanzamt (it changes when the
-// taxpayer moves; the lifelong Steuer-ID does not).
-//
 // Source: ELSTER interface specification "Prüfung der Steuer- und
-// Steueridentifikationsnummer" (Bayerisches Landesamt für Steuern, Stand
-// 16.11.2026), section 3 and table 4-1, which gives the format printed on
-// tax assessments in every state:
-// https://download.elster.de/download/schnittstellen/Pruefung_der_Steuer_und_Steueridentifikatsnummer.pdf
+// Steueridentifikationsnummer" (BayLfSt, Stand 16.11.2026) section 3 and
+// table 4-1, which gives the formats printed on assessments in every state:
 //
-//   - FF/BBB/UUUUP (2/3/5): BE, HH, NI, RP, SH.
-//   - FFF/BBB/UUUUP (3/3/5): BY, BB, MV, SL, SN, ST, TH.
-//   - FFF/BBBB/UUUP (3/4/4): NW.
-//   - FFBBB/UUUUP (5/5): BW.
-//   - FF BBB UUUUP (2 3 5, spaces): HB; also SH before its EOSS switch, and
-//     HE when the leading 0 is dropped, which the spec says is common.
-//   - 0FF BBB UUUUP (3 3 5, spaces): HE.
-//   - BBB/UUUUP (3/5): BY offices that leave out FFF (spec, notes to 4-1).
-//   - FF/BBB/UUUU/P (2/3/4/1): RP before its EOSS switch (spec, page 13).
-//   - ELSTER format, 13 digits: four-digit Bundesfinanzamtsnummer, "0",
-//     district and number, check digit (FFFF0BBBUUUUP; NW FFFF0BBBBUUUP).
-//     The Bundesfinanzamtsnummer starts with the state number: 10 SL, 11 BE,
+//   - FF/BBB/UUUUP: BE, HH, NI, RP, SH.
+//   - FFF/BBB/UUUUP: BY, BB, MV, SL, SN, ST, TH.
+//   - FFF/BBBB/UUUP: NW.
+//   - FFBBB/UUUUP: BW.
+//   - FF BBB UUUUP (spaces): HB, SH before EOSS, HE without its leading 0.
+//   - 0FF BBB UUUUP (spaces): HE.
+//   - BBB/UUUUP: BY offices that leave out FFF (spec, notes to 4-1).
+//   - FF/BBB/UUUU/P: RP before EOSS (spec, page 13).
+//   - ELSTER, 13 digits: FFFF0BBBUUUUP (NW FFFF0BBBBUUUP). The
+//     Bundesfinanzamtsnummer starts with the state number: 10 SL, 11 BE,
 //     21 SH, 22 HH, 23 NI, 24 HB, 26 HE, 27 RP, 28 BW, 3 BB/SN/ST, 4 MV/TH,
 //     5 NW, 9 BY.
-//   - unified federal format, 12 digits: the 13-digit form without the
-//     inserted 0 (BZSt, "Erklärung Aufbau 12-stellige Steuernummer", as
-//     cited by https://de.wikipedia.org/wiki/Steuernummer).
+//   - unified federal, 12 digits: the 13-digit form without the inserted 0
+//     (BZSt "Erklärung Aufbau 12-stellige Steuernummer").
 //
-// The check digit P differs by state (spec section 6). It is not validated
-// here, so every form needs a context word. Presidio's DeTaxNumberRecognizer
-// expects the 13-digit form to start 01-16, which does not match the state
-// numbers above.
+// The check digit differs by state (spec section 6) and is not validated, so
+// every form needs a context word. Presidio expects the 13-digit form to start
+// 01-16, which does not match the state numbers above.
 //
-// The spaced forms share their shape with phone numbers. They are skipped
-// when a digit, ")", "+" or "/" comes before them (an area or country code,
-// "+49 53 815 08158") or a digit group follows them, so the phone finding
-// keeps the whole number.
+// Spaced forms look like phone numbers, so they are skipped after a digit,
+// ")", "+" or "/" or before a digit group.
 
 var (
 	deIDsTaxSlashRE   = regexp.MustCompile(`\d{2,5}(?:/\d{1,5}){1,3}`)
@@ -144,8 +122,7 @@ var deIDsTaxNumberContext = deIDsContext{
 	stems: []string{"steuernummer", "steuer-nr", "steuernr", "steuer nr", "finanzamt"},
 }
 
-// deIDsTaxPrefixOK reports whether a federal-format Steuernummer starts with
-// a state number.
+// deIDsTaxPrefixOK reports whether a federal-format number starts with a state number.
 func deIDsTaxPrefixOK(s string) bool {
 	switch s[0] {
 	case '3', '4', '5', '9':
@@ -158,8 +135,7 @@ func deIDsTaxPrefixOK(s string) bool {
 	return false
 }
 
-// deIDsTaxSlashOK reports whether the slash groups of s have one of the
-// lengths in deIDsTaxSlashShapes.
+// deIDsTaxSlashOK reports whether s matches a deIDsTaxSlashShapes layout.
 func deIDsTaxSlashOK(s string) bool {
 	parts := strings.Split(s, "/")
 	for _, shape := range deIDsTaxSlashShapes {
@@ -180,9 +156,8 @@ func deIDsTaxSlashOK(s string) bool {
 	return false
 }
 
-// deIDsTaxSpacedFree reports whether the spaced form text[s:e] stands apart
-// from a phone number: no digit, ")", "+" or "/" before it and no digit
-// group after it, across spaces and tabs.
+// deIDsTaxSpacedFree reports whether text[s:e] stands apart from a phone
+// number: no digit, ")", "+" or "/" before it, no digit group after it.
 func deIDsTaxSpacedFree(text string, s, e int) bool {
 	i := s
 	for i > 0 && (text[i-1] == ' ' || text[i-1] == '\t') {
@@ -237,8 +212,7 @@ func deIDsFindTaxNumber(text string) []deIDsSpan {
 	return out
 }
 
-// NewDETaxNumberRecognizer detects the Steuernummer (DE_TAX_NUMBER). Format
-// only, so it needs a context word.
+// NewDETaxNumberRecognizer detects the Steuernummer (DE_TAX_NUMBER).
 func NewDETaxNumberRecognizer() *deIDsRecognizer {
 	return &deIDsRecognizer{
 		name:   "DETaxNumberRecognizer",

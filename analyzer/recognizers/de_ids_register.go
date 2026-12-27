@@ -9,35 +9,22 @@ import (
 
 // Handelsregisternummer (DE_HANDELSREGISTER).
 //
-// Source: Handelsregisterverordnung (HRV).
+// Source: HRV § 3 (divisions A and B) and § 13 (number per division, with an
+// Ortskennzeichen where a court keeps several districts).
 //
-//   - § 3: the register has two divisions, A (sole traders, OHG, KG, EWIV)
-//     and B (AG, SE, KGaA, GmbH, mutual insurers).
-//     https://www.gesetze-im-internet.de/hdlregvfg/__3.html
-//   - § 13 Abs. 1: each entity is entered under a number running within its
-//     division (Registerblatt); § 13 Abs. 2: a court keeping the register for
-//     several districts may number them separately, told apart by an
-//     Ortskennzeichen. https://www.gesetze-im-internet.de/hdlregvfg/__13.html
+// Cited as "HRA 12345" / "HRB 12345". One trailing " B" stays in the span
+// (Berlin Ortskennzeichen, known from practice; the HRV does not spell it
+// out); other suffixes are not matched. "HR B 12345" is not accepted since
+// "HR B 123" also has the shape of a plate. An HRA entry can identify a
+// natural person (Einzelkaufmann).
 //
-// The number is cited with its division, "HRA 12345" / "HRB 12345". One
-// trailing " B" is kept in the span: Berlin register numbers carry it as
-// their Ortskennzeichen ("HRB 12345 B"; known from practice, the HRV text
-// does not spell the suffixes out). Other suffixes are not matched, which
-// leaves at most the suffix visible. "HR B 12345" with an inner space is not
-// accepted, because "HR B 123" also has the shape of a vehicle plate.
-//
-// An HRA entry of a sole trader (Einzelkaufmann) identifies a natural person.
-//
-// Gating: the HRA/HRB prefix anchors the match, and a context word must be
-// near (plan §2.3: format-only recognizers need context). The context list is
-// broad (court, register and legal-form words), since the anchor already
-// carries most of the precision.
+// Gating: the HRA/HRB prefix anchors the match and a context word must be
+// near. The context list is broad since the anchor carries the precision.
 
 var deIDsHandelsregisterRE = regexp.MustCompile(`HR[AB][ \-]?(?:Nr\.?:? ?)?\d{1,6}`)
 
-// deIDsHandelsregisterEnd extends the number at text[:e] over a trailing
-// " B" suffix when that "B" is a token of its own ("HRB 12345 B"), not the
-// first letter of the next word ("HRB 9876 Bonn").
+// deIDsHandelsregisterEnd extends the number at text[:e] over a trailing " B"
+// that is a token of its own, not the start of a word ("HRB 9876 Bonn").
 func deIDsHandelsregisterEnd(text string, e int) int {
 	if !strings.HasPrefix(text[e:], " B") {
 		return e
@@ -79,7 +66,7 @@ func deIDsFindHandelsregister(text string) []deIDsSpan {
 }
 
 // NewDEHandelsregisterRecognizer detects commercial register numbers
-// (DE_HANDELSREGISTER). Anchored on HRA/HRB and gated on a context word.
+// (DE_HANDELSREGISTER).
 func NewDEHandelsregisterRecognizer() *deIDsRecognizer {
 	return &deIDsRecognizer{
 		name:   "DEHandelsregisterRecognizer",

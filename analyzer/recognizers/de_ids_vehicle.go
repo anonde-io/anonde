@@ -10,34 +10,18 @@ import (
 // KFZ-Kennzeichen (DE_KFZ)
 // ---------------------------------------------------------------------------
 //
-// Source: Fahrzeug-Zulassungsverordnung 2023 (FZV).
-//
-//   - § 9 Abs. 1: Unterscheidungszeichen of one to three letters for the
-//     administrative district, then an Erkennungsnummer.
-//     https://www.gesetze-im-internet.de/fzv_2023/__9.html
-//   - Anlage 1: the Erkennungsnummer is one or two letters (no Ä, Ö, Ü) and
-//     a number from 1 to 9999 ("A 1 – A 999" ... "AA 1000 – AA 9999").
-//     https://www.gesetze-im-internet.de/fzv_2023/anlage_1.html
-//   - § 10 Abs. 1: "H" after the Erkennungsnummer for historic vehicles.
-//   - § 11 Abs. 2: "E" after the Erkennungsnummer for electric vehicles.
-//
-// District codes may contain Ä, Ö, Ü ("TÜ", "LÖ"); the letters of the
-// Erkennungsnummer may not. A space or hyphen separates the groups, as on
-// paper ("M AB 1234", "M-AB 1234", "M-AB-1234"). Seasonal, export and
+// Source: FZV 2023 § 9 Abs. 1 (one to three letters for the district, then an
+// Erkennungsnummer), Anlage 1 (one or two letters without Ä, Ö, Ü, then 1 to
+// 9999), § 10 Abs. 1 ("H" suffix, historic), § 11 Abs. 2 ("E" suffix,
+// electric). District codes may contain Ä, Ö, Ü ("TÜ"). Seasonal, export and
 // special plates are not covered.
 //
-// Gating: context only. The shape also fits all-caps phrases ("BMW X 5",
-// "ICD C 50").
+// Gating: context only, since the shape also fits all-caps phrases ("BMW X 5").
 //
-// One-letter districts with a hyphen ("B-XY 98E") after a capitalised word:
-// DEAnomalyRecognizer (de_anomaly.go) reads "Erika Mustermann B-" as one
-// PERSON span, because "B-" fits its name-token pattern. A plate span starting
-// at "B" would overlap that span from inside, and the conflict resolver would
-// drop the whole PERSON span for the higher-scoring plate, leaving the name
-// visible. In that position the span starts after the hyphen ("XY 98E"), so
-// the two spans meet without overlapping. The exception is a run made only of
-// context words ("Kennzeichen B-XY 98E"): no name to lose there, so the plate
-// keeps its full span. See deIDsKFZStart.
+// After a capitalised word, DEAnomalyRecognizer reads "Erika Mustermann B-" as
+// one PERSON span. A plate starting at "B" would overlap it from inside, so
+// the span starts after the hyphen there. A run of only context words
+// ("Kennzeichen B-XY 98E") keeps the full span. See deIDsKFZStart.
 
 var deIDsKFZRE = regexp.MustCompile(`[A-ZÄÖÜ]{1,3}[ \-][A-Z]{1,2}[ \-][1-9][0-9]{0,3}[EH]?`)
 
@@ -46,13 +30,13 @@ var deIDsKFZContext = deIDsContext{
 	stems: []string{"kennzeichen", "nummernschild", "fahrzeug", "zulassung"},
 }
 
-// deIDsKFZNameTokenRE matches a capitalised word plus horizontal space at the
-// end of a string: the token shape of DEAnomalyRecognizer's name patterns.
+// deIDsKFZNameTokenRE matches a trailing capitalised word plus space, the
+// token shape of DEAnomalyRecognizer's name patterns.
 var deIDsKFZNameTokenRE = regexp.MustCompile(`[A-ZÄÖÜ][a-zäöüß-]{1,30}[ \t]+$`)
 
-// deIDsKFZStart returns where the plate text[s:e] should start: s, or just
-// after the hyphen of a one-letter district that a preceding run of
-// capitalised words would pull into a heuristic PERSON span.
+// deIDsKFZStart returns where the plate starting at s should start: s, or just
+// after the hyphen of a one-letter district that preceding capitalised words
+// would pull into a PERSON span.
 func deIDsKFZStart(text string, s int) int {
 	_, n := utf8.DecodeRuneInString(text[s:])
 	if s+n >= len(text) || text[s+n] != '-' {
@@ -86,8 +70,8 @@ func deIDsKFZStart(text string, s int) int {
 	return s + n + 1
 }
 
-// deIDsIsContextTerm reports whether word (lower-cased) is one of c's words
-// or contains one of its stems.
+// deIDsIsContextTerm reports whether lower-case word is one of c's words or
+// contains a stem.
 func deIDsIsContextTerm(word string, c deIDsContext) bool {
 	for _, w := range c.words {
 		if word == w {
@@ -106,9 +90,8 @@ func deIDsFindKFZ(text string, q deIDsQuery) []deIDsSpan {
 	var out []deIDsSpan
 	var lower string
 	urls := deIDsURLs(text)
-	// The trim in deIDsKFZStart only serves a PERSON finding; when the
-	// request names entity types without PERSON, no such finding exists and
-	// the plate keeps its full span.
+	// The trim only serves a PERSON finding; without PERSON requested the
+	// plate keeps its full span.
 	trim := q.requests("PERSON")
 	for _, m := range deIDsKFZRE.FindAllStringIndex(text, -1) {
 		if !deIDsIsolated(text, urls, m[0], m[1]) {
@@ -129,7 +112,6 @@ func deIDsFindKFZ(text string, q deIDsQuery) []deIDsSpan {
 }
 
 // NewDEKFZRecognizer detects German vehicle registration plates (DE_KFZ).
-// Format only, so it needs a context word.
 func NewDEKFZRecognizer() *deIDsRecognizer {
 	return &deIDsRecognizer{
 		name:   "DEKFZRecognizer",
@@ -143,42 +125,29 @@ func NewDEKFZRecognizer() *deIDsRecognizer {
 // Führerscheinnummer (DE_FUEHRERSCHEIN)
 // ---------------------------------------------------------------------------
 //
-// Source: Fahrerlaubnis-Verordnung (FeV) Anlage 8, field 5: the licence
-// number is built from the Behördenschlüssel of the licensing authority, a
-// licence number that authority assigns in sequence, a check digit, and the
-// number of the issue of the document.
-// https://www.gesetze-im-internet.de/fev_2010/anlage_8.html
+// Source: FeV Anlage 8 field 5 (Behördenschlüssel, sequence number, check
+// digit, issue number). Layout and check digit come from the German Wikipedia
+// article "Führerscheinnummer", citing the Bundesdruckerei Leitfaden (p. 24),
+// which was not reachable:
 //
-// Character layout and check digit come from a secondary source, the German
-// Wikipedia article "Führerscheinnummer" (mirror
-// https://dewiki.de/Lexikon/F%c3%bchrerscheinnummer), which cites the
-// Bundesdruckerei's "Leitfaden zum Ausfüllen der Bestellunterlagen für die
-// Herstellung eines Kartenführerscheins" (p. 24); the Leitfaden itself was
-// not reachable:
-//
-//   - positions 1-4: Behördenschlüssel; 5-9: sequential number, 00000-ZZZZZ;
-//     10: check digit; 11: issue number (1-9, then A, B, ...).
+//   - positions 1-4 Behördenschlüssel; 5-9 sequence (00000-ZZZZZ); 10 check
+//     digit; 11 issue number.
 //   - check digit: positions 1-9 weighted 9, 8, ..., 1 (A=10 ... Z=35),
-//     sum modulo 11; a remainder of 10 is written "X".
+//     modulo 11; a remainder of 10 is "X".
 //
-// Presidio's DeFuehrerscheinRecognizer expects two letters and eight digits,
-// which the article's own sample layout does not fit.
+// Presidio expects two letters and eight digits, which that layout does not fit.
 //
-// Gating: context only, because the check digit is not from a primary
-// source. A passing check digit raises the score to deIDsScoreValidated; a
-// failing one keeps the match at deIDsScoreSoft. The token must hold at least
-// one letter and one digit: an all-digit eleven-character token is far more
-// often a phone number or a Steuer-ID, and an all-letter one a word
-// ("DEUTSCHLAND"). Pre-2013 paper licences used other numbers and are not
-// covered.
+// Gating: context only, since the check digit has no primary source; it only
+// sets the score. The token needs a letter and a digit, as all-digit tokens
+// are mostly phone numbers or Steuer-IDs. Pre-2013 paper licences are not covered.
 
 var deIDsFuehrerscheinContext = deIDsContext{
 	words: []string{"driving licence", "driving license", "driver's license", "driver license", "drivers license", "licence number", "license number", "feld 5"},
 	stems: []string{"führerschein", "fuehrerschein", "fahrerlaubnis", "führerscheinnummer"},
 }
 
-// deIDsFuehrerscheinCheck returns the check character of the first nine
-// characters of a licence number ('0'-'9' or 'X'), or 0 if one is invalid.
+// deIDsFuehrerscheinCheck returns the check character ('0'-'9' or 'X') of the
+// first nine characters of a licence number, or 0 if one is invalid.
 func deIDsFuehrerscheinCheck(s string) byte {
 	sum := 0
 	for i := 0; i < 9; i++ {
@@ -236,8 +205,7 @@ func deIDsFindFuehrerschein(text string) []deIDsSpan {
 }
 
 // NewDEFuehrerscheinRecognizer detects German driving licence numbers
-// (DE_FUEHRERSCHEIN). It needs a context word; the check digit only sets the
-// score.
+// (DE_FUEHRERSCHEIN).
 func NewDEFuehrerscheinRecognizer() *deIDsRecognizer {
 	return &deIDsRecognizer{
 		name:   "DEFuehrerscheinRecognizer",

@@ -10,13 +10,10 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// Lane L5 overlap tests through the default engine (patterns only), with the
-// server's defaults: score threshold 0.3, conflicts removed. Each case pins
-// which finding survives where an L5 recognizer and an existing one fire on
-// the same characters, and reruns the engine to prove the outcome does not
-// depend on recognizer scheduling (SortResults is unstable, so an exact tie
-// of span, score and length would flip between runs). All identifiers are
-// synthetic.
+// Overlap tests through the default patterns-only engine (threshold 0.3,
+// conflicts removed): which finding survives where a German ID recognizer and
+// an existing one fire on the same characters. Reruns prove the outcome does not
+// depend on scheduling. All identifiers are synthetic.
 
 type deIDsEngineCase struct {
 	name     string
@@ -110,11 +107,9 @@ func TestDEIDs_EngineOverlaps(t *testing.T) {
 	}
 }
 
-// TestDEIDs_EngineKeepsEnclosingFindings pins leak safety where an L5 span
-// would sit inside or across a wider finding of another recognizer: every
-// listed surface must stay fully covered by the union of the engine's
-// findings, as it is without the L5 recognizers. Names are made up or the
-// official specimen name.
+// TestDEIDs_EngineKeepsEnclosingFindings pins leak safety: where an ID span
+// sits inside or across a wider finding, every listed surface must stay fully
+// covered by the engine's findings.
 func TestDEIDs_EngineKeepsEnclosingFindings(t *testing.T) {
 	e := anonde.DefaultAnalyzerEngine()
 	cases := []struct {
