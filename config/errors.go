@@ -104,6 +104,10 @@ var (
 	unknownFieldRE = regexp.MustCompile(`^field (.+) not found in type config\.(\w+)$`)
 	unmarshalRE    = regexp.MustCompile("(?s)^cannot unmarshal (!!\\w+)(?: `.*`)? into (\\S+)$")
 	unknownAliasRE = regexp.MustCompile(`(?s)^unknown anchor .* referenced$`)
+	duplicateKeyRE = regexp.MustCompile(`(?s)^mapping key "(.*)" already defined at line (\d+)$`)
+	// schemaKeyRE matches keys that look like the schema's; any other key may
+	// be a deny-list term written as a key, so it is not echoed.
+	schemaKeyRE = regexp.MustCompile(`^[a-z_]{1,64}$`)
 )
 
 // yamlKindWords names YAML tags so type errors never echo the value (it may be PII).
@@ -195,7 +199,11 @@ func decodeIssues(err error) issues {
 		}
 		if fm := unknownFieldRE.FindStringSubmatch(is.Message); fm != nil {
 			key, spec := fm[1], fm[2]
-			is.Message = fmt.Sprintf("unknown key %q %s (allowed: %s)", key, specContext[spec], strings.Join(specKeys[spec], ", "))
+			shown := ""
+			if schemaKeyRE.MatchString(key) {
+				shown = strconv.Quote(key) + " "
+			}
+			is.Message = fmt.Sprintf("unknown key %s%s (allowed: %s)", shown, specContext[spec], strings.Join(specKeys[spec], ", "))
 			if hint, ok := presidioKeyHints[spec][key]; ok {
 				is.Message += "; " + hint
 			}
@@ -209,6 +217,8 @@ func decodeIssues(err error) issues {
 				want = um[2]
 			}
 			is.Message = fmt.Sprintf("got %s, want %s", got, want)
+		} else if dm := duplicateKeyRE.FindStringSubmatch(is.Message); dm != nil && !schemaKeyRE.MatchString(dm[1]) {
+			is.Message = "mapping key already defined at line " + dm[2]
 		} else if unknownAliasRE.MatchString(is.Message) {
 			// Never echo the alias name: it may be a deny-list term.
 			is.Message = "a value starts with * and YAML reads it as an alias; quote values that start with *, e.g. \"*\""

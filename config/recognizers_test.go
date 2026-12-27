@@ -395,6 +395,8 @@ func TestParseRecognizers_NeverEchoesDenyTerms(t *testing.T) {
 		recognizer(okBody + "    deny_list: [{Jane Roe: x}]\n"),
 		recognizer(okBody + "    deny_list: \"Jane\\nRoe\"\n"),
 		recognizer(okBody + "    deny_list: [*Jane]\n"),
+		recognizer(okBody + "    deny_list: {Jane Roe: 1, Jane Roe: 2}\n"),
+		recognizer(okBody + okPattern + "    Jane Roe: 1\n"),
 	} {
 		_, err := ParseRecognizers("bad.yaml", []byte(src))
 		if err == nil {
@@ -402,6 +404,21 @@ func TestParseRecognizers_NeverEchoesDenyTerms(t *testing.T) {
 		}
 		if strings.Contains(err.Error(), "Jane") {
 			t.Fatalf("error echoes a deny-list term:\n%v", err)
+		}
+	}
+}
+
+// TestParseRecognizers_NeverEchoesRegexes: an invalid regex is described, not
+// repeated.
+func TestParseRecognizers_NeverEchoesRegexes(t *testing.T) {
+	for _, re := range []string{`(?<=Patient )Jane Roe\b`, `Jane Roe((`, `Jane\8`} {
+		src := recognizer(okBody + "    patterns:\n      - {name: p, regex: '" + re + "', score: 0.5}\n")
+		_, err := ParseRecognizers("bad.yaml", []byte(src))
+		if err == nil || !strings.Contains(err.Error(), "invalid regex") {
+			t.Fatalf("regex %q: err = %v, want invalid regex", re, err)
+		}
+		if strings.Contains(err.Error(), "Jane") {
+			t.Fatalf("error echoes the regex:\n%v", err)
 		}
 	}
 }
