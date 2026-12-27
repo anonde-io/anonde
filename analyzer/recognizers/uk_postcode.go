@@ -2,16 +2,9 @@ package recognizers
 
 import "regexp"
 
-// UK postcode format: UPU addressing sheet for the UK (upu.int, gbrEn.pdf) gives six
-// formats plus GIR 0AA with one space between outward and inward code; ESFA ILR
-// Appendix C bars C, I, K, M, O and V from the inward code; Home Office BDT section 3
-// bars I and Z as the second letter of a two-letter area.
-//
-// Royal Mail's per-position letter rules are not applied: the PAF guide was
-// unreachable and extra precision would only cost recall.
-//
-// The space is optional ("SW1A1AA"). Upper case only: lower-case runs ("mp3 4th") are
-// common in prose.
+// UK postcode: UPU addressing sheet formats plus GIR 0AA; ESFA ILR Appendix C bars C, I, K,
+// M, O, V from the inward code; Home Office BDT section 3 bars I and Z as second area letter.
+// Space optional, upper case only (lower-case runs like "mp3 4th" are common in prose).
 var ukusPostcodeRE = regexp.MustCompile(
 	`\b(?:GIR ?0AA|[A-Z](?:\d{1,2}|[A-HJ-Y]\d{1,2}|\d[A-Z]|[A-HJ-Y]\d[A-Z]) ?\d[ABD-HJLNP-UW-Z]{2})\b`,
 )

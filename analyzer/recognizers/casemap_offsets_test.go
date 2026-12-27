@@ -52,7 +52,7 @@ func TestCaseMap_RecognizersKeepOriginalOffsets(t *testing.T) {
 		text string
 		want []string // surfaces, sorted
 	}{
-		// us_bank.go: used to panic with slice bounds out of range.
+		// us_bank.go: slice bounds with a Turkish dotted I.
 		{"us bank, Turkish label without a keyword", recognizers.NewUSBankRecognizer(), "en",
 			"KİMLİK NUMARASI: 12345678950", nil},
 		{"us bank, dotted I before, digits at the end", recognizers.NewUSBankRecognizer(), "en",

@@ -5,37 +5,19 @@ import (
 	"strings"
 )
 
-// German identity documents and health-system numbers that share one surface
+// German identity documents and health-system numbers sharing one surface
 // (8 to 10 upper-case letters and digits): Personalausweis, Reisepass, KVNR,
-// LANR and BSNR. One token can fit several formats, so deIDsScanDocuments gives
-// each token to exactly one kind: nearest context word, else the only kind
-// valid without context, else a fixed priority.
+// LANR, BSNR. deIDsScanDocuments gives each token to one kind: nearest context
+// word, else the only kind valid without context, else a fixed priority.
 //
-// Sources:
+// Sources: Personalausweis PAuswV Anlage 3; Reisepass PassV Anlage 11 note 9;
+// check digit ICAO Doc 9303 Part 3 (7-3-1); KVNR § 290 SGB V, KVDT v6.10 rule
+// 054; LANR Arztnummern-Richtlinie § 2, KVDT rules 050/056; BSNR same § 6, no
+// check digit. Deviation: Presidio validates the ninth serial character as a
+// check digit, which rejects most real serials; this file does not.
 //
-//   - Personalausweis: PAuswV Anlage 3 (nine characters from CFGHJKLMNPRTVWXYZ
-//     and digits; provisional cards: one letter plus seven digits). The
-//     PAuswV lists digits 1-9; 0 is accepted because older cards carry it.
-//   - Reisepass: PassV Anlage 11 note 9 (same alphabet and shapes).
-//   - Check digit of both: ICAO Doc 9303 Part 3 (weights 7, 3, 1; A-Z = 10-35;
-//     "<" = 0). It is a tenth character after the nine-character serial.
-//     Presidio validates the ninth serial character as a check digit over
-//     the first eight, which rejects most real serials; this file does not.
-//   - KVNR: § 290 SGB V; KBV KVDT v6.10 field 3119 and rule 054.
-//   - LANR: Arztnummern-Richtlinie (§ 75 Abs. 7 SGB V) § 2; check digit from
-//     KVDT v6.10 rules 050 / 056.
-//   - BSNR: Arztnummern-Richtlinie § 6 and Anlage 1; KVDT v6.10 rules 049, 061,
-//     062, 162. No check digit exists, so a BSNR is context-gated.
-//
-// Gating:
-//
-//   - KVNR: checksum, no context needed.
-//   - ID card / passport: ten characters with a valid ICAO check digit and at
-//     least one letter need no context. Other forms need a German document
-//     word nearby (deIDsDocGated), or any document word in a German-language
-//     request. All-digit tokens are never documents, except in an ID card MRZ.
-//   - LANR: checksum and a context word (a tenth of nine-digit numbers pass).
-//   - BSNR: region code and a context word.
+// Documents without a valid ICAO check digit need a document word nearby;
+// all-digit tokens are never documents except in an ID card MRZ.
 
 var (
 	// deIDsIDCardContext and deIDsPassportContext decide between the two

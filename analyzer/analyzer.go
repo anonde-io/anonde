@@ -610,11 +610,8 @@ func analyzeSourcePass(ctx context.Context, r EntityRecognizer, src string, cfg 
 
 // scanDenyList returns DENY_LIST findings (score 1.0) over every
 // case-insensitive occurrence of a deny term; overlapping or touching hits
-// merge into one finding. A term also on the allow list is skipped. There is
-// no hit cap: a cap would leave later occurrences in clear text.
-//
-// Lower-casing can change a rune's UTF-8 length, so hit offsets map back
-// through lowerWithOffsets.
+// merge into one finding. A term also on the allow list is skipped. No hit cap:
+// a cap would leave later occurrences in clear text.
 func scanDenyList(text string, deny, allow []string) []RecognizerResult {
 	if text == "" || len(deny) == 0 {
 		return nil

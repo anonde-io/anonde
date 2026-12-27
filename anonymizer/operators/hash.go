@@ -18,27 +18,16 @@ const (
 // MinHashSaltBytes is the shortest salt Hash accepts (128 bits), matching Presidio.
 const MinHashSaltBytes = 16
 
-// Hash replaces PII with the hex digest of its hash.
-//
-// An unsalted digest is brute-forceable for low-entropy values (phone number,
-// date of birth, postal code, national ID), so hashing alone is not
-// anonymization for them. Set Salt to a secret per-deployment value kept apart
-// from the hashed output.
-//
-// A nil Salt keeps the unsalted output byte for byte; adding a salt changes
-// every digest.
+// Hash replaces PII with the hex digest of its hash. Unsalted digests of
+// low-entropy values (phone, date of birth, national ID) are brute-forceable,
+// so set Salt to a secret per-deployment value. A nil Salt keeps output unchanged.
 type Hash struct {
 	// HashType is the algorithm to use (default: sha256).
 	HashType HashType
 
-	// Salt, when non-nil, is appended to the text before hashing:
-	// hex(H(text || Salt)), the same digest Presidio gives for a
-	// caller-supplied salt. A fixed salt keeps values joinable across runs
-	// (Presidio's default draws a random salt per entity).
-	//
-	// A non-nil Salt shorter than MinHashSaltBytes, including an empty one,
-	// is rejected so an unset environment variable fails loudly instead of
-	// silently producing unsalted digests.
+	// Salt, when non-nil, is appended before hashing: hex(H(text || Salt)), as in
+	// Presidio for a caller-supplied salt. A non-nil Salt under MinHashSaltBytes,
+	// even an empty one, is rejected so an unset env var fails loudly.
 	Salt []byte
 }
 

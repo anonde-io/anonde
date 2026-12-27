@@ -5,17 +5,9 @@ import (
 	"strings"
 )
 
-// GB driver number (16 characters), per DVLA leaflet INS57P (gov.uk):
-//
-//	A  first 5 letters of the surname, padded with 9 ("MAN99")
-//	B  6 digits: birth-year decade, month (+5 on the first digit for women: 01-12
-//	   or 51-62), day, year digit
-//	C  first 2 initials; "9" when there is only one
-//	D  3 random check characters
-//
-// The check characters are random, so there is no checksum; the date in B is the
-// only consistency check. Groups may be joined or single-space separated. Any case,
-// as Presidio; the date check carries the precision.
+// GB driver number (16 characters), DVLA leaflet INS57P: surname (5, 9-padded), 6 date
+// digits (month +5 on the first digit for women), 2 initials ("9" if one), 3 random
+// characters. No checksum, so the date check carries the precision. Any case, as Presidio.
 var ukusDrivingLicenceRE = regexp.MustCompile(`(?i)\b[A-Z][A-Z9]{4} ?\d{6} ?[A-Z][A-Z9] ?[A-Z0-9]{3}\b`)
 
 // ukusSurnameFieldRE is group A: letters, then only 9-padding.

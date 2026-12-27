@@ -9,18 +9,10 @@ import (
 	"unicode"
 )
 
-// Case-insensitive matching as Python's `regex` module does it: under
-// IGNORECASE a character matches a literal or set when one of its cases is
-// in it (a negated set: when none is). Cases are the simple case-folding
-// orbit (unicode.SimpleFold) except pyFoldExceptions: the Turkish i letters
-// (not an equivalence, so RE2 folding cannot express it) and two Greek
-// letters and a ligature Python pairs with their compatibility twins. Under
-// the ASCII flag only ASCII letters have a second case.
-//
-// Code points newer than Go's Unicode tables are left out on both sides, as
-// for \w. RE2's folding is never used: the translator spells every literal
-// and set as an explicit case-sensitive class (TestPyAllCases_MatchPython
-// checks this against `regex`).
+// Case-insensitive matching as Python's `regex` does it: a character matches
+// when one of its cases is in the set, using unicode.SimpleFold except
+// pyFoldExceptions. RE2 folding is never used; the translator spells every
+// literal and set as an explicit case-sensitive class.
 
 // pyFoldExceptions maps a code point to its cases where `regex` (2026.12.19)
 // differs from Go's SimpleFold orbit. Generated from

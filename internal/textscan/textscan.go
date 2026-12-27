@@ -7,10 +7,6 @@ import "strings"
 // OverlapRuns calls fn with [start, end) for every maximal run of overlapping
 // occurrences of needle in haystack. Touching occurrences are separate runs;
 // it stops early when fn returns false.
-//
-// After an occurrence at pos the next starts no earlier than pos+p (p is the
-// needle's smallest period); periodicRun finds the repeats at pos+kp without
-// a new search each.
 func OverlapRuns(haystack, needle string, fn func(start, end int) bool) {
 	m := len(needle)
 	if m == 0 || m > len(haystack) {

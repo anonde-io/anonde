@@ -4,13 +4,9 @@ import "regexp"
 
 // NewCASINRecognizer detects the Canadian Social Insurance Number (CA_SIN).
 //
-// Format: nine digits, the last a Luhn check digit, written bare or as three
-// groups joined by a space or hyphen (CRA, cra-arc.gc.ca/eservices/magmedia/sin-e.pdf).
-// A leading 8 is excluded (CRA Business Number). A leading 0 is accepted,
-// unlike Presidio's ca_sin_recognizer.py: that series is CRA-assigned to people.
-//
-// Gated: nine-digit runs are everywhere and Luhn passes one in ten. "SIN" and
-// "NAS" count only in capitals ("sin" is Spanish for "without").
+// Format: nine digits with a Luhn check digit (CRA); a leading 8 is a Business
+// Number. A leading 0 is accepted, unlike Presidio: it is CRA-assigned to people.
+// Gated: Luhn passes one in ten. "SIN"/"NAS" count only in capitals.
 func NewCASINRecognizer() *intlaRecognizer {
 	return &intlaRecognizer{
 		name:   "CASINRecognizer",

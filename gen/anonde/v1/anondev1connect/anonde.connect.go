@@ -106,14 +106,10 @@ type ServiceClient interface {
 	//
 	// REST: POST /v1/synthesize
 	SynthesizeContent(context.Context, *connect.Request[v1.SynthesizeContentRequest]) (*connect.Response[v1.SynthesizeContentResponse], error)
-	// AnalyzeContent runs detection only and returns the findings without anonymizing. It never
-	// touches the vault or the store and mints no tokens, so it needs no tenant_id. It detects the
-	// same spans as CreateAnonymization, except that in JSON it also reports string values a later
-	// duplicate key shadows (they are still in the submitted content).
-	//
-	// Offsets are EXACT byte offsets into the submitted content, mapped back through JSON escapes,
-	// ANSI sequences, UTF-8 repair and the per-line split; a span inside an escape is widened to
-	// cover the whole escape.
+	// AnalyzeContent runs detection only, never touching the vault or store and minting no tokens,
+	// so it needs no tenant_id. It detects what CreateAnonymization does, except JSON also reports
+	// string values a later duplicate key shadows. Offsets are exact byte offsets into the submitted
+	// content; a span inside an escape is widened to the whole escape.
 	//
 	// REST: POST /v1/analyses
 	AnalyzeContent(context.Context, *connect.Request[v1.AnalyzeContentRequest]) (*connect.Response[v1.AnalyzeContentResponse], error)
@@ -351,14 +347,10 @@ type ServiceHandler interface {
 	//
 	// REST: POST /v1/synthesize
 	SynthesizeContent(context.Context, *connect.Request[v1.SynthesizeContentRequest]) (*connect.Response[v1.SynthesizeContentResponse], error)
-	// AnalyzeContent runs detection only and returns the findings without anonymizing. It never
-	// touches the vault or the store and mints no tokens, so it needs no tenant_id. It detects the
-	// same spans as CreateAnonymization, except that in JSON it also reports string values a later
-	// duplicate key shadows (they are still in the submitted content).
-	//
-	// Offsets are EXACT byte offsets into the submitted content, mapped back through JSON escapes,
-	// ANSI sequences, UTF-8 repair and the per-line split; a span inside an escape is widened to
-	// cover the whole escape.
+	// AnalyzeContent runs detection only, never touching the vault or store and minting no tokens,
+	// so it needs no tenant_id. It detects what CreateAnonymization does, except JSON also reports
+	// string values a later duplicate key shadows. Offsets are exact byte offsets into the submitted
+	// content; a span inside an escape is widened to the whole escape.
 	//
 	// REST: POST /v1/analyses
 	AnalyzeContent(context.Context, *connect.Request[v1.AnalyzeContentRequest]) (*connect.Response[v1.AnalyzeContentResponse], error)

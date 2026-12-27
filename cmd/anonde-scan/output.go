@@ -147,12 +147,8 @@ func encodeLogSafeJSON(w io.Writer, v any) error {
 }
 
 // writeGitHub prints one workflow annotation per finding, plus an error per
-// unscanned file. Findings are "error" when they fail the run, else "warning".
-//
-// Escaping follows @actions/core (command.ts): data escapes % CR LF, properties
-// also : and ,. Each command stays on one line, so a file name or value cannot
-// inject another. The runner parses "::" before the legacy "##[" syntax, so
-// "##[" inside these lines is inert.
+// unscanned file. Escaping follows @actions/core (command.ts), so a file name or
+// value cannot inject another command.
 func writeGitHub(w io.Writer, rep *report) error {
 	level := "warning"
 	if rep.failed() {

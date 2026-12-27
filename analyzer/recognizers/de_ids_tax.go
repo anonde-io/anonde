@@ -12,12 +12,9 @@ import (
 // USt-IdNr. (DE_VAT_ID)
 // ---------------------------------------------------------------------------
 //
-// Source: § 27a Abs. 1 UStG; format "DE" plus nine digits (IHK München
-// overview of EU VAT formats), contiguous or grouped 3-3-3.
-//
-// The ninth digit is an ISO 7064 MOD 11,10 check digit by community consensus
-// (python-stdnum, Presidio), not a normative source, so every match needs a
-// context word and the check digit only sets the score.
+// Source: § 27a Abs. 1 UStG. The ISO 7064 MOD 11,10 check digit is community
+// consensus (python-stdnum, Presidio), not normative, so it only sets the score
+// and every match needs a context word.
 
 var deIDsVATRE = regexp.MustCompile(`DE[ .\-]?\d{3}[ .\-]?\d{3}[ .\-]?\d{3}`)
 
@@ -80,31 +77,14 @@ func NewDEVATIDRecognizer() *deIDsRecognizer {
 // Steuernummer (DE_TAX_NUMBER)
 // ---------------------------------------------------------------------------
 //
-// Source: ELSTER interface specification "Prüfung der Steuer- und
-// Steueridentifikationsnummer" (BayLfSt, Stand 16.11.2026) section 3 and
-// table 4-1, which gives the formats printed on assessments in every state:
+// Source: ELSTER spec "Prüfung der Steuer- und Steueridentifikationsnummer"
+// (BayLfSt) section 3 and table 4-1; 12-digit form: BZSt "Erklärung Aufbau
+// 12-stellige Steuernummer".
 //
-//   - FF/BBB/UUUUP: BE, HH, NI, RP, SH.
-//   - FFF/BBB/UUUUP: BY, BB, MV, SL, SN, ST, TH.
-//   - FFF/BBBB/UUUP: NW.
-//   - FFBBB/UUUUP: BW.
-//   - FF BBB UUUUP (spaces): HB, SH before EOSS, HE without its leading 0.
-//   - 0FF BBB UUUUP (spaces): HE.
-//   - BBB/UUUUP: BY offices that leave out FFF (spec, notes to 4-1).
-//   - FF/BBB/UUUU/P: RP before EOSS (spec, page 13).
-//   - ELSTER, 13 digits: FFFF0BBBUUUUP (NW FFFF0BBBBUUUP). The
-//     Bundesfinanzamtsnummer starts with the state number: 10 SL, 11 BE,
-//     21 SH, 22 HH, 23 NI, 24 HB, 26 HE, 27 RP, 28 BW, 3 BB/SN/ST, 4 MV/TH,
-//     5 NW, 9 BY.
-//   - unified federal, 12 digits: the 13-digit form without the inserted 0
-//     (BZSt "Erklärung Aufbau 12-stellige Steuernummer").
-//
-// The check digit differs by state (spec section 6) and is not validated, so
-// every form needs a context word. Presidio expects the 13-digit form to start
-// 01-16, which does not match the state numbers above.
-//
-// Spaced forms look like phone numbers, so they are skipped after a digit,
-// ")", "+" or "/" or before a digit group.
+// The check digit differs by state and is not validated, so every form needs a
+// context word. Deviation: Presidio expects the 13-digit form to start 01-16,
+// which does not match the state numbers. Spaced forms look like phone numbers,
+// so they are skipped after a digit, ")", "+" or "/" or before a digit group.
 
 var (
 	deIDsTaxSlashRE   = regexp.MustCompile(`\d{2,5}(?:/\d{1,5}){1,3}`)

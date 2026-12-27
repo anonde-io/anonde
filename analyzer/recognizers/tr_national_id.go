@@ -5,14 +5,9 @@ import "regexp"
 // NewTRNationalIDRecognizer detects the Turkish national identification
 // number (TCKN), emitted as TR_NATIONAL_ID.
 //
-// Format: eleven digits, the first never 0, the last two check digits:
-//
-//	d10 = (7·(d1+d3+d5+d7+d9) − (d2+d4+d6+d8)) mod 10
-//	d11 = (d1+…+d10) mod 10
-//
-// The formula matches Presidio's tr_national_id_recognizer.py and
-// python-stdnum (stdnum/tr/tckimlik.py); the issuing authority (NVİ) publishes
-// no algorithm we could reach, so the recognizer is context-gated.
+// Format: eleven digits, first never 0, last two check digits; the formula
+// matches Presidio's tr_national_id_recognizer.py and python-stdnum tr/tckimlik.py.
+// Gated: NVİ publishes no algorithm we could reach.
 func NewTRNationalIDRecognizer() *intlaRecognizer {
 	return &intlaRecognizer{
 		name:   "TRNationalIDRecognizer",

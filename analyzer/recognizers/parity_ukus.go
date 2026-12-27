@@ -50,13 +50,9 @@ type ukusPattern struct {
 	chain bool
 }
 
-// ukusRecognizer is the shared engine for the UK and US recognizers: it runs every
-// pattern, drops URL overlaps and token fragments, applies the validators and cue
-// gate, and keeps the highest score per span.
-//
-// It is deliberately not a ContextProvider: gated matches already have a cue, so a
-// boost would only lift them to one capped score. The engine boost is per entity
-// type, so POSTAL_CODE still gets USZipRecognizer's English keywords (0.4 -> 0.75).
+// ukusRecognizer is the shared engine for the UK and US recognizers: patterns, validators,
+// cue gate, highest score per span. Not a ContextProvider: gated matches already have a
+// cue, so a boost would only lift them to one capped score.
 type ukusRecognizer struct {
 	name      string
 	entity    string

@@ -194,24 +194,14 @@ probes:
 # enable persistence.
 retainedMemoryMiB: ""
 
-# -- Container resources. Without a memory request or limit here, the chart
-# plans memory so the concurrency cap filled with worst-case requests fits
-# beside the retained reserve, and sets GOMEMLIMIT. Plan (0.2.0 images):
-#   in-flight = 64 MiB + body MiB x (40 + 20 x (cap - 1)), x 1.5 with
-#               persistence (bbolt)
-#   GOMEMLIMIT = in-flight + retainedMemoryMiB + 32 MiB (patterns) or
-#               256 MiB (ner)
-#   limit      = GOMEMLIMIT x 10/9 (patterns: at least 512Mi)
-#   ner adds   900 MiB per gliner.poolSize instance, and with the PDF
-#              endpoint on 840 MiB (signature model + tesseract)
-#              + 1100 MiB (ONNX Runtime arena kept after the first PDF)
-#              + 550 MiB per further concurrent request.
-# Defaults: patterns 768Mi (993Mi with persistence); ner 4981Mi, or
-# 2491Mi with pdf.enabled=false. Memory request = limit. CPU request
-# 250m (patterns) / 1 (ner), no CPU limit: throttling stalls inference.
-# Keys set here are merged over the plan; a memory request or limit here
-# turns the memory plan and GOMEMLIMIT off (add GOMEMLIMIT via extraEnv,
-# ~90% of the Go share of the limit).
+# -- Container resources. With no memory request or limit set here, the chart
+# plans memory and sets GOMEMLIMIT (0.2.0 images):
+#   in-flight  = 64 + bodyMiB x (40 + 20 x (cap - 1)), x1.5 with persistence
+#   GOMEMLIMIT = in-flight + retainedMemoryMiB + 32 (patterns) / 256 (ner)
+#   limit      = GOMEMLIMIT x 10/9 (patterns: min 512Mi)
+#   ner adds 900 per gliner.poolSize; PDF adds 840 + 1100 + 550 per extra request.
+# CPU request 250m (patterns) / 1 (ner), no CPU limit. Keys set here are merged
+# over the plan; setting a memory request or limit turns the plan off.
 resources: {}
 
 # /tmp emptyDir size limit (PDF rasterisation scratch). "" = no limit.

@@ -5,13 +5,9 @@ import (
 	"strings"
 )
 
-// ABA routing transit number (RTN): 9 digits, XXXXYYYYC, optionally hyphenated 4-4-1
-// ("0110-0000-9"; each hyphen independent, as Microsoft Purview; Presidio needs both or neither).
-//
-//   - Prefix: Regulation CC, 12 CFR 229 Appendix A (00-12 Federal Reserve districts, +20
-//     for thrifts: 21-32). 61-72 and 80 come from Microsoft Purview's ABA definition,
-//     as the ABA Routing Number Policy PDF was unreachable.
-//   - Check digit: modulus 10, weights 3-7-1 (Nacha Operating Rules, Appendix Three).
+// ABA routing transit number: 9 digits, optionally hyphenated 4-4-1 (each hyphen independent,
+// as Microsoft Purview). Prefix: Regulation CC, 12 CFR 229 Appendix A, plus 61-72 and 80 per
+// Purview. Check digit: mod 10, weights 3-7-1 (Nacha Operating Rules, Appendix Three).
 var ukusABARE = regexp.MustCompile(`\b\d{4}-?\d{4}-?\d\b`)
 
 // ukusABACues gate the match: the checksum passes one random 9-digit number in ten,

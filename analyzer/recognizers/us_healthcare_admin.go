@@ -2,23 +2,13 @@ package recognizers
 
 import "regexp"
 
-// US healthcare administrative identifiers. None has a national syntax, so these are
-// heuristics anchored on the label naming the number.
+// US healthcare administrative identifiers: no national syntax, so heuristics anchored on
+// the label. Sources: CMS-1500 items 23 and 25, EOB reference number (cms.gov), IRS
+// Publication 1635 for EIN. Label and value shapes follow Presidio; RE2 has no lookbehind,
+// so the value is capture group 1.
 //
-//   - Prior authorization and referral: CMS-1500 item 23 (CMS MLN "1500" lesson 4).
-//   - Claim numbers: the EOB reference number (cms.gov/medical-bill-rights).
-//   - Prescription numbers: pharmacy-assigned (CMS Part D 340B companion guide).
-//   - Provider tax IDs: CMS-1500 item 25; EIN format XX-XXXXXXX per IRS Publication 1635.
-//
-// Label and value shapes follow Presidio's us_healthcare_admin_recognizers. RE2 has no
-// lookbehind, so the value is reported via capture group 1. English only.
-//
-// Two tiers per recognizer:
-//   - labelled, 0.9: the label directly precedes the value. Beats the generic digit
-//     patterns (DEClinicalID 0.85, USDriverLicense 0.6, MedicalLicense 0.5/0.85) and stays
-//     below checksum recognizers (1.0).
-//   - prefixed, 0.6: own prefix ("PA-", "CLM-", "RX", "REF-"/"INF-", valid EIN) plus a
-//     nearby cue. Beats MedicalLicense's unboosted 0.5.
+// Tiers: labelled 0.9 (label directly precedes the value); prefixed 0.6 (own prefix plus a
+// nearby cue).
 
 // ukusAdminSep is the label-value separator Presidio accepts ("#", "no.", "number", "id",
 // colon, whitespace), extended for key-value data: '_' or nothing, '=' as well as ':',

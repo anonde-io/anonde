@@ -424,12 +424,9 @@ func (s *scanner) read(t target) ([]byte, *skipEntry, error) {
 // analyze runs the engine per --language, filters by entity, validates spans and
 // applies --allow, then resolves overlaps once over the merged set.
 //
-// Conflicts are resolved after the filters: otherwise an unrequested or allowed
-// finding could win an overlap and then be dropped, taking the reportable one with it.
-//
-// --allow is applied here, not via AnalysisConfig.AllowList, because the engine's
-// allow pass silently drops out-of-range spans that the span check must see.
-// Matching is the engine's: trimmed, case-insensitive equality.
+// Overlaps resolve after filtering so a dropped finding cannot win and take the
+// reportable one with it. --allow is applied here, not via AnalysisConfig.AllowList,
+// because the engine's allow pass silently drops out-of-range spans the span check must see.
 func (s *scanner) analyze(ctx context.Context, text string) ([]analyzer.RecognizerResult, error) {
 	var all []analyzer.RecognizerResult
 	for _, lang := range s.opts.languages {

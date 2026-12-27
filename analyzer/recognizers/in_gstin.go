@@ -4,14 +4,10 @@ import "regexp"
 
 // NewINGSTINRecognizer detects the Indian GSTIN, emitted as IN_GSTIN.
 //
-// Format: fifteen characters: state code, the holder's PAN, an entity code
-// (1-9 then A-Z), the letter Z, and a Luhn mod 36 check character
-// (intlaGSTINCheck, from python-stdnum's stdnum/in_/gstin.py; Presidio checks
-// the structure only). States 01-38 and 97 are accepted; 99 (non-resident
-// providers) carries no PAN.
-//
-// Gated: no issuing-authority text for the structure or check was reachable,
-// so a label such as "GSTIN" is required.
+// Format: state code, PAN, entity code, "Z" and a Luhn mod 36 check character
+// (python-stdnum in_/gstin.py; Presidio checks structure only). State 99
+// carries no PAN and is excluded.
+// Gated: no authority source for the check, so a label such as "GSTIN" is required.
 func NewINGSTINRecognizer() *intlaRecognizer {
 	return &intlaRecognizer{
 		name:   "INGSTINRecognizer",
