@@ -217,49 +217,24 @@ func resultLess(a, b RecognizerResult) bool {
 // RemoveConflicts removes overlapping results without uncovering any byte an
 // input finding covered.
 //
-// Resolution rule:
-//  1. For entity types in nerPreferredEntities (PERSON, ORGANIZATION,
-//     LOCATION, AGE, PROFESSION, NRP); when an NER finding overlaps a
-//     pattern finding, the NER finding wins regardless of score. Pattern
-//     scores for these types come from heuristic recognizers like
-//     DEAnomalyRecognizer (anomaly-based PERSON detection on German
-//     clinical text) that produce deterministic constants (0.85, 1.0);
-//     NER sigmoid outputs (0.40 – 0.85) would always lose under pure
-//     score comparison, wasting the NER's contextual judgement.
-//  2. Otherwise (structured entity types like IBAN, PHONE, DATE, …, or
-//     two findings of the same recognizer class); keep the
-//     higher-scoring span. This preserves the regex+checksum precision
-//     win on shapes patterns match exactly.
-//  3. A UUID or GEO_COORDINATES finding never displaces another (neverEvicts);
-//     the carve-outs in shouldReplace apply.
+// Resolution:
+//  1. For nerPreferredEntities types, an NER finding beats an overlapping
+//     pattern finding regardless of score (heuristic pattern scores are constants).
+//  2. Otherwise the higher score wins, keeping regex+checksum precision.
+//  3. A UUID or GEO_COORDINATES finding never displaces another (neverEvicts).
 //
-// Coverage rule: a loser is not dropped whole. Every stretch of it that no
-// kept finding covers comes back as a finding with the loser's type, score and
-// recognizer (a deny-list hit "Anna" must not expose "Schulz" of PERSON
-// "Anna Schulz"). The output covers exactly the union of the input spans and
-// no two output findings overlap.
-//
-// The scan compares each finding with the last kept one only; a sweep then
-// gives each leftover stretch to the strongest loser over it (leftoverLess),
-// in O(n log n). A kept UUID or GEO_COORDINATES finding is not coverage for
-// the sweep: it joins it ranked last, so it keeps only bytes no other finding
-// covers.
-//
-// With no text, every stretch is returned; use RemoveConflictsInText to drop
-// stretches with no letter or digit.
+// A loser is not dropped whole: stretches no kept finding covers come back with
+// the loser's type, score and recognizer (deny-list "Anna" must not expose
+// "Schulz" of PERSON "Anna Schulz"). The scan is O(n log n); a kept UUID or
+// GEO_COORDINATES finding ranks last in the sweep. Without text every stretch
+// is returned; see RemoveConflictsInText.
 func RemoveConflicts(results []RecognizerResult) []RecognizerResult {
 	return removeConflicts(results, nil, "", false)
 }
 
-// RemoveConflictsWithCallback is RemoveConflicts with an optional
-// per-conflict observer. The callback fires once per overlapping
-// pair the resolver examines among the input findings, passing the winner
-// (kept) and loser (discarded) findings in that order. It does not fire for
-// the leftover sweep. nil cb is identical to RemoveConflicts.
-//
-// Wired through the analyzer engine's metrics Recorder so
-// anonde_conflicts_resolved_total tracks NER-vs-pattern arbitration
-// in production; tests pass nil and ignore the surface.
+// RemoveConflictsWithCallback is RemoveConflicts with an optional observer
+// called with (winner, loser) per overlapping pair, not for the leftover sweep.
+// A nil cb is identical to RemoveConflicts.
 func RemoveConflictsWithCallback(results []RecognizerResult, cb func(winner, loser RecognizerResult)) []RecognizerResult {
 	return removeConflicts(results, cb, "", false)
 }
