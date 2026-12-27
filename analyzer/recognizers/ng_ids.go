@@ -4,20 +4,11 @@ import "github.com/anonde-io/anonde/analyzer"
 
 // Nigerian identifiers. Both are format-only, so both are context-gated.
 
-// NewNGNINRecognizer detects Nigerian National Identification Numbers
-// (NG_NIN): eleven digits issued by the National Identity Management
-// Commission.
+// NewNGNINRecognizer detects Nigerian National Identification Numbers (NG_NIN):
+// eleven digits.
 //
-// Source: NIMC FAQs (2026), nimc.gov.ng: the NIN "is a unique randomly
-// generated 11 digits issued to a successfully enrolled individual". NIMC
-// documents no check digit. Presidio's recognizer applies a Verhoeff check;
-// no NIMC text supports it, and applying it would drop roughly nine real
-// NINs in ten, so none is applied here.
-//
-// Context-gated; score 0.5 (0.85 boosted). That is above the Romanian
-// phone shape's 0.8 on a zero-led eleven-digit run, so a NIN printed next to
-// "NIN" keeps its label, and below the 1.0 of checksum-proven eleven-digit
-// IDs (AU_ABN, DE Steuer-ID, PL_PESEL) on the same digits.
+// Source: NIMC FAQs (nimc.gov.ng). NIMC documents no check digit, so none is
+// applied (Presidio's Verhoeff check would drop most real NINs).
 func NewNGNINRecognizer() analyzer.EntityRecognizer {
 	r := NewValidatedRecognizer(
 		"NGNINRecognizer",
@@ -34,19 +25,12 @@ func NewNGNINRecognizer() analyzer.EntityRecognizer {
 	return intlbGuarded{intlbSingle(r)}
 }
 
-// NewNGVehicleRegistrationRecognizer detects Nigerian vehicle registration
-// plates (NG_VEHICLE_REGISTRATION).
+// NewNGVehicleRegistrationRecognizer detects Nigerian plates (NG_VEHICLE_REGISTRATION).
 //
-// Source: Federal Road Safety Corps plate scheme under the National Road
-// Traffic Regulations 2012, as documented on Wikipedia "Vehicle registration
-// plates of Nigeria" (citing Vanguard 2013 and Premium Times 2022): since
-// 2011 the combination is "ABC-123DE", the first three letters the Local
-// Government Area code; before 2011 it was "AB123-CDE".
-//
-// Format-only, context-gated; score 0.45 (0.8 boosted), below the South
-// African plate recognizer (0.85 boosted), which also matches "ABC123GP"-like
-// text whose suffix is a ZA province code. Generic words ("vehicle",
-// "registration") are not gate words on their own.
+// Source: FRSC plate scheme (Wikipedia "Vehicle registration plates of
+// Nigeria"): ABC-123DE since 2011, AB123-CDE before. Scored below the South
+// African plate recognizer on shared "ABC123GP" text. Generic words such as
+// "vehicle" are not gate words on their own.
 func NewNGVehicleRegistrationRecognizer() analyzer.EntityRecognizer {
 	r := NewValidatedRecognizer(
 		"NGVehicleRegistrationRecognizer",

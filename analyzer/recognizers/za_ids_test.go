@@ -9,11 +9,8 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// Lane L8 (international set B) unit tests. Every identifier below is
-// SYNTHETIC: built to satisfy (or, in the negative cases, to break) the
-// documented format and check digit. None is a real person's or company's
-// number. The helpers here are shared by kr_ids_test.go, ng_ids_test.go,
-// ph_ids_test.go and za_phone_test.go.
+// Unit tests; every identifier is synthetic. The helpers are shared by the other
+// *_ids_test.go files and za_phone_test.go.
 
 // intlbRun runs one recognizer on text and fails the test on error.
 func intlbRun(t *testing.T, r analyzer.EntityRecognizer, text string) []analyzer.RecognizerResult {
@@ -25,10 +22,7 @@ func intlbRun(t *testing.T, r analyzer.EntityRecognizer, text string) []analyzer
 	return out
 }
 
-// intlbWant asserts exactly one finding, of entity, whose span is exactly
-// the substring want (checked by bytes, so multibyte text before the ID
-// proves the offsets are byte offsets landing on the ID itself). It returns
-// the finding.
+// intlbWant asserts exactly one finding of entity whose span is exactly want (byte offsets).
 func intlbWant(t *testing.T, r analyzer.EntityRecognizer, text, entity, want string) analyzer.RecognizerResult {
 	t.Helper()
 	out := intlbRun(t, r, text)
@@ -64,8 +58,6 @@ func intlbScore(t *testing.T, f analyzer.RecognizerResult, want float64) {
 	}
 }
 
-// --- shared helpers --------------------------------------------------------
-
 func TestIntlbValidDate(t *testing.T) {
 	ok := [][3]int{{95, 1, 1}, {0, 2, 29}, {88, 2, 29}, {4, 2, 29}, {99, 12, 31}, {50, 4, 30}}
 	for _, d := range ok {
@@ -81,9 +73,7 @@ func TestIntlbValidDate(t *testing.T) {
 	}
 }
 
-// TestIntlbEmbedded pins the guard every lane recognizer runs behind: a
-// match that is only part of a longer number, URL or e-mail address is
-// dropped (byte offsets; the multibyte prefix proves they are bytes).
+// TestIntlbEmbedded pins the guard: a match that is only part of a longer number, URL or e-mail is dropped.
 func TestIntlbEmbedded(t *testing.T) {
 	cases := []struct {
 		text, match string
@@ -140,9 +130,7 @@ func TestIntlbEmbedded(t *testing.T) {
 	}
 }
 
-// TestIntlbTiered_MergesAndStamps checks the tier wrapper: identical spans
-// from two tiers keep the higher score, and every finding carries the
-// wrapper's name and entity.
+// TestIntlbTiered_MergesAndStamps: identical spans from two tiers keep the higher score and the wrapper's name.
 func TestIntlbTiered_MergesAndStamps(t *testing.T) {
 	r := &intlbTieredRecognizer{name: "XXTestRecognizer", entity: "XX_TEST", languages: []string{"*"}, context: []string{"code"}}
 	r.tiers = []intlbTierSpec{
@@ -161,9 +149,7 @@ func TestIntlbTiered_MergesAndStamps(t *testing.T) {
 	}
 }
 
-// TestParityIntlB_Registry pins the lane's recognizer set: unique names that
-// follow New<Country><Thing>Recognizer / <Country><Thing>Recognizer, one
-// entity each, language "*".
+// TestParityIntlB_Registry pins unique names, one entity each, language "*".
 func TestParityIntlB_Registry(t *testing.T) {
 	recs := ParityIntlB()
 	if len(recs) != 18 {
@@ -188,12 +174,7 @@ func TestParityIntlB_Registry(t *testing.T) {
 	}
 }
 
-// --- ZA_ID_NUMBER ----------------------------------------------------------
-
 func TestIntlbValidZAID(t *testing.T) {
-	// Luhn check digits computed by hand, e.g. 950101014708?: odd positions
-	// 9+0+0+0+4+0 = 13; even positions 511178*2 = 1022356, digit sum 19;
-	// total 32, check (10-2)%10 = 8.
 	valid := []string{
 		"9501010147088", // 1995-01-01, female, citizen
 		"8802295123088", // 1988-02-29 (leap), male, citizen
@@ -224,13 +205,11 @@ func TestIntlbValidZAID(t *testing.T) {
 
 func TestIntlbZAIDNumberRecognizer(t *testing.T) {
 	r := NewZAIDNumberRecognizer()
-	// Always on: no context needed.
 	f := intlbWant(t, r, "ref 9501010147088 ok", "ZA_ID_NUMBER", "9501010147088")
 	intlbScore(t, f, 1.0)
 	intlbWant(t, r, "ID number: 950101 0147 088.", "ZA_ID_NUMBER", "950101 0147 088")
 	intlbWant(t, r, "Müller, ID-nommer 950101-0147-088", "ZA_ID_NUMBER", "950101-0147-088")
-	// The old index digit (A) is not checked: a valid ID with A=0 still
-	// matches (SARS accepts old non-barcoded numbers).
+	// The index digit A is not checked: A=0 still matches.
 	intlbWant(t, r, "id 9501010147005", "ZA_ID_NUMBER", "9501010147005")
 	for _, neg := range []string{
 		"id 9501010147087",  // Luhn fails
@@ -246,8 +225,6 @@ func TestIntlbZAIDNumberRecognizer(t *testing.T) {
 	}
 }
 
-// --- ZA passport -----------------------------------------------------------
-
 func TestIntlbZAPassportRecognizer(t *testing.T) {
 	r := NewZAPassportRecognizer()
 	intlbWant(t, r, "Passport number: A01234567", "ZA_PASSPORT", "A01234567")
@@ -260,12 +237,8 @@ func TestIntlbZAPassportRecognizer(t *testing.T) {
 	intlbNone(t, r, "passport number A012345678x") // runs on
 }
 
-// --- ZA income tax ---------------------------------------------------------
-
 func TestIntlbZAIncomeTaxNumberRecognizer(t *testing.T) {
 	r := NewZAIncomeTaxNumberRecognizer()
-	// Luhn check digits: 012345678? -> 0*2+1+2*2+3+4*2+5+(6*2->3)+7+(8*2->7)
-	// = 38, check 2. 123456789? -> 7; 934567890? -> 9.
 	f := intlbWant(t, r, "SARS tax reference 0123456782", "ZA_INCOME_TAX_NUMBER", "0123456782")
 	intlbScore(t, f, 0.6)
 	intlbWant(t, r, "income tax number: 1234567897", "ZA_INCOME_TAX_NUMBER", "1234567897")
@@ -277,8 +250,6 @@ func TestIntlbZAIncomeTaxNumberRecognizer(t *testing.T) {
 	intlbNone(t, r, "SARS tax reference 01234567820")  // 11 digits
 	intlbNone(t, r, "tax number 012 345 6782 on file") // printed as a phone
 }
-
-// --- ZA VAT ----------------------------------------------------------------
 
 func TestIntlbZAVATNumberRecognizer(t *testing.T) {
 	r := NewZAVATNumberRecognizer()
@@ -294,8 +265,6 @@ func TestIntlbZAVATNumberRecognizer(t *testing.T) {
 	intlbNone(t, r, "VAT reg +27 4123456784")
 }
 
-// --- ZA driver's licence ---------------------------------------------------
-
 func TestIntlbZADriverLicenseRecognizer(t *testing.T) {
 	r := NewZADriverLicenseRecognizer()
 	intlbWant(t, r, "Driving licence number 70120045KLMN on file", "ZA_DRIVER_LICENSE", "70120045KLMN")
@@ -309,8 +278,6 @@ func TestIntlbZADriverLicenseRecognizer(t *testing.T) {
 	intlbNone(t, r, "License no. 2026123456XY for Windows") // not a driving word
 }
 
-// --- ZA company registration -----------------------------------------------
-
 func TestIntlbZACompanyRegistrationRecognizer(t *testing.T) {
 	r := NewZACompanyRegistrationRecognizer()
 	intlbWant(t, r, "Reg No: 2015/123456/07", "ZA_COMPANY_REGISTRATION", "2015/123456/07")
@@ -323,8 +290,6 @@ func TestIntlbZACompanyRegistrationRecognizer(t *testing.T) {
 	intlbNone(t, r, "registration number 2015/1234567/07") // seven-digit sequence
 }
 
-// --- ZA traffic register number --------------------------------------------
-
 func TestIntlbZATrafficRegisterNumberRecognizer(t *testing.T) {
 	r := NewZATrafficRegisterNumberRecognizer()
 	f := intlbWant(t, r, "traffic register number 4512345678901", "ZA_TRAFFIC_REGISTER_NUMBER", "4512345678901")
@@ -333,8 +298,6 @@ func TestIntlbZATrafficRegisterNumberRecognizer(t *testing.T) {
 	intlbNone(t, r, "TRN 9501010147088")              // a valid ZA ID is ZA_ID_NUMBER's
 	intlbNone(t, r, "traffic register number 451234") // too short
 }
-
-// --- ZA licence plate ------------------------------------------------------
 
 func TestIntlbZALicensePlateRecognizer(t *testing.T) {
 	r := NewZALicensePlateRecognizer()
