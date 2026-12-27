@@ -5,15 +5,11 @@ import "regexp"
 // NewSEPersonnummerRecognizer detects the Swedish personnummer and
 // samordningsnummer, both emitted as SE_PERSONNUMMER.
 //
-// Format: Skatteverket SKV 704. YYMMDD, a hyphen (plus sign from age 100), a
-// three-digit birth number and a Luhn check digit over the ten digits; a
-// samordningsnummer adds 60 to the birth day. The twelve-digit form prefixes
-// the century. Validation also requires a real calendar date.
-//
-// Gating: the separator-written form is context-free only under language "sv"
-// (as Presidio scopes it); elsewhere date-stamped references ("Order
-// 231205-0004") pass the date check and need a keyword. Bare digit runs are
-// always gated: Swedish mobile numbers often read as a valid date.
+// Format: Skatteverket SKV 704, YYMMDD[-+]NNNC with a Luhn check digit; a
+// samordningsnummer adds 60 to the day. Needs a real calendar date.
+// Gating: the separator form is context-free only under language "sv" (as
+// Presidio); elsewhere "Order 231205-0004" would match. Bare digits are always
+// gated: mobile numbers often read as a valid date.
 func NewSEPersonnummerRecognizer() *intlaRecognizer {
 	return &intlaRecognizer{
 		name:   "SEPersonnummerRecognizer",

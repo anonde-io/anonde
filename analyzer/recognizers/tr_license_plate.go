@@ -5,15 +5,11 @@ import "regexp"
 // NewTRLicensePlateRecognizer detects Turkish vehicle registration plates,
 // emitted as TR_LICENSE_PLATE.
 //
-// Format: Karayolları Trafik Yönetmeliği (Resmî Gazete, 19 Feb 2014). A
-// province code 01-81, then one letter and four or five digits, two letters
-// and three or four, or three letters and two or three; separated by spaces,
-// hyphens or nothing. Letters are A-Z without Q, W, X (Presidio's
-// [A-PR-VY-Z]), upper case only: lower-case words between numbers in Turkish
-// text are prices, units and dates ("45 bin 500 TL", "15 Kas 24").
-//
-// Gated: format-only. The tail of an Indian registration ("MH 12 AB 1234") is
-// rejected when INVehicleRegistrationRecognizer would report the whole thing.
+// Format: Karayolları Trafik Yönetmeliği (Resmî Gazete, 19 Feb 2014): province
+// code 01-81 plus letters and digits, letters A-Z without Q, W, X. Upper case
+// only: lower-case words between numbers are prices and dates ("45 bin 500 TL").
+// Gated: format-only. The tail of an Indian registration is rejected when
+// INVehicleRegistrationRecognizer reports the whole.
 func NewTRLicensePlateRecognizer() *intlaRecognizer {
 	return &intlaRecognizer{
 		name:   "TRLicensePlateRecognizer",

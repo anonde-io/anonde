@@ -5,12 +5,9 @@ import "regexp"
 // NewSEOrganisationsnummerRecognizer detects the Swedish organisation number
 // of legal entities, emitted as SE_ORGANISATIONSNUMMER.
 //
-// Format: Skatteverket SKV 709, ten digits G00000-000K with a Luhn check
-// digit. The third digit is at least 2, which sets it apart from a
-// personnummer (0 or 1).
-//
-// Gated: Luhn plus the third-digit rule passes about one random ten-digit
-// number in twelve.
+// Format: Skatteverket SKV 709, ten digits with a Luhn check digit and a third
+// digit of at least 2 (a personnummer has 0 or 1).
+// Gated: Luhn plus that rule still passes about 1 in 12 random numbers.
 func NewSEOrganisationsnummerRecognizer() *intlaRecognizer {
 	return &intlaRecognizer{
 		name:   "SEOrganisationsnummerRecognizer",

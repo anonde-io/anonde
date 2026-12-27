@@ -4,11 +4,9 @@ import "regexp"
 
 // NewESPassportRecognizer detects Spanish passport numbers (ES_PASSPORT).
 //
-// Format: PRADO ESP-AO-04001, three letters then six digits. Two letters and
-// six digits is accepted for the older serial (Microsoft Purview's definition).
-//
-// Gated: the shape also fits order references and product codes. Keywords
-// cover es, ca, gl, eu, en, fr, it, de and pt (Presidio keys on es/en only).
+// Format: PRADO ESP-AO-04001, three letters then six digits; two letters for
+// the older serial (Microsoft Purview). Gated: the shape also fits order and
+// product codes. Keywords go beyond Presidio's es/en.
 func NewESPassportRecognizer() *intlaRecognizer {
 	return &intlaRecognizer{
 		name:   "ESPassportRecognizer",

@@ -11,21 +11,11 @@ import (
 )
 
 // ParityIntlA returns the CA, ES, IN, SE, TH and TR recognizers added for
-// Presidio parity. anonde.go's patternRecognizers() appends them, so every
-// engine constructor picks them up.
+// Presidio parity.
 //
-// Gating policy:
-//
-//   - Context-free only when format and checksum come from a reachable
-//     issuing-authority source and the checksum is strong: the
-//     separator-written Swedish personnummer under language "sv", and a
-//     Canadian postal code right after a province symbol.
-//   - Every other surface needs a keyword nearby: format-only ones (CA postal
-//     code, TR plate, ES passport), weak checksums (CA SIN, SE
-//     organisationsnummer: Luhn passes 1 in 10) and unpublished algorithms
-//     (TR national ID, TH TNIN, IN GSTIN).
-//
-// All run for every language ("*"); the gate keeps them precise.
+// Gating: context-free only with a sourced format and strong checksum (the
+// "sv" separator personnummer, a postal code after a province symbol). Every
+// other surface needs a nearby keyword. All run for every language.
 func ParityIntlA() []analyzer.EntityRecognizer {
 	return []analyzer.EntityRecognizer{
 		NewCASINRecognizer(),
@@ -69,13 +59,10 @@ type intlaPattern struct {
 // intlaRecognizer is the shape of the ParityIntlA recognizers. Unlike
 // validatedRecognizer (regional.go):
 //
-//   - the context gate is per surface, so a separator-written form can run
-//     context-free while the bare digit run stays gated;
-//   - keywords are case-insensitive word prefixes and acronyms case-sensitive
-//     whole words, so "SIN" opens the gate but the Spanish "sin" does not;
-//   - it does NOT implement analyzer.ContextProvider, so scores are final. The
-//     exception is the shared POSTAL_CODE type, which other recognizers'
-//     keywords (USZipRecognizer's "zip") boost by up to 0.35.
+//   - the context gate is per surface;
+//   - keywords are case-insensitive prefixes, acronyms case-sensitive words;
+//   - it is not an analyzer.ContextProvider, so scores are final (except the
+//     shared POSTAL_CODE type, boosted by other recognizers' keywords).
 type intlaRecognizer struct {
 	name     string
 	entity   string
@@ -303,15 +290,9 @@ func intlaHasWord(hay, needle string) bool {
 	return false
 }
 
-// intlaIsolated rejects a span that is a fragment of a longer token:
-//
-//   - an ASCII letter, digit, underscore or "@" touching either edge;
-//   - a separator joining it to more digits ("123-456-789-0") or a hyphen
-//     joining it to a word in front ("INV-231205-0004");
-//   - a space-grouped, letter-free match next to another digit group.
-//
-// Otherwise a fixed-length regex matches inside longer tokens, and a fragment
-// that outscores the wider finding would shrink the redaction.
+// intlaIsolated rejects a span that is a fragment of a longer token (word byte,
+// "@", or a separator or hyphen joining it to more digits or a word), so a
+// fragment cannot outscore the wider finding and shrink the redaction.
 func intlaIsolated(text string, s, e int) bool {
 	if s > 0 {
 		b := text[s-1]
