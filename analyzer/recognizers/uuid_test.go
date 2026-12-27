@@ -10,8 +10,7 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// All UUIDs here are generated: random hex with the version and variant
-// digits set per RFC 9562 §4.1 / §4.2. None identifies anything.
+// All UUIDs are random hex with RFC 9562 version and variant digits.
 
 const genTestHex = "0123456789abcdef"
 
@@ -136,8 +135,7 @@ func TestUUID_AdjacentAndRepeated(t *testing.T) {
 	}
 }
 
-// TestUUID_MultibyteOffsets checks byte offsets after multibyte runes, so a
-// span always lands on the UUID and on UTF-8 boundaries.
+// TestUUID_MultibyteOffsets checks byte offsets after multibyte runes.
 func TestUUID_MultibyteOffsets(t *testing.T) {
 	const u = "A7C3E0D2-51B4-4E8F-9A61-2C0B7D5E3F18"
 	for _, prefix := range []string{"Müller → ", "日本語のID：", "🙂 ", "Größe_"} {
@@ -160,9 +158,7 @@ func TestUUID_ShortOrEmptyInput(t *testing.T) {
 	}
 }
 
-// TestUUID_NoContextBoost pins the no-context-words decision: the engine's
-// context enhancer must never lift a UUID above the wider spans it can sit in
-// (see genUUIDScore).
+// TestUUID_NoContextBoost pins that a UUID is never context-boosted (see genUUIDScore).
 func TestUUID_NoContextBoost(t *testing.T) {
 	var rec analyzer.EntityRecognizer = NewUUIDRecognizer()
 	if _, ok := rec.(analyzer.ContextProvider); ok {
@@ -176,15 +172,8 @@ func TestUUID_NoContextBoost(t *testing.T) {
 	}
 }
 
-// TestUUID_LosesToContainingSpans checks the score choice with the conflict
-// resolver directly: a UUID never evicts a span that contains it, whether a
-// pattern URL / EMAIL / SECRET or a GLiNER span at the shipped threshold.
-// TestUUID_NeverOutscoresAThresholdSpan: GLiNER's per-class floors let ID
-// and ORGANIZATION spans through at 0.30 and PERSON lower. A UUID that
-// outscored one of them would drop it whole: the "jsmith-" of a wider PERSON
-// span, or an ID span on exactly the UUID that a detect-only operator would
-// then leave visible. At the threshold the UUID loses or ties, and a tie keeps
-// the span that sorts first.
+// TestUUID_NeverOutscoresAThresholdSpan: GLiNER spans that pass the 0.30
+// threshold (ID, ORGANIZATION, PERSON) must never lose to a UUID.
 func TestUUID_NeverOutscoresAThresholdSpan(t *testing.T) {
 	const text = "user jsmith-3f2b8c1e-9d4a-4f6b-8e2a-1c5d7f9a0b3e logged in"
 	us := strings.Index(text, "3f2b")

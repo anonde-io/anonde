@@ -12,8 +12,7 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// Shared helpers (genEngineCfg, genEngineWithoutL9, genAssertNoCoverageLoss)
-// live in uuid_engine_test.go.
+// Shared helpers live in uuid_engine_test.go.
 
 func TestGeoEngine_FoundAndWholePairCovered(t *testing.T) {
 	eng := anonde.DefaultAnalyzerEngine()
@@ -22,8 +21,7 @@ func TestGeoEngine_FoundAndWholePairCovered(t *testing.T) {
 		{"Ort: 49.9247, 8.3881, Zeit 19:39", "49.9247, 8.3881"},
 		{"41°19'39\"N 72°56'50\"W", "41°19'39\"N 72°56'50\""},
 		{"geo:52.520008,13.404954;u=35", "geo:52.520008,13.404954;u=35"},
-		// The trailing hemisphere letter is left out of the span, so the
-		// street-directional match "W Mount Rainier" does not overlap it.
+		// The hemisphere letter stays out of the span so "W Mount Rainier" does not overlap.
 		{"The cabin is at 46.8523° N, 121.7603° W Mount Rainier side.", "46.8523° N, 121.7603°"},
 		{"Position: 51.5074° N, 0.1278° W\nWeather: sunny", "51.5074° N, 0.1278°"},
 	} {
@@ -47,11 +45,7 @@ func TestGeoEngine_FoundAndWholePairCovered(t *testing.T) {
 	}
 }
 
-// TestGeoEngine_ZipInFraction: USZipRecognizer fires on a five-digit
-// fraction (the "61982" of "8.61982") at 0.55, above the geo
-// score, so the pair is dropped and only those digits are covered, exactly
-// as without this recognizer. Pinned so that a change to either side is a
-// deliberate one.
+// TestGeoEngine_ZipInFraction pins USZipRecognizer (0.55) on the "61982" of "8.61982".
 func TestGeoEngine_ZipInFraction(t *testing.T) {
 	with, without := anonde.DefaultAnalyzerEngine(), genEngineWithoutL9()
 	for _, text := range []string{
@@ -67,8 +61,7 @@ func TestGeoEngine_ZipInFraction(t *testing.T) {
 	}
 }
 
-// TestGeoEngine_URLWins: coordinates inside a maps link (with a cue word
-// nearby) must not shrink the URL finding to the pair.
+// TestGeoEngine_URLWins: coordinates inside a maps link must not shrink the URL finding.
 func TestGeoEngine_URLWins(t *testing.T) {
 	eng := anonde.DefaultAnalyzerEngine()
 	const url = "https://maps.example.com/?q=52.520008,13.404954"
@@ -82,11 +75,8 @@ func TestGeoEngine_URLWins(t *testing.T) {
 	}
 }
 
-// TestGeoEngine_NoCoverageLoss is the leak guard for GEO_COORDINATES: random
-// coordinates in every notation, in prose, address, URL, JSON and log
-// templates, including a capitalised word or a line break right after the
-// pair. At zero threshold it holds for these templates only: a span scored
-// under 0.30 that overlaps a pair loses to it (see genUUIDScore).
+// TestGeoEngine_NoCoverageLoss is the leak guard: random coordinates in every
+// notation and template, including a capitalised word or line break after the pair.
 func TestGeoEngine_NoCoverageLoss(t *testing.T) {
 	with, without := anonde.DefaultAnalyzerEngine(), genEngineWithoutL9()
 	templates := []string{

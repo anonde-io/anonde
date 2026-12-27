@@ -11,8 +11,7 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// Coordinates in these tests are arbitrary points chosen for their shape
-// (precision, sign, notation); none is tied to a person.
+// Coordinates are arbitrary points chosen for their shape.
 
 func genTestGeoSpans(t *testing.T, text string) []string {
 	t.Helper()
@@ -196,8 +195,7 @@ func TestGeo_KeyedPairs(t *testing.T) {
 	})
 }
 
-// TestGeo_MultibyteOffsets checks that spans land on the coordinates and on
-// UTF-8 boundaries when the text and the notation contain multibyte runes.
+// TestGeo_MultibyteOffsets checks spans land on UTF-8 boundaries.
 func TestGeo_MultibyteOffsets(t *testing.T) {
 	const want = "52°31′12″N 13°24′18″"
 	text := "Übergabe in Köln → " + want + "E ✓"
@@ -228,11 +226,8 @@ func TestGeo_NoContextBoost(t *testing.T) {
 	}
 }
 
-// TestGeo_KeyedPairsLinear: pairing keyed values must stay linear in the
-// number of keys, or a large JSON body full of lat/lon keys stalls a request.
-// Four times the keys must take well under sixteen times as long (the
-// quadratic ratio). Best of three runs per size, so a scheduler hiccup or the
-// race detector's constant slowdown does not decide the outcome.
+// TestGeo_KeyedPairsLinear: 4x the keys must take well under 16x as long
+// (best of three runs per size).
 func TestGeo_KeyedPairsLinear(t *testing.T) {
 	input := func(n int) string {
 		var b strings.Builder
@@ -250,8 +245,7 @@ func TestGeo_KeyedPairsLinear(t *testing.T) {
 			start := time.Now()
 			got := genGeoKeyed(text)
 			d := time.Since(start)
-			// Only the keys at the seam (the last lats, the first lons) are
-			// within the pairing window of each other.
+			// Only the keys at the lat/lon seam are within the pairing window.
 			if len(got) == 0 || len(got) > 40 {
 				t.Fatalf("%d paired values", len(got))
 			}
@@ -269,10 +263,8 @@ func TestGeo_KeyedPairsLinear(t *testing.T) {
 
 // TestGeo_LosesToNERSpans replays how GLiNER labels coordinates: often each
 // number of the pair as its own LOCATION, or the pair with a bracket in
-// front. RemoveConflicts drops a loser whole, so a geo finding that beat the
-// first of two sub-spans and then lost to the second would leave the first
-// number in clear text. At the threshold the pair never wins, and the GLiNER
-// spans are kept as they were.
+// front. The pair must never beat one of those spans and leave the other
+// number in clear text.
 func TestGeo_LosesToNERSpans(t *testing.T) {
 	const text = "Standort: [48.7731, 9.1829] laut Protokoll"
 	ps := strings.Index(text, "48.7731")
