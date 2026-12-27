@@ -9,20 +9,10 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// Owner: lane L6 (UK + US recognizers) of the Presidio-parity work. Lane L6 edits this
-// function's body and its own new files only. New package-level
-// identifiers that are not constructors carry the "ukus" prefix, because
-// package recognizers is shared by five lanes.
-
-// ParityUKUS returns the recognizers lane L6 adds to the default engine.
-// anonde.go's patternRecognizers() appends its output, so every engine
-// constructor (patterns-only and the -tags ner variants) picks them up
-// without another edit to anonde.go.
-//
-// Entity names follow Presidio's supported_entity strings, except the UK
-// postcode, which emits anonde's generic POSTAL_CODE. Presidio ships all of
-// these disabled by default; anonde enables them, and keeps precision with a
-// checksum (ABA) or a hard context gate (everything else).
+// ParityUKUS returns the UK and US recognizers added for Presidio parity.
+// Entity names follow Presidio's, except the UK postcode, which emits the generic
+// POSTAL_CODE. Presidio ships these disabled; anonde enables them behind a
+// checksum (ABA) or a hard context gate.
 func ParityUKUS() []analyzer.EntityRecognizer {
 	return []analyzer.EntityRecognizer{
 		NewUKPostcodeRecognizer(),
@@ -39,52 +29,34 @@ func ParityUKUS() []analyzer.EntityRecognizer {
 	}
 }
 
-// ukusCueWindow is how many bytes on each side of a match are searched for a
-// context cue. It matches the validatedRecognizer gate (contextGateWindow), so
-// every hard-gated recognizer in the package sees the same neighbourhood.
+// ukusCueWindow is the cue search distance in bytes, shared with contextGateWindow.
 const ukusCueWindow = 48
 
-// ukusPattern is one surface of an L6 recognizer.
-//
-// Scores sit on the 0.05 grid on purpose: the bench's silent-fallback canary
-// counts any off-grid score as NER output, so a pattern score such as 0.81
-// would hide a dead NER backend.
+// ukusPattern is one surface of a UK or US recognizer. Scores stay on the 0.05
+// grid: the bench's silent-fallback canary counts off-grid scores as NER output.
 type ukusPattern struct {
 	re *regexp.Regexp
-	// group is the capture group reported as the span; 0 reports the whole
-	// match. Label-anchored patterns match "Claim #: 123456" and report only
-	// the value.
+	// group is the capture group reported as the span; 0 means the whole match.
 	group int
 	score float64
-	// cues, when non-empty, is a hard gate: a match survives only if one of
-	// these words or phrases occurs within ukusCueWindow bytes of it, outside
-	// the span itself (so a span cannot vouch for itself). Unlike the
-	// engine's context boost, this gate drops the match whatever the score
-	// threshold is. Key names count: see ukusHasCue. Patterns whose regex
-	// already contains the label leave cues empty.
+	// cues, when non-empty, is a hard gate: a match survives only if one occurs within
+	// ukusCueWindow bytes, outside the span itself. Unlike the engine's context boost
+	// it drops the match at any threshold. Patterns whose regex has the label leave it empty.
 	cues []string
 	// valid, when set, is checked after the recognizer-level validator.
 	valid func(string) bool
-	// chain, when set, also accepts a match that failed the cue gate if it
-	// sits in a list with an accepted match of the same pattern: only
-	// separators (see ukusListGap) between them. "Postcode: DN55 1PT,
-	// DN55 1PU, DN55 1PW" puts every item after the first beyond reach of the
-	// cue, yet each is as much a postcode as the first.
+	// chain also accepts a match that failed the cue gate when it is listed (see
+	// ukusListGap) with an accepted one: "Postcode: DN55 1PT, DN55 1PU".
 	chain bool
 }
 
-// ukusRecognizer is the shared engine for the L6 recognizers. It runs every
-// pattern, drops matches that overlap a URL or are fragments of longer
-// tokens, applies the optional validators and the per-pattern cue gate, and
-// keeps the highest score per span.
+// ukusRecognizer is the shared engine for the UK and US recognizers: it runs every
+// pattern, drops URL overlaps and token fragments, applies the validators and cue
+// gate, and keeps the highest score per span.
 //
-// It deliberately does not implement analyzer.ContextProvider: every gated
-// match already has its cue nearby, so a boost of its own would only lift all
-// of them to the same capped score. The engine boost is keyed by entity type,
-// though, so a type another recognizer supplies keywords for is still
-// boosted: POSTAL_CODE gets USZipRecognizer's keywords in English (0.4 ->
-// 0.75). The ten new entity types have no keywords anywhere and keep their
-// fixed scores.
+// It is deliberately not a ContextProvider: gated matches already have a cue, so a
+// boost would only lift them to one capped score. The engine boost is per entity
+// type, so POSTAL_CODE still gets USZipRecognizer's English keywords (0.4 -> 0.75).
 type ukusRecognizer struct {
 	name      string
 	entity    string
@@ -136,9 +108,8 @@ func (r *ukusRecognizer) Analyze(_ context.Context, text string, _ []string, _ s
 			case rs >= rend:
 				continue
 			case inURL && r.entity == "POSTAL_CODE":
-				// The English engine boost (+0.35) would lift any score
-				// above the URL's 0.6, so a postcode in a URL is left to
-				// the URL finding alone.
+				// The English engine boost would lift this above the URL's 0.6, so a
+				// postcode in a URL is left to the URL finding.
 				continue
 			case inURL:
 				score = ukusInURLScore
@@ -180,19 +151,16 @@ func (r *ukusRecognizer) Analyze(_ context.Context, text string, _ []string, _ s
 	return out, nil
 }
 
-// ukusCandidate is one match of a pattern that passed every filter except,
-// possibly, the cue gate (ok is false then). [s,e) and score are what will
-// be reported (see ukusClipToURLs).
+// ukusCandidate is a match that passed every filter but possibly the cue gate
+// (ok is false then); [s,e) and score are what gets reported.
 type ukusCandidate struct {
 	s, e  int
 	score float64
 	ok    bool
 }
 
-// ukusChainLists marks a candidate ok when its neighbour in the list is ok and
-// only separators lie between them. cands is in text order (FindAll returns
-// non-overlapping matches left to right), so one forward and one backward pass
-// spread acceptance along a whole list in both directions.
+// ukusChainLists marks a candidate ok when its list neighbour is ok. cands is in
+// text order, so a forward and a backward pass spread acceptance along the list.
 func ukusChainLists(text string, cands []ukusCandidate) {
 	for i := 1; i < len(cands); i++ {
 		if !cands[i].ok && cands[i-1].ok && ukusListGap(text[cands[i-1].e:cands[i].s]) {
@@ -206,9 +174,9 @@ func ukusChainLists(text string, cands []ukusCandidate) {
 	}
 }
 
-// ukusListGap reports whether gap is a list separator: at most 8 bytes of
-// blanks, commas, semicolons, slashes, ampersands and quotes, or one of the
-// words and / or / und / oder between blanks. A line break ends the list.
+// ukusListGap reports whether gap is a list separator: up to 8 bytes of blanks,
+// commas, semicolons, slashes, ampersands and quotes, or and/or/und/oder between
+// blanks. A line break ends the list.
 func ukusListGap(gap string) bool {
 	if gap == "" || len(gap) > 8 {
 		return false
@@ -230,27 +198,14 @@ func ukusListGap(gap string) bool {
 
 func ukusIsBlank(b byte) bool { return b == ' ' || b == '\t' }
 
-// ukusInURLScore is the score of a match that lies wholly inside a URL. It
-// sits just below URLRecognizer's 0.6, so when the URL recognizer runs, the
-// URL finding wins the conflict and covers the whole URL (a higher-scored
-// inner span that starts later would replace it and leave the rest of the
-// URL unredacted). When it does not run, for example because the request
-// asks for UK_PASSPORT only, the value is still reported. A request whose
-// threshold is above 0.55 loses both, as it loses the URL today.
+// ukusInURLScore sits just below URLRecognizer's 0.6 so the URL finding wins and
+// covers the whole URL, yet the value is still reported when the URL recognizer does not run.
 const ukusInURLScore = 0.55
 
-// ukusClipToURLs returns the span to report for the match [s,e), given the
-// urlRE matches in the text (the spans URLRecognizer reports):
-//
-//   - no overlap: [s,e) unchanged;
-//   - wholly inside a URL: [s,e) with inURL set;
-//   - partly inside: the part outside. urlRE's [^\s]* runs across '","' in
-//     compact JSON and stops at the first blank inside the next value
-//     ("https://x/p","licence":"WALKE 803214 ..."), so the URL finding covers
-//     the head of the value and this finding the rest, blank included.
-//
-// rs >= rend means nothing is left to report: no part outside the URL, or
-// only blanks and quotes.
+// ukusClipToURLs returns the span to report for [s,e) given the URL matches: unchanged
+// without overlap, inURL set when wholly inside, else the part outside. urlRE's [^\s]*
+// runs across '","' in compact JSON, so a value can be partly covered. rs >= rend
+// means nothing is left to report.
 func ukusClipToURLs(text string, urls [][]int, s, e int) (rs, rend int, inURL bool) {
 	rs, rend = s, e
 	for _, u := range urls {
@@ -265,8 +220,7 @@ func ukusClipToURLs(text string, urls [][]int, s, e int) (rs, rend int, inURL bo
 		case u[1] >= rend:
 			rend = u[0]
 		}
-		// A URL strictly inside the match leaves it whole: the match
-		// starts first and outscores the URL, so it covers the URL too.
+		// A URL strictly inside leaves the match whole: it starts first and outscores the URL.
 	}
 	for i := rs; i < rend; i++ {
 		if !ukusIsTrim(text[i]) {
@@ -280,12 +234,8 @@ func ukusIsTrim(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '"' || b == '\''
 }
 
-// ukusHasCue is hasLocalContextCueExcludingSelf with key names split into
-// words first: "passport_number", "passportNumber" and "PASSPORT_NO" read as
-// "passport number" / "passport no". Structured data (JSON, CSV headers,
-// query strings) names its fields that way, and the shared cue matcher treats
-// '_' and a following letter as part of one word. Keys with no separator at
-// all ("DRIVERLICENSE", "passportnumber") are handled by ukusCueMatch.
+// ukusHasCue is hasLocalContextCueExcludingSelf with key names split into words
+// ("passportNumber", "PASSPORT_NO"), since the shared matcher treats '_' as part of a word.
 func ukusHasCue(text string, s, e int, cues []string) bool {
 	lo := s - ukusCueWindow
 	if lo < 0 {
@@ -305,16 +255,12 @@ func ukusHasCue(text string, s, e int, cues []string) bool {
 	return false
 }
 
-// ukusCueSuffixes may follow a one-word cue, or a multi-word cue written
-// without blanks, inside one key: "passportnumber", "ROUTINGNO",
-// "führerscheinnr", "regplate".
+// ukusCueSuffixes may follow a cue glued inside one key ("passportnumber", "ROUTINGNO").
 var ukusCueSuffixes = []string{"number", "nummer", "num", "nbr", "no", "nr", "id", "plate"}
 
-// ukusCueMatch reports whether cue occurs in the lower-cased window w: as
-// hasContextCue finds it, or, for keys without separators, with the blanks of
-// a multi-word cue removed ("driver license" in "driverlicense") and with one
-// of ukusCueSuffixes glued on. Both of those still need a word boundary on
-// each side, so "st" does not match inside "first" or "stno1".
+// ukusCueMatch reports whether cue occurs in lower-cased w, also with a multi-word cue's
+// blanks removed and a ukusCueSuffixes suffix glued on, for separator-less keys
+// ("driverlicense"). Word boundaries still apply: "st" misses "first".
 func ukusCueMatch(w, cue string) bool {
 	if hasContextCue(w, cue) {
 		return true
@@ -368,24 +314,11 @@ func ukusSplitKeys(w string) string {
 	return strings.ToLower(b.String())
 }
 
-// ukusFragment reports whether [s,e) is only part of a longer token:
-//
-//   - joined to a letter or digit by '-', '/', '.' or '_' on either side
-//     ("XYZ-123456789", "XYZ123456789-01", "123456789.pdf"), except that a
-//     '.' before the span only joins digits ("0099.123456789"), so an
-//     abbreviated label stays a label ("Passport No.123456789");
-//   - directly after a '+' (an international phone number);
-//   - for a span that starts with a digit, one or two blanks after a short
-//     number group ("+999 123456789", "0099 123456789", "(0) 123456789").
-//
-// RemoveConflicts lets a higher-scoring span replace an overlapping one
-// outright, and a same-start shorter span with a higher score sorts first and
-// wins. Either way the longer span's overhang ("+999 ", "-01") would go
-// unredacted if this fragment won. Dropping the fragment leaves the token to
-// the recognizer that matched all of it (phone, URL, DEClinicalID). This
-// covers the token shapes above only: a wider, lower-scored span of any other
-// shape (an NER span, say) can still be evicted by a contained, higher-scored
-// match; only a containment rule in RemoveConflicts can prevent that.
+// ukusFragment reports whether [s,e) is only part of a longer token: joined to a letter
+// or digit by '-', '/', '.' or '_' ("XYZ-123456789", "123456789.pdf"; a '.' before the
+// span only joins digits, so "Passport No.123456789" stays a label), directly after
+// '+', or a digit-leading span after a short number group ("+999 123456789").
+// Dropping it leaves the token whole to the recognizer that matched all of it.
 func ukusFragment(text string, s, e int) bool {
 	if s > 0 {
 		c := text[s-1]
@@ -405,7 +338,6 @@ func ukusFragment(text string, s, e int) bool {
 	if s >= len(text) || text[s] < '0' || text[s] > '9' {
 		return false
 	}
-	// Step back over one or two blanks, then over a run of [0-9+()].
 	i, blanks := s, 0
 	for i > 0 && blanks < 2 && (text[i-1] == ' ' || text[i-1] == '\t') {
 		i--

@@ -8,14 +8,11 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// Shared helpers for the lane-L6 (UK + US) recognizer tests. Every ID in these
-// tests is synthetic: ABA numbers are generated from the checksum, driver
-// numbers are built field by field from INS57P's layout, and postcodes are
-// the format examples published in the UPU and ESFA sheets (postcodes name
-// delivery areas, not people).
+// Shared helpers for the UK and US recognizer tests. Every ID is synthetic: ABA numbers
+// come from the checksum, driver numbers from INS57P's layout, postcodes from UPU/ESFA
+// format examples.
 
-// ukusCase is one recognizer input. want lists the exact spans (as text) that
-// must be reported, in order; an empty want means "no finding".
+// ukusCase is one recognizer input; want lists the exact spans reported, in order (empty: none).
 type ukusCase struct {
 	name  string
 	text  string
@@ -68,8 +65,7 @@ func TestParityUKUS_ConstructsAll(t *testing.T) {
 		if len(r.SupportedEntities()) != 1 || len(r.SupportedLanguages()) == 0 {
 			t.Errorf("%s: entities %v languages %v", r.Name(), r.SupportedEntities(), r.SupportedLanguages())
 		}
-		// No engine context boost: scores are fixed so conflict winners are
-		// predictable (see ukusRecognizer).
+		// No engine context boost, so scores are fixed.
 		if _, ok := r.(analyzer.ContextProvider); ok {
 			t.Errorf("%s implements ContextProvider; L6 scores are meant to be fixed", r.Name())
 		}
