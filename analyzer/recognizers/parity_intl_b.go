@@ -11,21 +11,12 @@ import (
 )
 
 // ParityIntlB returns the Korean, Nigerian, Philippine and South African
-// recognizers added to the default engine.
-//
-// A recognizer proven by a published checksum runs on every document; a
-// format-only one needs a context keyword nearby (RequireContext). Only
-// ZA_ID_NUMBER and the +27 / 0027 phone forms run context-free.
-//
-// All are registered for language "*": the context gate is the precision
-// guard, and language detection only answers "de", "en" or "".
+// recognizers. Checksum-proven ones run everywhere; format-only ones need a
+// context keyword (RequireContext). All use language "*" and intlbGuarded.
 //
 // Scores are multiples of 0.05 so the NER canary does not mistake them for
-// model output. Gated base scores stay at or below 0.6, so the +0.35 context
-// boost never ties a checksum-proven 1.0. Overlap winners are pinned in
-// parity_intl_b_test.go.
-//
-// Every recognizer is wrapped in intlbGuarded.
+// model output. Gated base scores stay at or below 0.6 so the +0.35 context
+// boost never ties a checksum-proven 1.0.
 func ParityIntlB() []analyzer.EntityRecognizer {
 	return []analyzer.EntityRecognizer{
 		// South Korea (KR_RRN already ships in kr_rrn.go).
@@ -196,15 +187,11 @@ func (g intlbGuarded) Analyze(ctx context.Context, text string, entities []strin
 }
 
 // intlbEmbedded reports whether text[start:end] is only part of a longer token:
-//   - the tail of a phone number ("+27 4123456784", "917 123 456 7890"),
-//     directly or across one separator (" ", "-", ".", "/");
-//   - the head of a longer number;
-//   - five digits followed by a town name, which DEPostalCodeRecognizer
-//     reports from those digits onward ("NE 68501 Lincoln");
-//   - overlapping a URL or e-mail address in the same whitespace-delimited
-//     token (other fields, such as the NIN in minified JSON, are kept).
+// the tail of a phone number (directly or across one separator), the head of a
+// longer number, five digits followed by a town name ("NE 68501 Lincoln"), or
+// a span in a URL or e-mail token.
 //
-// The \b anchors already reject adjacent letters and digits; this catches what \b lets through.
+// \b already rejects adjacent letters and digits; this catches what it lets through.
 func intlbEmbedded(text string, start, end int) bool {
 	i := start
 	if i > 0 && intlbIsSep(text[i-1]) {
