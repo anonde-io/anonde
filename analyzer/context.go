@@ -99,13 +99,8 @@ func EnhanceWithContext(text string, results []RecognizerResult, keywordsByEntit
 		cfg.Boost = 0.35
 	}
 
-	// Windows are cut from text with the findings' offsets and only then
-	// lower-cased. Slicing strings.ToLower(text) with those offsets reads
-	// the wrong bytes once a rune before them lower-cases to a different
-	// UTF-8 length ("ẞ" -> "ß", "İ" -> "i"): the windows drift, so a
-	// keyword next to the finding is missed and the finding's own text
-	// can confirm it. When no rune changes length, the whole text is
-	// lower-cased once and sliced, which gives the same windows.
+	// Cut windows from text, then lower-case: slicing ToLower(text) with
+	// original offsets drifts when a rune changes UTF-8 length ("ẞ" -> "ß").
 	aligned := !lowerChangesLength(text)
 	lower := text
 	if aligned {

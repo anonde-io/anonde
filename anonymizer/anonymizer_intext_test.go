@@ -9,9 +9,8 @@ import (
 )
 
 // TestAnonymize_OverlapLeftoverWithoutLetterIsNotReplaced: a phone finding
-// runs across the line break ("112\n2026") and loses to the IP address
-// and the timestamp on both sides. Its only leftover is the "\n"; replacing
-// it would join the two lines.
+// across a line break loses to its neighbours; its "\n" leftover must not be
+// replaced.
 func TestAnonymize_OverlapLeftoverWithoutLetterIsNotReplaced(t *testing.T) {
 	text := "ip=240.252.157.112\n2026-02-23T12:32:55Z WARN"
 	ip := strings.Index(text, "240.")

@@ -8,20 +8,12 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// TestValidatedStructuredAllowlist_NamesMatchConstructors guards the
-// validated-structured carve-out in analyzer/result.go: it instantiates each of
-// the checksum/validator-backed recognizers via its real constructor and
-// asserts the resulting Name() is on the carve-out allowlist
-// (analyzer.IsValidatedStructuredName).
-//
-// The allowlist keys must be Name() values, not entity types. A prior revision
-// keyed the map on entity types while findings carry Name(), so 16/17 entries
-// silently never matched and the carve-out was a dead no-op. Pinning the
-// allowlist to live Name() values here catches a rename or wrong string at test
-// time instead of quietly disabling the precision fix in production.
+// TestValidatedStructuredAllowlist_NamesMatchConstructors guards the carve-out
+// in analyzer/result.go: each checksum-backed recognizer's Name() must be on
+// the allowlist. Keys are Name() values, not entity types, or the carve-out
+// silently never matches.
 func TestValidatedStructuredAllowlist_NamesMatchConstructors(t *testing.T) {
-	// Each entry constructs the real recognizer; .Name() is the exact value a
-	// finding's RecognizerName carries, which is what the carve-out keys off.
+	// .Name() is the value a finding's RecognizerName carries.
 	recs := []analyzer.EntityRecognizer{
 		NewAUTFNRecognizer(),
 		NewAUABNRecognizer(),
@@ -61,18 +53,16 @@ func TestValidatedStructuredAllowlist_NamesMatchConstructors(t *testing.T) {
 		}
 	}
 
-	// No stray keys: the allowlist must contain exactly the constructed set, so
-	// a leftover entity-type key (the original bug shape) can't linger.
+	// No stray keys, such as a leftover entity-type key.
 	if got := analyzer.ValidatedStructuredRecognizerCount(); got != len(seen) {
 		t.Errorf("validated-structured allowlist has %d keys but %d distinct constructed Name()s — "+
 			"stray or missing key (possible leftover entity-type key)", got, len(seen))
 	}
 }
 
-// validatedParityCase is one recognizer added for Presidio parity on the allowlist,
-// with a carrier text that holds a synthetic value of its format. The value
-// is written with '?' at its check positions; filling them over alphabet
-// must give exactly one value the recognizer reports.
+// validatedParityCase is a parity recognizer with a carrier text holding a
+// synthetic value, '?' at its check positions; exactly one fill over alphabet
+// must be reported.
 type validatedParityCase struct {
 	rec      analyzer.EntityRecognizer
 	lang     string
@@ -86,8 +76,7 @@ func validatedParityCases() []validatedParityCase {
 	mk := func(rec analyzer.EntityRecognizer, lang, prefix, value, suffix, alphabet string) validatedParityCase {
 		return validatedParityCase{rec: rec, lang: lang, text: prefix + value + suffix, start: len(prefix), alphabet: alphabet}
 	}
-	// Bodies are synthetic (made up, not a published example number); only
-	// the check positions vary here.
+	// Bodies are synthetic; only the check positions vary.
 	return []validatedParityCase{
 		mk(NewDESocialSecurityRecognizer(), "de", "Rentenversicherungsnummer ", "65 170892 W 53?", " liegt vor.", digits),
 		mk(NewDEHealthInsuranceRecognizer(), "de", "Versichertennummer: ", "Q48207315?", " liegt vor.", digits),
@@ -104,12 +93,9 @@ func validatedParityCases() []validatedParityCase {
 	}
 }
 
-// TestValidatedStructuredAllowlist_ParityRecognizersDropOnCheckFailure proves
-// the membership rule for every recognizer added for Presidio parity to
-// the allowlist: a finding exists only for a value that passes the check.
-// For each one, every fill of the check positions is run through the
-// recognizer; exactly one fill is reported, and no other fill yields a
-// finding of any score.
+// TestValidatedStructuredAllowlist_ParityRecognizersDropOnCheckFailure: a
+// finding exists only for a value that passes the check; no other fill yields
+// a finding of any score.
 func TestValidatedStructuredAllowlist_ParityRecognizersDropOnCheckFailure(t *testing.T) {
 	ctx := context.Background()
 	for _, c := range validatedParityCases() {

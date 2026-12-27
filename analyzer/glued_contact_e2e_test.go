@@ -8,18 +8,16 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// TestEngine_GluedPhoneAndEmailFullyCovered: an e-mail address glued to the
-// phone number in front of it gives two findings that partly overlap (the
-// local part's run can reach back over the digits). Whichever wins, no
-// letter or digit of the phone number or of the address may stay in clear
-// text, in any of the languages the bench runs.
+// TestEngine_GluedPhoneAndEmailFullyCovered: an e-mail glued to a phone
+// number gives overlapping findings; whichever wins, nothing stays in clear
+// text.
 func TestEngine_GluedPhoneAndEmailFullyCovered(t *testing.T) {
 	eng := anonde.DefaultAnalyzerEngine()
 	cases := []struct{ text, phone, email string }{
 		{"Tel. 030 1234567-anna.müller@praxis.de", "030 1234567", "anna.müller@praxis.de"},
 		{"+49 170 1234567zoë@web.de", "+49 170 1234567", "zoë@web.de"},
 		{"(010) 1234-5678邮箱abc@qq.com", "(010) 1234-5678", "abc@qq.com"},
-		// ASCII local part: the e-mail match itself starts at "1234567".
+		// ASCII local part: the e-mail match starts at "1234567".
 		{"Tel. 030 1234567-anna.mueller@praxis.de", "030 1234567", "anna.mueller@praxis.de"},
 	}
 	for _, lang := range []string{"de", "en", "fr", "es", "it"} {

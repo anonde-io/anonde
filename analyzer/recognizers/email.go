@@ -10,23 +10,15 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// emailASCIIPattern is the pattern anonde has always used for e-mail
-// addresses.
+// emailASCIIPattern is the ASCII e-mail pattern.
 const emailASCIIPattern = `\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b`
 
 // emailIntlPattern matches an internationalised address (RFC 6531 local part,
-// RFC 5890 U-labels in the domain). The local part is a dot-atom of letters,
-// combining marks and digits of any script plus "_ % + -", starting with a
-// letter, digit or "_"; a dot-atom has no empty part, so the local part never
-// crosses "..". The domain is a dot-atom of labels of letters, marks, digits
-// and "-" of any script, and the top-level domain stays ASCII.
+// RFC 5890 U-labels in the domain; the TLD stays ASCII).
 //
-// The local part takes no letter, mark or digit of a script written without
-// spaces between words (Han, Hiragana, Katakana, Thai, Lao, Khmer, Myanmar,
-// and the kana length and voicing marks U+30FC, U+FF70, U+FF9E, U+FF9F, which
-// Unicode files under the Common script): there a run of letters before an
-// address is the sentence in front of it, as in "我的邮箱是abc@qq.com", not
-// part of the address.
+// The local part excludes scripts written without spaces (Han, Kana, Thai,
+// Lao, Khmer, Myanmar, plus the kana marks filed under Common), so the
+// sentence before "我的邮箱是abc@qq.com" is not swallowed.
 var emailIntlPattern = func() string {
 	const noSpace = `\p{Han}\p{Hiragana}\p{Katakana}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}\x{30FC}\x{FF70}\x{FF9E}\x{FF9F}`
 	letter := `[^\P{L}` + noSpace + `]`
@@ -42,26 +34,16 @@ var (
 	emailASCIIRE = regexp.MustCompile(`(?i)` + emailASCIIPattern)
 	emailIntlRE  = regexp.MustCompile(`(?i)` + emailIntlPattern)
 
-	// emailRE is the ASCII pattern alone, for parity_intl_b.go: it drops a
-	// finding of its own that lies inside an address in the same token,
-	// before the conflict resolver runs.
+	// emailRE is the ASCII pattern alone, used by parity_intl_b.go.
 	emailRE = emailASCIIRE
 )
 
-// EmailRecognizer detects EMAIL_ADDRESS entities. It reports the matches of
-// the ASCII pattern and those of the internationalised pattern that hold a
-// non-ASCII character, and merges overlapping ones into one span.
+// EmailRecognizer detects EMAIL_ADDRESS entities: the union of the ASCII and
+// internationalised matches, merged into one span where they overlap.
 //
-// Go's "\b" knows only ASCII word characters, so the ASCII pattern alone
-// starts a match after the last non-ASCII letter: "aurélien.rime@…" was found
-// as "lien.rime@…" and "auré" stayed in clear text, and a domain with a
-// non-ASCII label ("jan@müller.de") was not found at all.
-//
-// Taking the union keeps every span the ASCII pattern finds, whatever the
-// internationalised pattern does with the same text (one regex with both
-// alternatives cannot: its matches do not overlap, so on "é@x.com@y.com" the
-// first address takes "x.com", which the ASCII pattern reads as the local
-// part of the second). ASCII text gives exactly the spans it always gave.
+// "\b" knows only ASCII word characters, so the ASCII pattern alone would
+// cut "aurélien.rime@…" to "lien.rime@…". The union (not one regex with both
+// alternatives, whose matches cannot overlap) keeps every ASCII span.
 type EmailRecognizer struct {
 	*PatternRecognizer
 }

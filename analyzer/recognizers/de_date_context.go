@@ -109,10 +109,7 @@ func (r *DEDateContextRecognizer) Analyze(_ context.Context, text string, _ []st
 	var out []analyzer.RecognizerResult
 
 	tryEmit := func(start, end int, score float64) {
-		// Cut the window from text, then lower-case it: slicing a
-		// lower-cased copy of the whole text with these offsets reads the
-		// wrong bytes, or panics, after a rune whose lower case has another
-		// length ("GROẞE" -> "große").
+		// Lower-case after cutting: ToLower(text) offsets drift ("ẞ" -> "ß").
 		window := strings.ToLower(text[max(start-deDateContextWindow, 0):start])
 		// Pass 1: explicit date-related triggers (highest confidence).
 		for _, trig := range deDateContextTriggers {
