@@ -2,20 +2,10 @@ package recognizers
 
 import "regexp"
 
-// Rentenversicherungsnummer (pension insurance number).
+// Rentenversicherungsnummer. Source: § 147 Abs. 2 SGB VI, VKVV § 2 (check
+// digit: § 2 Abs. 6). Gated by checksum, no context.
 //
-// Source: § 147 Abs. 2 SGB VI and VKVV § 2: carrier code, birth date (six
-// digits), first letter of the birth surname, serial, check digit (§ 2 Abs. 6;
-// the letter becomes its two-digit alphabet position, weights 2, 1, 2, 5, 7,
-// 1, 2, 1, 2, 1, 2, 1, digit sums added, modulo 10).
-//
-// The birth date is not validated: VKVV § 2 leaves unproven dates and
-// exhausted serials to carrier rules this file cannot source. Presidio
-// restricts days to 01-31 / 51-81 and months to 01-12; VKVV does not, so this
-// accepts a superset of Presidio's matches.
-//
-// Gating: checksum, no context. Surfaces: "65170892W538" or the printed
-// grouping "65 170892 W 538".
+// Birth date is not validated: this accepts a superset of Presidio's matches.
 
 var deIDsRVNRRE = regexp.MustCompile(`(\d{2}) ?(\d{6}) ?([A-Z]) ?(\d{3})`)
 

@@ -10,18 +10,12 @@ import (
 // KFZ-Kennzeichen (DE_KFZ)
 // ---------------------------------------------------------------------------
 //
-// Source: FZV 2023 § 9 Abs. 1 (one to three letters for the district, then an
-// Erkennungsnummer), Anlage 1 (one or two letters without Ä, Ö, Ü, then 1 to
-// 9999), § 10 Abs. 1 ("H" suffix, historic), § 11 Abs. 2 ("E" suffix,
-// electric). District codes may contain Ä, Ö, Ü ("TÜ"). Seasonal, export and
-// special plates are not covered.
+// Source: FZV 2023 § 9 Abs. 1, Anlage 1, § 10 Abs. 1 ("H"), § 11 Abs. 2 ("E").
+// Seasonal, export and special plates are not covered. Context only, since the
+// shape also fits all-caps phrases ("BMW X 5").
 //
-// Gating: context only, since the shape also fits all-caps phrases ("BMW X 5").
-//
-// After a capitalised word, DEAnomalyRecognizer reads "Erika Mustermann B-" as
-// one PERSON span. A plate starting at "B" would overlap it from inside, so
-// the span starts after the hyphen there. A run of only context words
-// ("Kennzeichen B-XY 98E") keeps the full span. See deIDsKFZStart.
+// After a capitalised word DEAnomalyRecognizer reads "Erika Mustermann B-" as a
+// PERSON span, so the plate span starts after the hyphen there (deIDsKFZStart).
 
 var deIDsKFZRE = regexp.MustCompile(`[A-ZÄÖÜ]{1,3}[ \-][A-Z]{1,2}[ \-][1-9][0-9]{0,3}[EH]?`)
 
@@ -125,21 +119,13 @@ func NewDEKFZRecognizer() *deIDsRecognizer {
 // Führerscheinnummer (DE_FUEHRERSCHEIN)
 // ---------------------------------------------------------------------------
 //
-// Source: FeV Anlage 8 field 5 (Behördenschlüssel, sequence number, check
-// digit, issue number). Layout and check digit come from the German Wikipedia
-// article "Führerscheinnummer", citing the Bundesdruckerei Leitfaden (p. 24),
-// which was not reachable:
+// Source: FeV Anlage 8 field 5; layout and check digit (weights 9..1, mod 11,
+// "X" for 10) from German Wikipedia "Führerscheinnummer" citing the
+// Bundesdruckerei Leitfaden, which was not reachable.
 //
-//   - positions 1-4 Behördenschlüssel; 5-9 sequence (00000-ZZZZZ); 10 check
-//     digit; 11 issue number.
-//   - check digit: positions 1-9 weighted 9, 8, ..., 1 (A=10 ... Z=35),
-//     modulo 11; a remainder of 10 is "X".
-//
-// Presidio expects two letters and eight digits, which that layout does not fit.
-//
-// Gating: context only, since the check digit has no primary source; it only
-// sets the score. The token needs a letter and a digit, as all-digit tokens
-// are mostly phone numbers or Steuer-IDs. Pre-2013 paper licences are not covered.
+// Deviation: Presidio expects two letters and eight digits. Context only; the
+// check digit only sets the score. Needs a letter and a digit (all-digit tokens
+// are mostly phones or Steuer-IDs). Pre-2013 paper licences are not covered.
 
 var deIDsFuehrerscheinContext = deIDsContext{
 	words: []string{"driving licence", "driving license", "driver's license", "driver license", "drivers license", "licence number", "license number", "feld 5"},
