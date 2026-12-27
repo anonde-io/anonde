@@ -136,11 +136,8 @@ func patternRecognizers() []analyzer.EntityRecognizer {
 		recognizers.NewDEAnomalyRecognizer(),
 	}
 
-	// Per-region hooks, one file each in analyzer/recognizers/parity_*.go.
-	// Appended after the block above so the existing registration order is
-	// unchanged; each returns nil until its recognizers land. Do not rely
-	// on registration order to settle exact ties (same span, score and
-	// length): recognizers run concurrently and SortResults is unstable.
+	// Per-region hooks (analyzer/recognizers/parity_*.go). Registration order
+	// must not decide exact ties: recognizers run concurrently.
 	recs = append(recs, recognizers.ParityDE()...)
 	recs = append(recs, recognizers.ParityUKUS()...)
 	recs = append(recs, recognizers.ParityIntlA()...)
