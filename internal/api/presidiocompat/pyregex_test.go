@@ -146,6 +146,32 @@ func TestPatterns_MatchPython(t *testing.T) {
 	}
 }
 
+// Python repeats RE2 reads as literal text (non-empty regex.finditer spans).
+func TestTranslate_PythonRepeats(t *testing.T) {
+	for _, c := range []struct {
+		pattern, text string
+		want          [][2]int
+	}{
+		{`\d{,}`, "id 12345", [][2]int{{3, 8}}},
+		{`a{01,03}`, "aaaa", [][2]int{{0, 3}, {3, 4}}},
+		{`\d{,4}`, "id 12345", [][2]int{{3, 7}, {7, 8}}},
+		{`a{x}`, "a{x}", [][2]int{{0, 4}}},
+	} {
+		re, aerr := compileRequestRegex(c.pattern, defaultRegexFlags, "test", maxRegexBytes)
+		if aerr != nil {
+			t.Errorf("%q: %v", c.pattern, aerr.msg)
+			continue
+		}
+		spans, err := re.findAll(c.text, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := byteSpansToRunes(c.text, spans); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%q on %q: got %v, want %v", c.pattern, c.text, got, c.want)
+		}
+	}
+}
+
 // $ without MULTILINE: anonde matches before every newline, a superset of
 // Python's matches.
 func TestPatterns_DollarWithoutMultilineIsASuperset(t *testing.T) {
@@ -211,7 +237,7 @@ func TestTranslate_RefusesWhatRE2CannotRun(t *testing.T) {
 	for _, p := range []string{
 		`(?<=a)b`, `(?<!a)b`, `a(?=b)`, `a(?!b)`, `(a)\1`, `(?P<x>a)(?P=x)`, `(?>ab)`, `a*+`,
 		`\Qa.b\E`, `[[:alpha:]]`, `(?x) a b`, `a\`, `[abc`, `\p{Alphabetic}`, `\N{DIGIT ONE}`,
-		`(?(1)a|b)`, `(?#comment)a`, `\u12`,
+		`(?(1)a|b)`, `(?#comment)a`, `\u12`, `(?:12345){e<=1}`, `a{s<=1}`, `a{e}`,
 	} {
 		if _, aerr := compileRequestRegex(p, defaultRegexFlags, "test", maxRegexBytes); aerr == nil {
 			t.Errorf("%q compiled; want 400", p)

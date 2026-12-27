@@ -220,6 +220,11 @@ func (s *server) buildPlan(req *analyzeRequest) (*analyzePlan, *apiError) {
 		rec.reqHit = firstInAny(rec.context, p.context)
 		p.adHoc = append(p.adHoc, rec)
 	}
+	// Like Presidio, refuse rather than answer a "clean" [] when nothing can
+	// detect the requested entities (blank or misspelled names).
+	if p.want != nil && len(p.adHoc) == 0 && !s.servesAny(p.language, p.want) {
+		return nil, newAPIError(http.StatusBadRequest, "No matching recognizers were found to serve the request.")
+	}
 	p.allow, aerr = parseAllowList(req.AllowList, req.AllowListMatch, req.RegexFlags, src)
 	if aerr != nil {
 		return nil, aerr
@@ -346,7 +351,9 @@ func (s *server) analyzeText(ctx context.Context, text string, p *analyzePlan, s
 func (s *server) engineFindings(ctx context.Context, a Analyzer, text string, cfg analyzer.AnalysisConfig, p *analyzePlan, span metrics.RequestSpan, budget *matchBudget, have []finding) (out []finding, dropped bool, err error) {
 	start := time.Now()
 	results, err := a.Analyze(ctx, text, cfg)
-	span.AnalyzeDuration(s.deps.AnalyzerBackend, time.Since(start).Seconds())
+	elapsed := time.Since(start)
+	span.AnalyzeDuration(s.deps.AnalyzerBackend, elapsed.Seconds())
+	budget.exclude(elapsed)
 	if err != nil {
 		return nil, false, err
 	}
