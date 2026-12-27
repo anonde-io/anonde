@@ -3,12 +3,9 @@ package recognizers
 import "github.com/anonde-io/anonde/analyzer"
 
 // ParityGeneric returns the language-independent recognizers added for
-// Presidio parity, appended by patternRecognizers() in every engine variant.
-//
-//   - UUID and GEO_COORDINATES, both for every language. Presidio ships geo
-//     off; here its bare decimal pair is hard-gated on a coordinate word.
-//
-// Both score 0.30, the server's default threshold; see genUUIDScore.
+// Presidio parity (UUID, GEO_COORDINATES), appended by patternRecognizers() in
+// every engine variant. Both score 0.30 (see genUUIDScore); Presidio ships geo
+// off, here its bare decimal pair is gated on a coordinate word.
 func ParityGeneric() []analyzer.EntityRecognizer {
 	return []analyzer.EntityRecognizer{
 		NewUUIDRecognizer(),

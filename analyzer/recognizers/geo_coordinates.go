@@ -10,50 +10,21 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// GeoCoordinatesRecognizer finds latitude/longitude pairs and emits
-// GEO_COORDINATES (Presidio's entity name). Independent implementation; scope
-// follows Presidio's geo_coordinates_recognizer.py (MIT).
+// GeoCoordinatesRecognizer finds latitude/longitude pairs as GEO_COORDINATES
+// (Presidio's entity name; scope follows geo_coordinates_recognizer.py, MIT).
 //
-// Sources: ISO 6709:2022 (latitude first, decimal degrees and DMS, N/S E/W),
-// RFC 5870 §3.3 (geo URI), WGS 84 ranges. Five notations:
-//
-//  1. Bare decimal pair "52.520008, 13.404954": four or more decimals each,
-//     plus a coordinate word within genGeoContextWindow bytes. The gate is
-//     hard because ungated float pairs are mostly not coordinates; lat / lon /
-//     lng only count together. Rejected: both values below 1, vector-like
-//     float lists, a following unit or currency, a zero-padded integer part.
-//     Inside "[" the GeoJSON longitude-first order (RFC 7946 §3.1.1) is
-//     accepted; a third number with four or more decimals reads as a vector.
-//  2. Decimal degrees with hemisphere letters ("41.3275° N, 72.9471° W"): four
-//     decimals, or two with a degree mark. A decimal comma is accepted.
-//  3. Degrees, minutes, optional seconds, hemisphere letters, including the
-//     geocaching form "N 52° 31.200 E 013° 24.300".
-//  4. geo URI (RFC 5870): geo:52.520008,13.404954;u=35.
-//  5. Keyed values (lat=48.137154 lng=11.576124): a latitude key and a
-//     longitude key within genGeoKeyPairWindow bytes, two or more decimals.
-//     One finding per value; the keys are not redacted.
-//
-// Hemisphere letters are uppercase only; longitude accepts E, W and O (Ost,
-// Oeste, Ouest, Ovest). Every match is range checked and the 0,0 placeholder
-// is rejected.
-//
-// Spans exclude a hemisphere letter at either end, so they never overlap a
-// word that starts with it ("72.9471° W Mount Rainier" vs a street directional).
-//
-// Not detected: ISO 6709 compact strings, NMEA, a single unkeyed coordinate,
-// integer-degree pairs, numeric JSON values (the JSON path sees string leaves
-// only). Enabled by default for all languages; cases in geo_coordinates_test.go.
+// Notations: bare decimal pair (gated on a nearby coordinate word), decimal
+// degrees and DMS with hemisphere letters (ISO 6709), keyed lat/lng values, and
+// geo URIs (RFC 5870). Every match is range checked and 0,0 is rejected.
+// Hemisphere letters are uppercase only (E, W, O). Not detected: compact ISO
+// 6709, NMEA, single unkeyed values, integer-degree pairs.
 
 // genGeoScore is the fixed score of every geo finding: 0.30, the server's
-// default threshold, for the reasons given at genUUIDScore.
+// default threshold (see genUUIDScore).
 //
-// GLiNER often labels a coordinate pair as LOCATION, whole or per number.
-// RemoveConflicts never lets a geo finding displace an overlapping one and
-// gives it only uncovered bytes, so those spans keep their type;
-// TestGeo_LosesToNERSpans replays both. A higher-scoring pattern sub-span
-// (USZipRecognizer on a five-digit fraction, TestGeoEngine_ZipInFraction) takes
-// its own bytes and geo covers the rest. No context words are registered, so
-// the score never moves.
+// RemoveConflicts never lets a geo finding displace an overlapping one, so
+// GLiNER LOCATION spans keep their type (TestGeo_LosesToNERSpans). A
+// higher-scoring pattern sub-span takes its own bytes and geo covers the rest.
 const genGeoScore = 0.30
 
 const (

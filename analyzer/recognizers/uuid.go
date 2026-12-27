@@ -8,40 +8,19 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// Layout per RFC 9562 §4 (obsoletes RFC 4122): 32 hex digits as 8-4-4-4-12,
-// case-insensitive.
-//
-//   - Variant (§4.1): first digit of the fourth group must be 8, 9, a or b
-//     (binary 10xx); other variants are rejected.
-//   - Version (§4.2): first digit of the third group, 1 to 8. 0 and f appear
-//     only in the Nil and Max UUIDs (§5.9, §5.10), which are sentinels.
-//
-// Independent implementation; scope follows Presidio's uuid_recognizer.py (MIT).
-//
-// Deliberate differences from Presidio:
-//
-//   - Boundaries are "not an ASCII letter or digit", not \b, so file_<uuid>
-//     and pvc-<uuid> still match.
-//   - No context words, so the score is a fixed constant (see genUUIDScore).
-//   - The hyphenless 32-hex form is not detected: it looks like an MD5 digest
-//     and has no version or variant to validate.
+// Layout per RFC 9562 §4 (obsoletes RFC 4122): 8-4-4-4-12 hex digits.
+// Variant (§4.1) is 8, 9, a or b; version (§4.2) is 1 to 8 (0 and f are the
+// Nil/Max sentinels, §5.9, §5.10). Scope follows Presidio's uuid_recognizer.py
+// (MIT), except: boundaries are "not an ASCII letter or digit" instead of \b
+// (so file_<uuid> matches), and the hyphenless 32-hex form is not detected
+// (it looks like an MD5 digest).
 
 // genUUIDScore is the fixed score of every UUID finding: 0.30, the server's
-// default threshold.
+// default threshold; a threshold above it yields no UUIDs.
 //
-// A UUID often sits inside or next to a URL, email, SECRET or GLiNER span, and
-// the server leaves UUIDs verbatim by default, so it must never take their
-// bytes. RemoveConflicts never lets a UUID displace an overlapping finding and
-// gives it only uncovered bytes; the score is a second guard, since at the
-// threshold every other passing span scores at least as much (GLiNER's
-// per-class floors: ID and ORGANIZATION 0.30, PERSON 0.22).
-//
-// Limit: a threshold above 0.30 yields no UUIDs.
-//
-// A higher-scoring pattern sub-span inside a UUID (IN_PASSPORT 0.5,
-// US_DRIVER_LICENSE 0.6, IN_AADHAAR 1.0, a PHONE_NUMBER starting on a "+02"
-// offset) takes its own bytes and the UUID covers the rest;
-// TestUUIDEngine_NoCoverageLoss pins that.
+// RemoveConflicts never lets a UUID displace an overlapping finding, so URL,
+// email, SECRET and GLiNER spans keep their bytes. A higher-scoring pattern
+// sub-span takes its own bytes (TestUUIDEngine_NoCoverageLoss).
 const genUUIDScore = 0.30
 
 // genUUIDCandidateRE finds 8-4-4-4-12 hex groups. Boundaries, version and
