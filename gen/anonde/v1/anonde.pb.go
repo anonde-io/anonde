@@ -288,14 +288,11 @@ type AnalyzerOptions struct {
 	// InvalidArgument (HTTP 400).
 	AllowList []string `protobuf:"bytes,6,rep,name=allow_list,json=allowList,proto3" json:"allow_list,omitempty"`
 	// deny_list forces a finding for every occurrence of each value, even where no recognizer fires.
-	// Matching is case-insensitive substring (no word boundary: "ann" hits "Hannover"), overlaps
-	// included, and sees through ANSI escapes. Blank and duplicate entries are ignored. A match is
-	// reported as DENY_LIST, score 1.0, recognizer DenyListScanner, unless it lies inside another
-	// finding, which stays as detected; a match partly overlapping findings is merged with them
-	// into one DENY_LIST span. Adding a term never redacts less. Same limits as allow_list, plus at
-	// most 100000 findings per request (overlapping matches of one term are one finding; touching
-	// ones are separate), else InvalidArgument (HTTP 400). In logs and ndjson a term matches within
-	// one line (on a JSON line, one decoded string value).
+	// Matching is case-insensitive substring ("ann" hits "Hannover") and sees through ANSI escapes;
+	// blank and duplicate entries are ignored. Matches report as DENY_LIST, score 1.0, recognizer
+	// DenyListScanner; inside another finding that one stays, partial overlaps merge into one span.
+	// Same limits as allow_list, plus at most 100000 findings per request (touching matches count
+	// separately), else InvalidArgument (HTTP 400). In logs and ndjson a term matches within one line.
 	DenyList []string `protobuf:"bytes,7,rep,name=deny_list,json=denyList,proto3" json:"deny_list,omitempty"`
 }
 
