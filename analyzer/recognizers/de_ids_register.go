@@ -7,19 +7,10 @@ import (
 	"unicode/utf8"
 )
 
-// Handelsregisternummer (DE_HANDELSREGISTER).
+// Handelsregisternummer (DE_HANDELSREGISTER). Source: HRV § 3 and § 13.
 //
-// Source: HRV § 3 (divisions A and B) and § 13 (number per division, with an
-// Ortskennzeichen where a court keeps several districts).
-//
-// Cited as "HRA 12345" / "HRB 12345". One trailing " B" stays in the span
-// (Berlin Ortskennzeichen, known from practice; the HRV does not spell it
-// out); other suffixes are not matched. "HR B 12345" is not accepted since
-// "HR B 123" also has the shape of a plate. An HRA entry can identify a
-// natural person (Einzelkaufmann).
-//
-// Gating: the HRA/HRB prefix anchors the match and a context word must be
-// near. The context list is broad since the anchor carries the precision.
+// One trailing " B" stays in the span (Berlin Ortskennzeichen); "HR B 123" is
+// not accepted since it also has the shape of a plate. Needs a context word.
 
 var deIDsHandelsregisterRE = regexp.MustCompile(`HR[AB][ \-]?(?:Nr\.?:? ?)?\d{1,6}`)
 

@@ -12,20 +12,11 @@ import (
 
 // Shared plumbing for the German ID recognizers (Presidio parity).
 //
-// Gating: a finding whose checksum comes from an authoritative spec and passes
-// is emitted everywhere without a context word. A format-only finding (no
-// checksum, or one this package cannot source) needs a context word within
-// deIDsContextWindow bytes.
-//
-// Scores are chosen so that every overlap the tests pin is decided by score,
-// not by SortResults' tie-break on entity type and recognizer name:
-//
-//   - deIDsScoreValidated (1.0): checksum passed. Beats the generic ID
-//     (DEClinicalIDRecognizer, 0.75-0.90) on the same value.
-//   - deIDsScoreContext (0.9): format plus context word. Beats the generic
-//     ID's 0.85 and an unboosted phone's 0.85.
-//   - deIDsScoreSoft (0.6): context word present but an unsourced checksum
-//     failed. The engine's context boost lifts it to 0.95, above 0.85.
+// Gating: a passed checksum from an authoritative spec emits without context;
+// a format-only finding needs a context word within deIDsContextWindow bytes.
+// Scores are picked so pinned overlaps are decided by score, not tie-break:
+// validated 1.0 beats the generic ID (0.75-0.90); context 0.9 beats 0.85;
+// soft 0.6 (unsourced checksum failed) is lifted by the context boost to 0.95.
 const (
 	deIDsScoreValidated = 1.0
 	deIDsScoreContext   = 0.9
