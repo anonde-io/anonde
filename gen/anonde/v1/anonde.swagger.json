@@ -647,7 +647,7 @@
           "items": {
             "type": "string"
           },
-          "description": "allow_list drops findings whose matched text, trimmed, equals one of these values\n(case-insensitive), e.g. known false positives. Applied after deny_list, so a term in both\nis NOT redacted. At most 256 entries of at most 256 bytes each; over either limit is\nInvalidArgument (HTTP 400)."
+          "description": "allow_list drops findings whose matched text, trimmed, equals one of these values\n(case-insensitive), and the findings inside them, e.g. known false positives. Applied after\ndeny_list, so a term in both is NOT redacted. At most 256 entries of at most 256 bytes each; over either limit is\nInvalidArgument (HTTP 400)."
         },
         "denyList": {
           "type": "array",

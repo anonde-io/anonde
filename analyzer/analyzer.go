@@ -6,6 +6,7 @@ import (
 	"log"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -112,9 +113,10 @@ type AnalysisConfig struct {
 	DisableNER bool
 
 	// AllowList drops findings whose matched substring (case-insensitive,
-	// trimmed) equals any value here. Use to suppress known false positives
-	// like fixture emails.
+	// trimmed) equals any value here, and the findings inside those. Use to
+	// suppress known false positives like fixture emails.
 	AllowList []string
+	allowSet  map[string]struct{} // AllowList normalized by PrepareAllowList
 	// DenyList forces findings for the given strings even if no recognizer
 	// fired. Matches are emitted with EntityType="DENY_LIST" and score 1.0.
 	// Use sparingly; for code-names / brand strings that must always be
@@ -473,8 +475,12 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 	if len(cfg.DenyList) > 0 {
 		all = append(all, scanDenyList(text, cfg.DenyList)...)
 	}
-	if len(cfg.AllowList) > 0 {
-		all = applyAllowList(text, all, cfg.AllowList)
+	if len(cfg.AllowList) > 0 && len(all) > 0 {
+		allowed := cfg.allowSet
+		if allowed == nil {
+			allowed = normalizeAllowList(cfg.AllowList)
+		}
+		all = applyAllowList(text, all, allowed)
 	}
 
 	// 7. ScoreThreshold filter.
@@ -559,26 +565,41 @@ func scanDenyList(text string, deny []string) []RecognizerResult {
 	return out
 }
 
-// applyAllowList drops findings whose matched substring (trimmed,
-// case-insensitive) equals any allowlisted value.
-func applyAllowList(text string, results []RecognizerResult, allow []string) []RecognizerResult {
-	if len(results) == 0 {
-		return results
-	}
-	allowed := make(map[string]struct{}, len(allow))
+// PrepareAllowList normalizes AllowList once, for a config reused across many
+// Analyze calls (one per JSON value or log line). Call it again after
+// changing AllowList.
+func (c *AnalysisConfig) PrepareAllowList() {
+	c.allowSet = normalizeAllowList(c.AllowList)
+}
+
+func normalizeAllowList(allow []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(allow))
 	for _, a := range allow {
-		allowed[strings.ToLower(strings.TrimSpace(a))] = struct{}{}
+		set[strings.ToLower(strings.TrimSpace(a))] = struct{}{}
 	}
-	out := results[:0]
+	return set
+}
+
+// applyAllowList drops findings whose matched substring (trimmed,
+// case-insensitive) is allowed, and every finding inside one of those: the
+// text is declared safe, so a phone number inside an allowed IBAN is too.
+func applyAllowList(text string, results []RecognizerResult, allowed map[string]struct{}) []RecognizerResult {
+	valid := results[:0]
+	var safe []RecognizerResult
 	for _, r := range results {
 		if r.Start < 0 || r.End > len(text) || r.Start > r.End {
 			continue
 		}
-		match := strings.ToLower(strings.TrimSpace(text[r.Start:r.End]))
-		if _, skip := allowed[match]; skip {
-			continue
+		valid = append(valid, r)
+		if _, ok := allowed[strings.ToLower(strings.TrimSpace(text[r.Start:r.End]))]; ok {
+			safe = append(safe, r)
 		}
-		out = append(out, r)
+	}
+	out := valid[:0]
+	for _, r := range valid {
+		if !slices.ContainsFunc(safe, r.ContainedIn) {
+			out = append(out, r)
+		}
 	}
 	return out
 }

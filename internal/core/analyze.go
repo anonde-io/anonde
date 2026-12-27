@@ -75,7 +75,38 @@ func (s *Service) analysisConfigFor(o analyzerOverrides, analyzable string) (ana
 	if o.ScoreThreshold == 0 {
 		cfg.ScoreThreshold = s.defaultScore
 	}
+	cfg.PrepareAllowList()
 	return cfg, content.NewDenyListMatcher(o.DenyList, o.AllowList)
+}
+
+// allowSet keys allow_list the way anonymizer.AnonymizerConfig.AllowList is
+// keyed: trimmed, lower case. Nil when empty.
+func allowSet(terms []string) map[string]bool {
+	if len(terms) == 0 {
+		return nil
+	}
+	set := make(map[string]bool, len(terms))
+	for _, t := range terms {
+		set[strings.ToLower(strings.TrimSpace(t))] = true
+	}
+	return set
+}
+
+// dropAllowed removes findings whose text is allowed. The engine checks each
+// finding before same-type spans merge; this checks the merged ones
+// ("Elena" + "Rossi").
+func dropAllowed(text string, findings []analyzer.RecognizerResult, allow map[string]bool) []analyzer.RecognizerResult {
+	if len(allow) == 0 {
+		return findings
+	}
+	out := findings[:0]
+	for _, f := range findings {
+		valid := f.Start >= 0 && f.Start <= f.End && f.End <= len(text)
+		if !valid || !allow[strings.ToLower(strings.TrimSpace(text[f.Start:f.End]))] {
+			out = append(out, f) // an invalid span is the caller's to report
+		}
+	}
+	return out
 }
 
 // Analyze runs detection only, on the same segmenting, ANSI strip, UTF-8 repair and merges as
@@ -115,6 +146,7 @@ func (s *Service) Analyze(ctx context.Context, req AnalyzeRequest) (_ *AnalyzeRe
 		AllowList:      req.AllowList,
 		DenyList:       req.DenyList,
 	}, req.Content)
+	allow := allowSet(req.AllowList)
 
 	findings := make([]analyzer.RecognizerResult, 0, 16)
 	// analyzeValue analyzes one segment (text, JSON leaf or log line) like Ingest's anonymizeText
@@ -131,7 +163,7 @@ func (s *Service) Analyze(ctx context.Context, req AnalyzeRequest) (_ *AnalyzeRe
 		if err != nil {
 			return fmt.Errorf("analyze content: %w", err)
 		}
-		local = anonymizer.MergeAdjacentSameType(local, input)
+		local = dropAllowed(input, anonymizer.MergeAdjacentSameType(local, input), allow)
 		chain := append(content.OffsetChain{repairMap, stripMap}, toDoc...)
 		for _, f := range local {
 			f.Start, f.End = chain.Span(f.Start, f.End)

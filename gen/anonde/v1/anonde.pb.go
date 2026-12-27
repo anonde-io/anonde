@@ -283,8 +283,8 @@ type AnalyzerOptions struct {
 	// disable_ner = true → skip NER recognizers (pattern-only path).
 	DisableNer bool `protobuf:"varint,5,opt,name=disable_ner,json=disableNer,proto3" json:"disable_ner,omitempty"`
 	// allow_list drops findings whose matched text, trimmed, equals one of these values
-	// (case-insensitive), e.g. known false positives. Applied after deny_list, so a term in both
-	// is NOT redacted. At most 256 entries of at most 256 bytes each; over either limit is
+	// (case-insensitive), and the findings inside them, e.g. known false positives. Applied after
+	// deny_list, so a term in both is NOT redacted. At most 256 entries of at most 256 bytes each; over either limit is
 	// InvalidArgument (HTTP 400).
 	AllowList []string `protobuf:"bytes,6,rep,name=allow_list,json=allowList,proto3" json:"allow_list,omitempty"`
 	// deny_list forces a finding for every occurrence of each value, even where no recognizer fires.

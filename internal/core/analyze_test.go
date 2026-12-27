@@ -739,3 +739,54 @@ func TestAnalyze_SeesValuesShadowedByDuplicateKeys(t *testing.T) {
 		}
 	}
 }
+
+// splitNameRecognizer reports "Elena" and "Rossi" as two PERSON spans, as
+// GLiNER does; MergeAdjacentSameType joins them afterwards.
+type splitNameRecognizer struct{}
+
+func (splitNameRecognizer) Name() string                 { return "SplitNameRecognizer" }
+func (splitNameRecognizer) SupportedEntities() []string  { return []string{"PERSON"} }
+func (splitNameRecognizer) SupportedLanguages() []string { return []string{"*"} }
+func (splitNameRecognizer) Analyze(_ context.Context, text string, _ []string, _ string) ([]analyzer.RecognizerResult, error) {
+	var out []analyzer.RecognizerResult
+	for _, w := range []string{"Elena", "Rossi"} {
+		if i := strings.Index(text, w); i >= 0 {
+			out = append(out, analyzer.RecognizerResult{Start: i, End: i + len(w), Score: 0.9, EntityType: "PERSON", RecognizerName: "SplitNameRecognizer"})
+		}
+	}
+	return out, nil
+}
+
+// An allowed value is checked again after same-type spans merge.
+func TestAllowList_AppliesToMergedSpans(t *testing.T) {
+	reg := analyzer.NewRecognizerRegistry()
+	reg.Add(splitNameRecognizer{})
+	svc := NewService(analyzer.NewAnalyzerEngine(reg), anonde.DefaultAnonymizerEngine(), newTestVault(), newTestStore(), allowAllPolicy{}, metrics.NewNoop())
+	ctx := context.Background()
+	text := "Patientin Elena Rossi"
+	allow := []string{" elena ROSSI "}
+
+	if res, err := svc.Analyze(ctx, AnalyzeRequest{Content: text, Language: "de"}); err != nil || len(res.Findings) != 1 {
+		t.Fatalf("without allow_list: %+v, %v", res, err)
+	}
+	if res, err := svc.Analyze(ctx, AnalyzeRequest{Content: text, Language: "de", AllowList: allow}); err != nil || len(res.Findings) != 0 {
+		t.Errorf("Analyze: %+v, %v", res, err)
+	}
+	if res, err := svc.Ingest(ctx, IngestRequest{TenantID: "t", Content: text, Language: "de", AllowList: allow}); err != nil || res.AnonymizedContent != text {
+		t.Errorf("Ingest: %+v, %v", res, err)
+	}
+	if res, err := svc.Synthesize(ctx, SynthesizeRequest{Content: text, Language: "de", AllowList: allow}); err != nil || res.Content != text {
+		t.Errorf("Synthesize: %+v, %v", res, err)
+	}
+}
+
+// A finding inside an allowed one is allowed too: the phone number that an
+// allowed IBAN used to win against must not come back.
+func TestAllowList_DropsFindingsInsideAllowedText(t *testing.T) {
+	svc := newListsTestService()
+	text := "IBAN DE89 3704 0044 0532 0130 00 bitte"
+	res, err := svc.Analyze(context.Background(), AnalyzeRequest{Content: text, Language: "de", AllowList: []string{"DE89 3704 0044 0532 0130 00"}})
+	if err != nil || len(res.Findings) != 0 {
+		t.Errorf("%+v, %v", res, err)
+	}
+}

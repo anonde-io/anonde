@@ -130,3 +130,24 @@ func TestTransformLines_FallbackOnlyOnParseError(t *testing.T) {
 		}
 	}
 }
+
+// Deep nesting is a parse error, not a stack overflow that kills the process.
+func TestJSONLeaves_NestingCap(t *testing.T) {
+	noop := func(string, int) error { return nil }
+	for name, doc := range map[string]string{
+		"unclosed":    strings.Repeat("[", 3_500_000),
+		"over by one": strings.Repeat("[", maxJSONDepth+1) + strings.Repeat("]", maxJSONDepth+1),
+	} {
+		if err := VisitAllJSONStringLeaves(doc, noop); !IsJSONParseError(err) {
+			t.Errorf("%s: err = %v, want a JSONParseError", name, err)
+		}
+		if _, err := TransformJSONStringLeavesAt(doc, func(s string, _ int) (string, error) { return s, nil }); !IsJSONParseError(err) {
+			t.Errorf("%s: transform err = %v, want a JSONParseError", name, err)
+		}
+	}
+	var got []string
+	atCap := strings.Repeat("[", maxJSONDepth) + `"x"` + strings.Repeat("]", maxJSONDepth)
+	if err := VisitAllJSONStringLeaves(atCap, func(v string, _ int) error { got = append(got, v); return nil }); err != nil || len(got) != 1 {
+		t.Errorf("at the cap: %v, leaves %v", err, got)
+	}
+}
