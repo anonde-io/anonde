@@ -9,34 +9,25 @@ import (
 	"strings"
 )
 
-// Exit codes. They are part of the CLI contract: CI pipelines branch on
-// them, so changing one is a breaking change. docs/CLI.md documents them and
-// run_test.go pins each one.
+// Exit codes are a CI contract: changing one is a breaking change.
 const (
-	// exitClean: the scan completed and the number of findings is below
-	// --fail-on (or --fail-on is 0).
+	// exitClean: the scan completed with fewer findings than --fail-on.
 	exitClean = 0
-	// exitFindings: the scan completed and found at least --fail-on findings.
+	// exitFindings: at least --fail-on findings.
 	exitFindings = 1
-	// exitUsage: invalid flags or arguments, or a --config file that does
-	// not load or apply. Nothing was scanned.
+	// exitUsage: invalid flags or arguments, or a bad --config file.
 	exitUsage = 2
-	// exitError: the scan is incomplete. At least one path could not be
-	// read or analyzed, a text file was over --max-file-bytes, or the report
-	// could not be written. Takes precedence over exitFindings.
+	// exitError: the scan is incomplete (unreadable path, text file over
+	// --max-file-bytes, or report write failure). Beats exitFindings.
 	exitError = 3
 )
 
 const (
-	// defaultThreshold matches the anonde server's default score floor
-	// (core.DefaultScoreThreshold; a test keeps the two equal), so the CLI
-	// and the server report the same findings for the same text.
+	// defaultThreshold matches the server's score floor (core.DefaultScoreThreshold).
 	defaultThreshold = 0.3
-	// defaultMaxFileBytes matches the server's default request cap
-	// (internal/api DefaultMaxRequestBytes, 10 MiB, env MAX_CONTENT_BYTES).
+	// defaultMaxFileBytes matches the server's default request cap.
 	defaultMaxFileBytes int64 = 10 << 20
-	// defaultLanguage matches analyzer.AnalysisConfig's default.
-	defaultLanguage = "en"
+	defaultLanguage           = "en"
 )
 
 var validFormats = []string{"text", "json", "github", "sarif"}
@@ -108,8 +99,7 @@ type options struct {
 	paths        []string
 }
 
-// listFlag is a repeatable string flag. With split set, each value is also
-// split on commas, so "--entities A,B --entities C" yields [A B C].
+// listFlag is a repeatable string flag; with split, values are also comma-split.
 type listFlag struct {
 	values *[]string
 	split  bool
@@ -150,7 +140,7 @@ func (l listFlag) Set(s string) error {
 
 func newFlagSet(o *options) *flag.FlagSet {
 	fs := flag.NewFlagSet("anonde-scan", flag.ContinueOnError)
-	fs.SetOutput(io.Discard) // run prints usage and errors itself
+	fs.SetOutput(io.Discard)
 	fs.StringVar(&o.format, "format", "text", "")
 	fs.Var(listFlag{values: &o.entities, split: true, norm: strings.ToUpper}, "entities", "")
 	fs.Var(listFlag{values: &o.languages, split: true, norm: primaryLanguage}, "language", "")
@@ -172,9 +162,8 @@ func newFlagSet(o *options) *flag.FlagSet {
 	return fs
 }
 
-// parseArgs parses and validates the command line. It returns flag.ErrHelp
-// when help was requested. Flags and paths may be interleaved
-// ("anonde-scan . --format json"); everything after "--" is a path.
+// parseArgs parses and validates the command line, returning flag.ErrHelp for
+// help. Flags and paths may be interleaved; everything after "--" is a path.
 func parseArgs(args []string) (options, error) {
 	var o options
 	fs := newFlagSet(&o)
@@ -193,7 +182,7 @@ func parseArgs(args []string) (options, error) {
 	if !contains(validFormats, o.format) {
 		return o, fmt.Errorf("invalid --format %q: want one of %s", o.format, strings.Join(validFormats, ", "))
 	}
-	// Written as a positive range check so NaN is rejected too.
+	// Positive range check so NaN is rejected too.
 	if !(o.threshold >= 0 && o.threshold <= 1) {
 		return o, fmt.Errorf("invalid --threshold %v: want a number from 0 to 1", o.threshold)
 	}
@@ -222,10 +211,8 @@ func parseArgs(args []string) (options, error) {
 	return o, nil
 }
 
-// splitArgs separates flags (with their values) from positional paths, so
-// flags may follow paths. The standard flag package stops at the first
-// positional argument; scanners are routinely called as "tool PATH --flag".
-// Unknown flags are passed through so fs.Parse reports them.
+// splitArgs separates flags from paths so flags may follow paths (package flag
+// stops at the first positional). Unknown flags pass through to fs.Parse.
 func splitArgs(fs *flag.FlagSet, args []string) (flagArgs, paths []string) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -256,10 +243,9 @@ func splitArgs(fs *flag.FlagSet, args []string) (flagArgs, paths []string) {
 	return flagArgs, paths
 }
 
-// primaryLanguage lower-cases a language tag and keeps its primary subtag
-// (BCP 47 "en-US" or POSIX "en_US" -> "en"), which is how recognizers
-// declare their languages. Without this, "en-US" would match no
-// language-specific recognizer and quietly run only the universal ones.
+// primaryLanguage lower-cases a tag and keeps its primary subtag ("en-US" ->
+// "en"), as recognizers declare languages; otherwise "en-US" silently matches
+// only the universal recognizers.
 func primaryLanguage(tag string) string {
 	tag = strings.ToLower(tag)
 	if i := strings.IndexAny(tag, "-_"); i > 0 {

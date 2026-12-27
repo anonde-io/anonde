@@ -8,24 +8,20 @@ import (
 	"unicode/utf8"
 )
 
-// source is the text a file is analyzed as. For UTF-8 input it is the file
-// itself. For UTF-16 input (detected by its byte order mark) it is the
-// UTF-8 transcoding, with a map back to file byte offsets so reported
-// start_byte / end_byte still point into the file.
+// source is the text a file is analyzed as: the file itself for UTF-8, or the
+// UTF-8 transcoding of a BOM-marked UTF-16 file.
 type source struct {
 	text     string
 	encoding string // "utf-8", "utf-16le" or "utf-16be"
-	// For transcoded input: runeStarts[i] is the UTF-8 offset in text of
-	// the i-th rune, fileStarts[i] its byte offset in the file. Both nil
-	// for UTF-8 input, where offsets are identical.
+	// Transcoded input only: rune i starts at runeStarts[i] in text and
+	// fileStarts[i] in the file, so reported byte offsets point into the file.
 	runeStarts []int
 	fileStarts []int
 	fileLen    int
 }
 
-// fileOffset maps a byte offset in s.text to a byte offset in the file.
-// Analyzer spans land on rune boundaries of s.text (always valid UTF-8 when
-// transcoded); an offset inside a rune maps to the next rune's start.
+// fileOffset maps a byte offset in s.text to one in the file. An offset inside
+// a rune maps to the next rune's start.
 func (s source) fileOffset(off int) int {
 	if s.runeStarts == nil {
 		return off
@@ -37,12 +33,9 @@ func (s source) fileOffset(off int) int {
 	return s.fileStarts[i]
 }
 
-// decodeSource turns file bytes into a source. It returns ok=false for
-// binary content: a NUL byte in the first binarySniffBytes (git's rule),
-// unless the file starts with a UTF-16 byte order mark. UTF-16 text is
-// full of NUL bytes, so without this check it would be skipped as binary.
-// UTF-32 (whose little-endian BOM starts like UTF-16's) and BOM-less
-// UTF-16 are not detected and fall through to the binary rule.
+// decodeSource returns ok=false for binary content (see isBinary). A UTF-16 BOM
+// is checked first because UTF-16 text is full of NUL bytes. UTF-32 and
+// BOM-less UTF-16 are not detected.
 func decodeSource(data []byte) (src source, ok bool) {
 	switch {
 	case bytes.HasPrefix(data, []byte{0xFF, 0xFE, 0x00, 0x00}):
@@ -58,10 +51,8 @@ func decodeSource(data []byte) (src source, ok bool) {
 	return source{text: string(data), encoding: "utf-8", fileLen: len(data)}, true
 }
 
-// decodeUTF16 transcodes UTF-16 (BOM included, so it stays at offset 0 and
-// the column rule for a leading BOM applies) to UTF-8. Unpaired surrogates
-// and a trailing odd byte become U+FFFD, so every input byte is covered by
-// some rune and no content is dropped.
+// decodeUTF16 transcodes UTF-16 to UTF-8, keeping the BOM. Unpaired surrogates
+// and a trailing odd byte become U+FFFD so no input byte is dropped.
 func decodeUTF16(data []byte, bigEndian bool) source {
 	unit := func(i int) uint16 {
 		if bigEndian {
@@ -77,7 +68,7 @@ func decodeUTF16(data []byte, bigEndian bool) source {
 	for i := 0; i < len(data); {
 		runeStarts = append(runeStarts, b.Len())
 		fileStarts = append(fileStarts, i)
-		if i+1 >= len(data) { // trailing odd byte
+		if i+1 >= len(data) {
 			b.WriteRune(utf8.RuneError)
 			i++
 			continue
@@ -87,7 +78,7 @@ func decodeUTF16(data []byte, bigEndian bool) source {
 		size := 2
 		if utf16.IsSurrogate(r) {
 			r = utf8.RuneError
-			if u < 0xDC00 && i+3 < len(data) { // high surrogate: try to pair
+			if u < 0xDC00 && i+3 < len(data) {
 				if dec := utf16.DecodeRune(rune(u), rune(unit(i+2))); dec != utf8.RuneError {
 					r, size = dec, 4
 				}
@@ -108,8 +99,7 @@ func isBinary(data []byte) bool {
 	return bytes.IndexByte(data[:min(len(data), binarySniffBytes)], 0) >= 0
 }
 
-// isBinaryHead is isBinary for the head of a file too large to read whole:
-// a UTF-16 BOM means text, as in decodeSource.
+// isBinaryHead is isBinary for the head of a file too large to read whole.
 func isBinaryHead(head []byte) bool {
 	if bytes.HasPrefix(head, []byte{0xFF, 0xFE, 0x00, 0x00}) {
 		return isBinary(head)

@@ -6,28 +6,19 @@ import (
 	"unicode/utf8"
 )
 
-// utf8BOM is the UTF-8 byte order mark. Editors do not show it, so it does
-// not count as a column on line 1.
+// utf8BOM does not count as a column on line 1; editors do not show it.
 const utf8BOM = "\uFEFF"
 
-// lineIndex maps byte offsets in a text to 1-based line and column numbers.
-// Lines end at "\n" ("\r\n" works the same, the "\r" is the last character
-// of its line). Columns count Unicode code points, which is SARIF's
-// "unicodeCodePoints" column kind and what editors show; invalid UTF-8
-// bytes count as one column each.
+// lineIndex maps byte offsets to 1-based line and column numbers. Columns count
+// code points (SARIF "unicodeCodePoints"); invalid UTF-8 bytes count as one.
 //
-// A lineIndex remembers the last position it computed. Queries in
-// ascending offset order (findings sorted by start, each start followed by
-// its end) then count each line's runes once in total instead of once per
-// finding, so a minified file with one very long line stays linear.
-// Out-of-order queries are still correct, just slower. Not safe for
-// concurrent use; each file gets its own.
+// It caches the last position so ascending queries stay linear on one huge
+// line. Out-of-order queries are correct but slower. Not safe for concurrent use.
 type lineIndex struct {
 	text   string
 	starts []int // byte offset of the first character of each line
 	bom    bool
 
-	// Cursor: the last offset computed, its 0-based line and its column.
 	curOff, curLine, curCol int
 	curValid                bool
 }
@@ -48,8 +39,7 @@ func newLineIndex(text string) *lineIndex {
 // position returns the line and column of the character at byte offset off.
 func (li *lineIndex) position(off int) (line, col int) {
 	i := sort.Search(len(li.starts), func(i int) bool { return li.starts[i] > off }) - 1
-	// The cursor is reusable when it sits earlier on the same line, and not
-	// inside a BOM (whose column the BOM rule below would discount).
+	// Reuse the cursor only when it is earlier on the same line and not inside the BOM.
 	if li.curValid && li.curLine == i && li.curOff <= off && !(i == 0 && li.bom && li.curOff < len(utf8BOM)) {
 		col = li.curCol + utf8.RuneCountInString(li.text[li.curOff:off])
 	} else {
@@ -63,10 +53,8 @@ func (li *lineIndex) position(off int) (line, col int) {
 	return i + 1, col
 }
 
-// endPosition returns SARIF-style end coordinates for a span ending
-// (exclusive) at byte offset end: the line of the span's last character,
-// and the column one past it. A span that ends with a newline therefore
-// ends on the newline's line, not at column 1 of the next line.
+// endPosition returns SARIF-style end coordinates for a span ending (exclusive)
+// at end: the last character's line, one column past it.
 func (li *lineIndex) endPosition(end int) (line, col int) {
 	_, size := utf8.DecodeLastRuneInString(li.text[:end])
 	line, col = li.position(end - size)
