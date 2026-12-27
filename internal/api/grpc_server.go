@@ -66,6 +66,23 @@ func (s *GRPCServer) SynthesizeContent(ctx context.Context, req *anondev1.Synthe
 	return resp, nil
 }
 
+func (s *GRPCServer) AnalyzeContent(ctx context.Context, req *anondev1.AnalyzeContentRequest) (*anondev1.AnalyzeContentResponse, error) {
+	resp, err := executeAnalyze(ctx, s.svc, req)
+	if err != nil {
+		return nil, grpcErrFor(err)
+	}
+	return resp, nil
+}
+
+// ListEntities fails only without a wired analyzer, a server fault, so it maps to Internal.
+func (s *GRPCServer) ListEntities(ctx context.Context, req *anondev1.ListEntitiesRequest) (*anondev1.ListEntitiesResponse, error) {
+	resp, err := executeListEntities(ctx, s.svc, req)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return resp, nil
+}
+
 func (s *GRPCServer) DeleteAnonymization(ctx context.Context, req *anondev1.DeleteAnonymizationRequest) (*anondev1.DeleteAnonymizationResponse, error) {
 	resp, err := executeDelete(ctx, s.svc, req)
 	if err != nil {

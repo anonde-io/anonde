@@ -53,6 +53,9 @@ type RedactOptions struct {
 	// request. Useful when the caller knows the document only contains
 	// structured PII the patterns cover.
 	DisableNER bool
+	// AllowList / DenyList extend the boot-time lists; same semantics and limits as IngestRequest.
+	AllowList []string
+	DenyList  []string
 }
 
 // PDFRedactor performs PDF → redacted PDF on a request. The Service
@@ -107,6 +110,9 @@ func (s *Service) RedactPDF(ctx context.Context, tenantID string, raw []byte, op
 	}
 	if len(raw) == 0 {
 		return "", nil, RedactStats{}, fmt.Errorf("empty PDF body")
+	}
+	if err := validateTermLists(opts.AllowList, opts.DenyList); err != nil {
+		return "", nil, RedactStats{}, err
 	}
 
 	redacted, stats, err = s.pdfRedactor.Redact(ctx, raw, opts)
@@ -247,11 +253,11 @@ func (p *pdfRedactorImpl) redactText(ctx context.Context, raw []byte, req Redact
 	if cfg.Language == "" {
 		cfg.Language = content.DetectLanguage(extracted)
 	}
-	findings, err := p.defaults.Engine.Analyze(ctx, extracted, cfg)
+	findings, err := content.AnalyzeWithDenyList(ctx, p.defaults.Engine, extracted, cfg, content.NewDenyListMatcher(cfg.DenyList, cfg.AllowList))
 	if err != nil {
 		return nil, RedactStats{}, fmt.Errorf("text mode: analyze: %w", err)
 	}
-	findings = anonymizer.MergeAdjacentSameType(findings, extracted)
+	findings = dropAllowed(extracted, anonymizer.MergeAdjacentSameType(findings, extracted), allowSet(cfg.AllowList))
 
 	op, err := buildTextModeOperator(req.Operator, req.MaskChar)
 	if err != nil {
@@ -283,7 +289,20 @@ func mergeAnalysisCfg(base analyzer.AnalysisConfig, req RedactOptions) analyzer.
 	if req.DisableNER {
 		cfg.DisableNER = true
 	}
+	// appendTerms always builds a fresh slice, so requests never write into the shared defaults.
+	cfg.AllowList = appendTerms(base.AllowList, req.AllowList)
+	cfg.DenyList = appendTerms(base.DenyList, req.DenyList)
 	return cfg
+}
+
+// appendTerms returns base followed by extra in a new slice, or base itself (read-only) when extra is empty.
+func appendTerms(base, extra []string) []string {
+	if len(extra) == 0 {
+		return base
+	}
+	out := make([]string, 0, len(base)+len(extra))
+	out = append(out, base...)
+	return append(out, extra...)
 }
 
 func buildTextModeOperator(name, maskChar string) (anonymizer.Operator, error) {

@@ -9,8 +9,21 @@ each such change is called out under a **Changed** or **Removed** heading.
 
 ## [Unreleased]
 
+### Added
+
+- **Nano (XNO) wallet addresses are detected as `CRYPTO`.** The crypto
+  recognizer matches `nano_` addresses (and the legacy `xrb_` prefix). A
+  match with a valid Blake2b-40 checksum scores 1.0; one with a bad
+  checksum is still redacted, at 0.85.
+
 ### Fixed
 
+- **A wallet address inside a URL or secret no longer exposes the rest of
+  it.** The higher-scoring `CRYPTO` match replaced the wider `URL` or
+  `SECRET` span, so only the address was redacted. The rest of that span
+  is now redacted too, as its own `URL` or `SECRET` findings, so a URL
+  left as is still hides the address. Affects Bitcoin, Ethereum and Nano
+  addresses.
 - **IBANs written in groups of four are detected.** The IBAN recognizer
   only matched the unspaced form, so the usual printed form
   `DE89 3704 0044 0532 0130 00` was never seen as an IBAN. Other
