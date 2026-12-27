@@ -16,12 +16,10 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// engine is built once per process. The analyzer engine is safe for
-// concurrent use (the server shares one across requests).
+// engine is built once per process; the analyzer engine is safe for concurrent use.
 var engine = sync.OnceValue(anonde.DefaultAnalyzerEngine)
 
-// run is the whole CLI behind main, testable without a subprocess. It
-// returns the process exit code.
+// run is the CLI behind main, testable without a subprocess; it returns the exit code.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	opts, err := parseArgs(args)
 	if errors.Is(err, flag.ErrHelp) {
@@ -50,8 +48,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return exitClean
 	}
-	// An entity no recognizer can emit would make the scan a silent no-op
-	// for it, and the CI gate would pass. Reject it instead.
+	// An entity no recognizer emits would make the scan a silent no-op, so reject it.
 	for _, e := range opts.entities {
 		if !contains(supported, e) {
 			fmt.Fprintf(stderr, "anonde-scan: unknown entity %q for language %s; run 'anonde-scan --list-entities --language %s' for the list\n",
@@ -86,8 +83,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return code
 }
 
-// supportedEntities lists, sorted, every entity type that a recognizer for
-// one of langs (or for every language, "*") declares.
+// supportedEntities lists, sorted, the entity types recognizers declare for langs or "*".
 func supportedEntities(eng *analyzer.AnalyzerEngine, langs []string) []string {
 	set := map[string]bool{}
 	for _, lang := range langs {
@@ -105,8 +101,7 @@ func supportedEntities(eng *analyzer.AnalyzerEngine, langs []string) []string {
 	return out
 }
 
-// languageKnown reports whether at least one recognizer is registered for
-// lang specifically (not only through the "*" wildcard).
+// languageKnown reports whether a recognizer is registered for lang itself, not only "*".
 func languageKnown(eng *analyzer.AnalyzerEngine, lang string) bool {
 	for _, r := range eng.Registry.All() {
 		for _, l := range r.SupportedLanguages() {
@@ -118,8 +113,7 @@ func languageKnown(eng *analyzer.AnalyzerEngine, lang string) bool {
 	return false
 }
 
-// toolVersion is the module version plus the VCS revision when the binary
-// was built from a checkout.
+// toolVersion is the module version, plus the VCS revision for "(devel)" builds.
 func toolVersion() string {
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
@@ -139,8 +133,6 @@ func toolVersion() string {
 			modified = s.Value == "true"
 		}
 	}
-	// Since Go 1.24 a build from a checkout already carries a pseudo-version
-	// that embeds the revision; only "(devel)" builds need it appended.
 	if rev != "" && v == "(devel)" {
 		if len(rev) > 12 {
 			rev = rev[:12]

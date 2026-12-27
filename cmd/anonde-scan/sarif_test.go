@@ -8,8 +8,7 @@ import (
 	"testing"
 )
 
-// sarifDoc is a loose view of the SARIF output, decoded independently of
-// the writer's own types so the test checks the JSON, not the structs.
+// sarifDoc decodes the SARIF output independently of the writer's types.
 type sarifDoc struct {
 	Schema  string `json:"$schema"`
 	Version string `json:"version"`
@@ -75,7 +74,7 @@ func TestSARIF(t *testing.T) {
 	writeFile(t, "big.txt", strings.Repeat("a", 100))
 
 	code, stdout, _ := runCLI(t, "", "--format", "sarif", "--entities", "EMAIL_ADDRESS,CREDIT_CARD", "--max-file-bytes", "80", ".")
-	if code != exitError { // big.txt is over the cap: the scan is incomplete
+	if code != exitError {
 		t.Fatalf("exit %d", code)
 	}
 	d := decodeSARIF(t, stdout)
@@ -107,7 +106,6 @@ func TestSARIF(t *testing.T) {
 			t.Fatalf("level %q, want error when the findings fail the run", res.Level)
 		}
 		loc := res.Locations[0].PhysicalLocation
-		// Relative, forward slashes, percent-encoded.
 		if loc.ArtifactLocation.URI != "my%20docs/a.txt" {
 			t.Fatalf("uri %q", loc.ArtifactLocation.URI)
 		}
@@ -143,7 +141,6 @@ func TestSARIFWarningLevelAndErrors(t *testing.T) {
 	if run.Results[0].Level != "warning" {
 		t.Fatalf("level %q, want warning with --fail-on 0", run.Results[0].Level)
 	}
-	// Absolute paths become file:// URIs.
 	if uri := run.Results[0].Locations[0].PhysicalLocation.ArtifactLocation.URI; !strings.HasPrefix(uri, "file:///") {
 		t.Fatalf("absolute path uri %q", uri)
 	}
@@ -163,7 +160,7 @@ func TestSARIFURI(t *testing.T) {
 		"ü.txt":       "%C3%BC.txt",
 	}
 	if runtime.GOOS != "windows" {
-		cases["c:x/y.txt"] = "./c:x/y.txt" // a colon in the first segment is not a scheme
+		cases["c:x/y.txt"] = "./c:x/y.txt"
 		cases["/abs/a b.txt"] = "file:///abs/a%20b.txt"
 	}
 	for in, want := range cases {

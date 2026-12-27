@@ -13,9 +13,8 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// Fixture values are synthetic: emails use the reserved example.com /
-// example.org domains (RFC 2606), 4111 1111 1111 1111 is the standard card
-// test number, and the NHS number was generated from its mod-11 checksum.
+// Fixtures are synthetic: RFC 2606 example domains, the standard 4111 test card,
+// and an NHS number built from its mod-11 checksum.
 const (
 	email1  = "jane.doe@example.com"
 	email2  = "x@example.org"
@@ -50,7 +49,6 @@ func decodeJSON(t *testing.T, s string) jsonReport {
 	return r
 }
 
-// TestExitCodes pins the documented exit-code contract.
 func TestExitCodes(t *testing.T) {
 	dir := t.TempDir()
 	clean := filepath.Join(dir, "clean.txt")
@@ -102,8 +100,7 @@ func TestExitCodes(t *testing.T) {
 	}
 }
 
-// TestValuesMaskedByDefault: CI logs are public, so no format may print a
-// matched value unless --show-values is set, on stdout or stderr.
+// TestValuesMaskedByDefault: no format prints a matched value without --show-values.
 func TestValuesMaskedByDefault(t *testing.T) {
 	dir := t.TempDir()
 	f := filepath.Join(dir, "a.txt")
@@ -148,13 +145,11 @@ func TestTextFormat(t *testing.T) {
 	}
 }
 
-// TestPositions checks line/column mapping on multibyte text, CRLF line
-// endings and a UTF-8 BOM. Columns count code points; end columns are
-// exclusive; byte offsets are exact.
+// TestPositions: line/column mapping across multibyte text, CRLF and a UTF-8 BOM.
 func TestPositions(t *testing.T) {
 	dir := t.TempDir()
 	f := filepath.Join(dir, "a.txt")
-	line2 := "Müller 😀 " + email2 // "x" is at code point 10, byte 13
+	line2 := "Müller 😀 " + email2
 	writeFile(t, f, "\uFEFF"+email1+"\r\n"+line2+"\r\n")
 	_, stdout, _ := runCLI(t, "", "--format", "json", "--entities", "EMAIL_ADDRESS", f)
 	r := decodeJSON(t, stdout)
@@ -181,7 +176,7 @@ func TestPositions(t *testing.T) {
 func TestLineIndexEndPosition(t *testing.T) {
 	text := "ab\ncd\n"
 	li := newLineIndex(text)
-	// A span "cd\n" ends on line 2 at the newline: endColumn is one past it.
+	// A span ending in "\n" ends on that newline's line.
 	if l, c := li.endPosition(len(text)); l != 2 || c != 4 {
 		t.Fatalf("endPosition = %d:%d, want 2:4", l, c)
 	}
@@ -203,8 +198,7 @@ func TestBinarySkipped(t *testing.T) {
 	}
 }
 
-// TestBinarySniffWindow: a NUL beyond the first 8000 bytes does not make a
-// file binary (git's rule), so the PII before it is still found.
+// TestBinarySniffWindow: a NUL past the first 8000 bytes does not make a file binary.
 func TestBinarySniffWindow(t *testing.T) {
 	dir := t.TempDir()
 	f := filepath.Join(dir, "a.txt")
@@ -215,8 +209,7 @@ func TestBinarySniffWindow(t *testing.T) {
 	}
 }
 
-// TestMaxFileBytes: a text file over the cap is not read, and the scan is
-// incomplete (exit 3), because the unread file may hold PII.
+// TestMaxFileBytes: an over-cap text file is unscanned and fails the run (exit 3).
 func TestMaxFileBytes(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -247,7 +240,6 @@ func TestMaxFileBytes(t *testing.T) {
 		t.Fatalf("no annotation for the unscanned file in github output:\n%s", stdout)
 	}
 
-	// Excluding the file, or raising the cap, completes the scan.
 	if code, _, _ := runCLI(t, "", "--entities", "EMAIL_ADDRESS", "--max-file-bytes", "50", "--exclude", "big.txt", "."); code != exitFindings {
 		t.Fatalf("with --exclude: exit %d", code)
 	}
@@ -255,15 +247,14 @@ func TestMaxFileBytes(t *testing.T) {
 		t.Fatalf("with a higher cap: exit %d", code)
 	}
 
-	// Standard input goes through the same cap.
+	// Stdin obeys the same cap.
 	code, _, stderr = runCLI(t, email1+strings.Repeat("a", 100), "--entities", "EMAIL_ADDRESS", "--max-file-bytes", "50", "-")
 	if code != exitError || !strings.Contains(stderr, "stdin: not scanned: more than --max-file-bytes 50") {
 		t.Fatalf("exit %d, stderr:\n%s", code, stderr)
 	}
 }
 
-// TestMaxFileBytesMaxInt64: the largest value means "no practical limit";
-// it must not overflow into reading nothing.
+// TestMaxFileBytesMaxInt64: MaxInt64 must not overflow into reading nothing.
 func TestMaxFileBytesMaxInt64(t *testing.T) {
 	dir := t.TempDir()
 	f := filepath.Join(dir, "a.txt")
@@ -291,23 +282,20 @@ func TestWalkSkipsVCSAndExcludes(t *testing.T) {
 		t.Fatalf("want only keep/b.txt, got %+v", r.Findings)
 	}
 
-	// A path pattern matches the slash-separated path.
 	_, stdout, _ = runCLI(t, "", "--format", "json", "--entities", "EMAIL_ADDRESS", "--exclude", "keep/*.txt", "keep")
 	if r := decodeJSON(t, stdout); len(r.Findings) != 1 || r.Findings[0].Path != filepath.Join("keep", "c.log") {
 		t.Fatalf("path exclude: got %+v", r.Findings)
 	}
 
-	// Excludes apply to files named on the command line ...
 	code, _, _ := runCLI(t, "", "--entities", "EMAIL_ADDRESS", "--exclude", "*.txt", filepath.Join("keep", "b.txt"))
 	if code != exitClean {
 		t.Fatalf("excluded explicit file was scanned (exit %d)", code)
 	}
-	// ... but not to a directory named on the command line.
+	// Excludes apply to named files but not to a named directory.
 	code, _, _ = runCLI(t, "", "--entities", "EMAIL_ADDRESS", "--exclude", ".*", ".")
 	if code != exitFindings {
 		t.Fatalf("--exclude '.*' must not exclude the root '.' (exit %d)", code)
 	}
-	// A VCS file named explicitly is scanned.
 	code, _, _ = runCLI(t, "", "--entities", "EMAIL_ADDRESS", filepath.Join(".git", "config"))
 	if code != exitFindings {
 		t.Fatalf("explicit .git/config not scanned (exit %d)", code)
@@ -329,16 +317,13 @@ func TestSymlinkNotFollowedWhileWalking(t *testing.T) {
 	if code != exitClean || len(r.Findings) != 0 || len(r.Skipped) != 1 || r.Skipped[0].Reason != skipNotRegular {
 		t.Fatalf("exit %d, report %+v", code, r)
 	}
-	// Named explicitly, the link is followed.
 	code, _, _ = runCLI(t, "", "--entities", "EMAIL_ADDRESS", filepath.Join(dir, "link.txt"))
 	if code != exitFindings {
 		t.Fatalf("explicit symlink not scanned (exit %d)", code)
 	}
 }
 
-// TestSymlinkedDirectoryRoot: a directory named on the command line that is
-// a symlink is walked (filepath.WalkDir alone would stop at the link and
-// scan nothing), and paths keep the name the user gave.
+// TestSymlinkedDirectoryRoot: a symlinked directory root is walked, keeping the given name.
 func TestSymlinkedDirectoryRoot(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlinks need privileges on Windows")
@@ -371,9 +356,7 @@ func TestInterleavedFlagsAndDoubleDash(t *testing.T) {
 	if code != exitFindings {
 		t.Fatalf("path after -- not scanned (exit %d): %s", code, stderr)
 	}
-	// The xargs recipes end the flags with "--": a tracked file named like
-	// a flag must then be a path, not "--help" (exit 0, nothing scanned)
-	// or "--fail-on=0" (findings no longer fail).
+	// After "--", a file named like a flag ("--help", "--fail-on=0") is a path.
 	writeFile(t, "--help", "mail "+email1+"\n")
 	writeFile(t, "--fail-on=0", "mail "+email1+"\n")
 	code, stdout, _ = runCLI(t, "", "--format", "json", "--entities", "EMAIL_ADDRESS", "--", "--help", "--fail-on=0", "a.txt")
@@ -422,8 +405,7 @@ func TestEntitiesAndAllow(t *testing.T) {
 	}
 }
 
-// TestMultipleLanguages: each language runs and the results merge, with a
-// finding from a language-independent recognizer reported once.
+// TestMultipleLanguages: results merge, and a language-independent finding appears once.
 func TestMultipleLanguages(t *testing.T) {
 	dir := t.TempDir()
 	f := filepath.Join(dir, "a.txt")
@@ -475,7 +457,6 @@ func TestJSONShape(t *testing.T) {
 	if code != exitClean {
 		t.Fatalf("exit %d", code)
 	}
-	// Arrays are [] and never null, so consumers can iterate directly.
 	for _, key := range []string{`"findings": []`, `"skipped": []`, `"errors": []`, `"by_entity": {}`} {
 		if !strings.Contains(stdout, key) {
 			t.Fatalf("missing %s in:\n%s", key, stdout)
@@ -500,8 +481,7 @@ func TestJSONShape(t *testing.T) {
 func TestGitHubFormat(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
-	// A comma, a colon and a percent sign in the file name must be escaped
-	// in the file property, or GitHub would cut the property short.
+	// Comma, colon and percent in a file name must be escaped in the property.
 	name := "a,b:c%d.txt"
 	if runtime.GOOS == "windows" {
 		name = "a,b%d.txt" // ':' is not allowed in Windows file names
@@ -522,7 +502,6 @@ func TestGitHubFormat(t *testing.T) {
 		t.Fatalf("stdout:\n%q\nwant:\n%q", stdout, want)
 	}
 
-	// With --fail-on 0 the run passes, so annotations are warnings.
 	_, stdout, _ = runCLI(t, "", "--format", "github", "--entities", "EMAIL_ADDRESS", "--fail-on", "0", name)
 	if !strings.HasPrefix(stdout, "::warning ") {
 		t.Fatalf("want warning level with --fail-on 0:\n%s", stdout)
@@ -536,7 +515,7 @@ func TestGitHubEscapingKeepsOneLine(t *testing.T) {
 	if got := ghProperty("a,b:c\nd"); got != "a%2Cb%3Ac%0Ad" {
 		t.Fatalf("ghProperty = %q", got)
 	}
-	// A value with a newline, printed with --show-values, stays on one line.
+	// A newline in a value stays on one line.
 	rep := &report{findings: []finding{{Path: "a.txt", Line: 1, Column: 1, EndLine: 2, EndColumn: 2,
 		EntityType: "X", Recognizer: "R", Value: "a\n::error::injected"}}, failOn: 1, showValues: true}
 	var b bytes.Buffer
@@ -555,7 +534,6 @@ func TestSafePath(t *testing.T) {
 	if got := safePath("a\x1b[31m.txt"); got != `"a\x1b[31m.txt"` {
 		t.Fatalf("control characters not quoted: %q", got)
 	}
-	// A text-format line starting with "::" would be a workflow command.
 	if got := safePath("::warning title=x::injected"); !strings.HasPrefix(got, `"`) {
 		t.Fatalf("path starting with :: not quoted: %q", got)
 	}
@@ -566,8 +544,7 @@ func itoa(n int) string {
 	return string(b)
 }
 
-// TestLargeBinarySkippedQuietly: an oversized file whose head is binary is
-// a binary skip, not a too_large warning.
+// TestLargeBinarySkippedQuietly: an oversized binary is skipped as binary, not too_large.
 func TestLargeBinarySkippedQuietly(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "model.bin"), "\x00"+strings.Repeat("a", 200))
@@ -590,17 +567,14 @@ func (badSpanRecognizer) Analyze(_ context.Context, text string, _ []string, _ s
 	return []analyzer.RecognizerResult{{Start: 1, End: len(text) + 10, Score: 1, EntityType: "EMAIL_ADDRESS", RecognizerName: "BadSpanRecognizer"}}, nil
 }
 
-// TestInvalidSpanFailsClosed: a recognizer bug that yields an out-of-range
-// span makes the file an error (exit 3), never a silently dropped finding.
+// TestInvalidSpanFailsClosed: an out-of-range span is an error (exit 3), not dropped.
 func TestInvalidSpanFailsClosed(t *testing.T) {
 	dir := t.TempDir()
 	f := filepath.Join(dir, "a.txt")
 	writeFile(t, f, "hello\n")
 	reg := analyzer.NewRecognizerRegistry()
 	reg.Add(badSpanRecognizer{})
-	// With and without --allow: the engine's own allow pass drops
-	// out-of-range spans silently, so the CLI must not route --allow
-	// through it.
+	// Both with and without --allow: the engine's allow pass would drop the span silently.
 	for _, args := range [][]string{{f}, {"--allow", "something", f}} {
 		opts, err := parseArgs(args)
 		if err != nil {
@@ -613,10 +587,8 @@ func TestInvalidSpanFailsClosed(t *testing.T) {
 	}
 }
 
-// TestNoWorkflowCommandInjection: file names (and, with --show-values,
-// values) come from the scanned repository. None of them may produce a CI
-// log line that the GitHub Actions runner parses as a workflow command:
-// "::cmd" at the start of a trimmed line, or the legacy "##[" anywhere.
+// TestNoWorkflowCommandInjection: scanned file names and values must never form a
+// workflow command ("::cmd" at line start or "##[" anywhere).
 func TestNoWorkflowCommandInjection(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("these file names are not valid on Windows")
@@ -630,10 +602,7 @@ func TestNoWorkflowCommandInjection(t *testing.T) {
 	checkLog := func(name, out string) {
 		t.Helper()
 		for _, line := range strings.Split(out, "\n") {
-			// Our own annotations are well-formed "::error"/"::warning"
-			// commands. The runner parses a line with the "::" syntax first
-			// and only falls back to the legacy "##[" syntax when that
-			// fails, so an escaped "##[" inside them is inert.
+			// Our own "::error"/"::warning" lines parse as "::" first, so "##[" inside is inert.
 			ours := strings.HasPrefix(line, "::error file=") || strings.HasPrefix(line, "::warning file=")
 			if !ours && strings.Contains(line, "##[") {
 				t.Errorf("%s: line holds the legacy command marker: %q", name, line)
@@ -648,7 +617,6 @@ func TestNoWorkflowCommandInjection(t *testing.T) {
 		checkLog(format+" stdout", stdout)
 		checkLog(format+" stderr", stderr)
 		if format == "json" {
-			// The escaping is lossless: the path decodes unchanged.
 			r := decodeJSON(t, stdout)
 			found := false
 			for _, f := range r.Findings {

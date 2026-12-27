@@ -10,8 +10,7 @@ import (
 	"unicode/utf8"
 )
 
-// utf16Bytes encodes s as UTF-16 with a byte order mark, the way Windows
-// PowerShell 5.1 ("Out-File") and Excel "Unicode Text" write files.
+// utf16Bytes encodes s as UTF-16 with a BOM, as PowerShell 5.1 and Excel write files.
 func utf16Bytes(s string, bigEndian bool) []byte {
 	units := utf16.Encode([]rune("\uFEFF" + s))
 	out := make([]byte, 2*len(units))
@@ -25,9 +24,7 @@ func utf16Bytes(s string, bigEndian bool) []byte {
 	return out
 }
 
-// TestUTF16Scanned: UTF-16 text with a BOM is decoded and scanned instead
-// of being skipped as binary. Lines and columns refer to characters;
-// start_byte / end_byte point into the UTF-16 file.
+// TestUTF16Scanned: BOM-marked UTF-16 is scanned, not skipped as binary.
 func TestUTF16Scanned(t *testing.T) {
 	for _, be := range []bool{false, true} {
 		dir := t.TempDir()
@@ -44,12 +41,10 @@ func TestUTF16Scanned(t *testing.T) {
 			t.Fatalf("bigEndian=%v: report %+v", be, r)
 		}
 		fd := r.Findings[0]
-		// Line 2 is "Müller 😀,jane...": the email starts at code point 10.
 		if fd.Line != 2 || fd.Column != 10 || fd.EndColumn != 10+len(email1) {
 			t.Fatalf("bigEndian=%v: position %+v", be, fd)
 		}
-		// File offset: BOM (1 unit) + "name,mail\r\n" (11) + "Müller " (7)
-		// + the emoji (2 units, a surrogate pair) + "," (1) = 22 units.
+		// File offset in units: BOM 1 + "name,mail\r\n" 11 + "Müller " 7 + emoji 2 + "," 1.
 		wantStart := 2 * 22
 		if fd.StartByte != wantStart || fd.EndByte != wantStart+2*len(email1) {
 			t.Fatalf("bigEndian=%v: bytes %d-%d, want %d-%d", be, fd.StartByte, fd.EndByte, wantStart, wantStart+2*len(email1))
@@ -58,8 +53,7 @@ func TestUTF16Scanned(t *testing.T) {
 }
 
 func TestDecodeUTF16Malformed(t *testing.T) {
-	// BOM, "a", an unpaired high surrogate, "b", an unpaired low
-	// surrogate, then a trailing odd byte.
+	// BOM, "a", lone high surrogate, "b", lone low surrogate, trailing odd byte.
 	data := []byte{0xFF, 0xFE, 'a', 0, 0x00, 0xD8, 'b', 0, 0x00, 0xDC, 'c'}
 	src, ok := decodeSource(data)
 	if !ok || src.encoding != "utf-16le" {
@@ -69,14 +63,12 @@ func TestDecodeUTF16Malformed(t *testing.T) {
 	if src.text != want {
 		t.Fatalf("text %q, want %q", src.text, want)
 	}
-	// Every input byte is covered: the last rune starts at the odd byte.
 	if got := src.fileStarts[len(src.fileStarts)-1]; got != len(data)-1 {
 		t.Fatalf("last rune file offset %d, want %d", got, len(data)-1)
 	}
 	if got := src.fileOffset(len(src.text)); got != len(data) {
 		t.Fatalf("end offset maps to %d, want %d", got, len(data))
 	}
-	// "b" is the 4th rune: UTF-8 offset 3+1+3 = 7, file offset 6.
 	if got := src.fileOffset(7); got != 6 {
 		t.Fatalf("fileOffset(7) = %d, want 6", got)
 	}
@@ -86,7 +78,7 @@ func TestDecodeSourceBinaryRules(t *testing.T) {
 	if _, ok := decodeSource([]byte("plain\x00text")); ok {
 		t.Fatal("NUL without a UTF-16 BOM must be binary")
 	}
-	// The UTF-32LE BOM starts with the UTF-16LE BOM; it is not decoded.
+	// UTF-32LE starts like UTF-16LE but is not decoded.
 	if _, ok := decodeSource([]byte{0xFF, 0xFE, 0, 0, 'a', 0, 0, 0}); ok {
 		t.Fatal("UTF-32LE must fall through to the binary rule")
 	}
@@ -98,7 +90,6 @@ func TestDecodeSourceBinaryRules(t *testing.T) {
 	}
 }
 
-// naivePosition is the reference: count from the start of the line.
 func naivePosition(text string, off int) (int, int) {
 	lineStart := strings.LastIndexByte(text[:off], '\n') + 1
 	line := strings.Count(text[:off], "\n") + 1
@@ -108,13 +99,12 @@ func naivePosition(text string, off int) (int, int) {
 	return line, utf8.RuneCountInString(text[lineStart:off]) + 1
 }
 
-// TestLineIndexCursor: the cursor gives the same answers as counting from
-// the line start, for ascending and random query orders.
+// TestLineIndexCursor: the cursor agrees with counting from the line start.
 func TestLineIndexCursor(t *testing.T) {
 	text := utf8BOM + "aé😀b\nxyz\r\n\nü long line with ünïcödé 😀 text\nlast"
 	var offs []int
 	for i := range text {
-		offs = append(offs, i) // rune starts only, like analyzer spans
+		offs = append(offs, i)
 	}
 	check := func(order []int) {
 		li := newLineIndex(text)
@@ -135,9 +125,7 @@ func TestLineIndexCursor(t *testing.T) {
 	}
 }
 
-// BenchmarkLongLine: one 2 MB line with many findings, the shape of a
-// minified bundle or a single-line JSON export. Position mapping must stay
-// linear in the line length, not quadratic.
+// BenchmarkLongLine: one 2 MB line with many findings; position mapping must stay linear.
 func BenchmarkLongLine(b *testing.B) {
 	var sb strings.Builder
 	for sb.Len() < 2<<20 {
