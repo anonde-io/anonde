@@ -1,16 +1,25 @@
 // Package presidiocompat serves a REST surface compatible with Presidio's
-// analyzer and anonymizer services. internal/api mounts it under /presidio/
-// with the prefix stripped. It is stateless: no vault, store or tokens.
-// Every route currently answers 501.
+// analyzer and anonymizer services.
+//
+// internal/api mounts New under /presidio/ with the prefix stripped, under
+// the /v1/ body cap and the shared concurrency budget. The surface is
+// stateless: it never writes to the vault or store and never mints tokens.
+// Wire offsets are code points (offsets.go); differences from Presidio:
+// docs/PRESIDIO_COMPAT.md.
 package presidiocompat
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/anonde-io/anonde/analyzer"
 	"github.com/anonde-io/anonde/internal/metrics"
@@ -75,23 +84,31 @@ func (d Deps) withDefaults() Deps {
 // server holds the handlers and routes itself, so unknown paths and wrong
 // methods answer Presidio's JSON error shape, not the mux's plain text.
 type server struct {
-	deps   Deps
-	routes map[string]map[string]http.HandlerFunc
+	deps Deps
+	// rand supplies AES IVs and hash salts; tests substitute a deterministic
+	// stream.
+	rand io.Reader
+	// regexBudget is the per-request regex time budget (tests shorten it).
+	regexBudget time.Duration
+	routes      map[string]map[string]http.HandlerFunc
 }
 
-// New returns the compat handler; paths are relative to the mount point and
-// /health serves both services.
+// New returns the compat handler; paths are relative to the mount point.
 func New(d Deps) http.Handler {
-	s := &server{deps: d.withDefaults()}
+	return newServer(d)
+}
+
+func newServer(d Deps) *server {
+	s := &server{deps: d.withDefaults(), rand: rand.Reader, regexBudget: regexTimeBudget}
 	s.routes = map[string]map[string]http.HandlerFunc{
-		"/analyze":           {http.MethodPost: s.notImplemented},
-		"/recognizers":       {http.MethodGet: s.notImplemented},
-		"/supportedentities": {http.MethodGet: s.notImplemented},
-		"/health":            {http.MethodGet: s.notImplemented},
-		"/anonymize":         {http.MethodPost: s.notImplemented},
-		"/deanonymize":       {http.MethodPost: s.notImplemented},
-		"/anonymizers":       {http.MethodGet: s.notImplemented},
-		"/deanonymizers":     {http.MethodGet: s.notImplemented},
+		"/analyze":           {http.MethodPost: s.handleAnalyze},
+		"/recognizers":       {http.MethodGet: s.handleRecognizers},
+		"/supportedentities": {http.MethodGet: s.handleSupportedEntities},
+		"/health":            {http.MethodGet: s.handleHealth},
+		"/anonymize":         {http.MethodPost: s.handleAnonymize},
+		"/deanonymize":       {http.MethodPost: s.handleDeanonymize},
+		"/anonymizers":       {http.MethodGet: s.handleAnonymizers},
+		"/deanonymizers":     {http.MethodGet: s.handleDeanonymizers},
 	}
 	return s
 }
@@ -133,8 +150,27 @@ func allowHeader(methods map[string]http.HandlerFunc) string {
 	return strings.Join(names, ", ")
 }
 
-func (s *server) notImplemented(w http.ResponseWriter, _ *http.Request) {
-	writeError(w, http.StatusNotImplemented, "not implemented")
+// handleHealth mirrors Presidio's probe: 200 text/plain when ready, else 503
+// JSON so health-gated routing holds traffic off a booting instance.
+func (s *server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	if !s.deps.Ready() {
+		writeError(w, http.StatusServiceUnavailable, "anonde is starting")
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, "anonde Presidio-compatible service is up")
+}
+
+type apiError struct {
+	status int
+	msg    string
+}
+
+func (e *apiError) Error() string { return e.msg }
+
+func newAPIError(status int, msg string) *apiError {
+	return &apiError{status: status, msg: msg}
 }
 
 // writeError writes Presidio's {"error": "<message>"} body.
@@ -142,4 +178,62 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+// writeJSON writes v as JSON and returns the bytes written.
+func writeJSON(w http.ResponseWriter, status int, v any) int {
+	// No HTML escaping, so "<ENTITY_TYPE>" is not written as \u003c...
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		// Only a non-marshalable value gets here; never answer a half-written body.
+		writeError(w, http.StatusInternalServerError, "Internal server error")
+		return 0
+	}
+	body := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	n, _ := w.Write(body)
+	return n
+}
+
+// decodeBody decodes the JSON body into dst. typeStatus is the status for a
+// wrongly typed field (Presidio: analyzer 400, anonymizer 422); an oversize
+// body is 413, anything but one JSON object 400.
+func decodeBody(r *http.Request, dst any, typeStatus int) *apiError {
+	dec := json.NewDecoder(r.Body)
+	err := dec.Decode(dst)
+	if err == nil {
+		// Trailing data means the body was not one JSON document.
+		if dec.Decode(&struct{}{}) != io.EOF {
+			return newAPIError(http.StatusBadRequest, "Invalid request json")
+		}
+		return nil
+	}
+	var maxErr *http.MaxBytesError
+	var typeErr *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &maxErr):
+		return newAPIError(http.StatusRequestEntityTooLarge, "Request body too large")
+	case errors.As(err, &typeErr):
+		field := typeErr.Field
+		if field == "" {
+			return newAPIError(http.StatusBadRequest, "Invalid request json")
+		}
+		return newAPIError(typeStatus, "Invalid input, invalid type for "+field)
+	default:
+		return newAPIError(http.StatusBadRequest, "Invalid request json")
+	}
+}
+
+// logFailure logs a 5xx with the request id; bodies are never logged, they
+// carry PII.
+func (s *server) logFailure(r *http.Request, route string, err error, attrs ...any) {
+	args := append([]any{
+		"route", route,
+		"request_id", s.deps.RequestID(r.Context()),
+		"error", err,
+	}, attrs...)
+	s.deps.Logger.Error("presidiocompat: request failed", args...)
 }
