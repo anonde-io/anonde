@@ -35,7 +35,9 @@ var (
 //     the 25–34 base58 character pattern is otherwise loose enough to match
 //     random hashes / IDs that aren't real Bitcoin addresses.
 //   - Nano (XNO) "nano_" / "xrb_" addresses: Blake2b-40 checksum validated.
-//     Score 1.0 on pass, finding dropped on fail.
+//     Score 1.0 on pass, 0.85 on fail (the prefix plus 60 base32 characters
+//     is specific enough that a bad checksum is most likely a typo or OCR
+//     error in a real address, so it is still redacted).
 type CryptoRecognizer struct{}
 
 func NewCryptoRecognizer() *CryptoRecognizer { return &CryptoRecognizer{} }
@@ -47,7 +49,7 @@ func (c *CryptoRecognizer) SupportedLanguages() []string { return []string{"*"} 
 // ContextKeywords implements analyzer.ContextProvider.
 func (c *CryptoRecognizer) ContextKeywords() map[string][]string {
 	return map[string][]string{
-		"CRYPTO": {"wallet", "btc", "bitcoin", "eth", "ethereum", "nano", "xno", "crypto", "address"},
+		"CRYPTO": {"wallet", "btc", "bitcoin", "eth", "ethereum", "crypto", "address"},
 	}
 }
 
@@ -77,11 +79,12 @@ func (c *CryptoRecognizer) Analyze(_ context.Context, text string, _ []string, _
 		})
 	}
 	for _, m := range nanoRE.FindAllStringIndex(text, -1) {
-		if !validateNanoChecksum(text[m[0]:m[1]]) {
-			continue
+		score := 0.85
+		if validateNanoChecksum(text[m[0]:m[1]]) {
+			score = 1.0
 		}
 		results = append(results, analyzer.RecognizerResult{
-			Start: m[0], End: m[1], Score: 1.0,
+			Start: m[0], End: m[1], Score: score,
 			EntityType: "CRYPTO", RecognizerName: "CryptoRecognizer",
 		})
 	}
