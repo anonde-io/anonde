@@ -1,10 +1,7 @@
-// Package config loads anonde's file-based configuration.
-//
-// Today it holds one file type: the recognizer config, a YAML file that
-// adds custom pattern and deny-list recognizers and turns built-in
-// recognizers off, without writing Go. The anonde server reads it from
-// the path in ANONDE_RECOGNIZERS_CONFIG at boot. Library users load it
-// themselves and apply it to their engine's registry:
+// Package config loads anonde's recognizer config: a YAML file that adds
+// custom pattern and deny-list recognizers and turns built-ins off. The
+// server reads it from ANONDE_RECOGNIZERS_CONFIG; library users apply it
+// to their engine's registry:
 //
 //	engine := anonde.DefaultAnalyzerEngine()
 //	cfg, err := config.LoadRecognizers("/etc/anonde/recognizers/recognizers.yaml")
@@ -15,18 +12,10 @@
 //		log.Fatal(err)
 //	}
 //
-// The schema (version 1) follows Presidio's ad-hoc recognizer YAML where
-// the semantics carry over: name, supported_entity, supported_language,
-// patterns (name, regex, score), context, deny_list, deny_list_score. It
-// adds disable, a list of built-in recognizer names to turn off. The full
-// reference is docs/CONFIG.md.
-//
-// Validation fails fast. Unknown keys, invalid regexes, out-of-range
-// scores, unknown or model-backed names under disable, and names that
-// clash with a built-in are all errors, reported with file:line
-// positions. A key the loader cannot honour is never accepted silently:
-// a recognizer config that does nothing while the operator believes it
-// works is a PII leak.
+// The schema follows Presidio's ad-hoc recognizer YAML and adds disable.
+// Reference: docs/CONFIG.md. Validation fails fast with file:line
+// positions, and never accepts a key it cannot honour: a config that
+// silently does nothing is a PII leak.
 package config
 
 import (
@@ -57,10 +46,9 @@ const RecognizersSchemaVersion = 1
 // MaxRecognizersConfigBytes caps the size of a recognizer config file.
 const MaxRecognizersConfigBytes = 16 << 20
 
-// regexFlags is prepended to every pattern regex. It mirrors Presidio's
-// default global_regex_flags (re.DOTALL | re.MULTILINE | re.IGNORECASE),
-// so a regex ported from a Presidio recognizer matches the same text. A
-// regex can switch a flag off for itself, e.g. "(?-i)" for case-sensitive.
+// regexFlags is prepended to every pattern. It mirrors Presidio's default
+// global_regex_flags so ported regexes match the same text; a regex can
+// switch one off, e.g. "(?-i)".
 const regexFlags = "(?ims)"
 
 var (
@@ -80,9 +68,8 @@ var reservedNames = map[string]string{
 	"DenyListRecognizer": "the built-in deny-list recognizer",
 }
 
-// fileSpec, recognizerSpec and patternSpec are the decode targets. They
-// are decoded with yaml.v3's KnownFields(true), so a key not listed here
-// is an error, never silently ignored.
+// fileSpec, recognizerSpec and patternSpec decode with KnownFields(true):
+// an unlisted key is an error.
 type fileSpec struct {
 	Version     *int             `yaml:"version"`
 	Recognizers []recognizerSpec `yaml:"recognizers"`
@@ -107,9 +94,8 @@ type patternSpec struct {
 	Score *float64 `yaml:"score"`
 }
 
-// languageList decodes supported_languages. Presidio also accepts a list
-// of {language, context} mappings there; version 1 does not, and says so
-// instead of failing with a bare type error.
+// languageList decodes supported_languages. Presidio's {language, context}
+// form is rejected with a clear message.
 type languageList []string
 
 func (l *languageList) UnmarshalYAML(n *yaml.Node) error {
@@ -137,9 +123,7 @@ func (l *languageList) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
-// RecognizerConfig is a parsed and validated recognizer config file. Its
-// custom recognizers are compiled and ready to register; Apply adds them
-// to a registry and removes the disabled built-ins.
+// RecognizerConfig is a parsed, validated recognizer config file. Apply registers it.
 type RecognizerConfig struct {
 	source  string
 	custom  []customEntry
@@ -162,9 +146,7 @@ type disableEntry struct {
 // Source returns the file path (or the name given to ParseRecognizers).
 func (c *RecognizerConfig) Source() string { return c.source }
 
-// Recognizers returns the custom recognizers the file defines, in file
-// order. Each implements analyzer.EntityRecognizer and
-// analyzer.ContextProvider.
+// Recognizers returns the custom recognizers, in file order.
 func (c *RecognizerConfig) Recognizers() []analyzer.EntityRecognizer {
 	out := make([]analyzer.EntityRecognizer, len(c.custom))
 	for i, e := range c.custom {
@@ -173,8 +155,7 @@ func (c *RecognizerConfig) Recognizers() []analyzer.EntityRecognizer {
 	return out
 }
 
-// Disabled returns the built-in recognizer names listed under disable, in
-// file order.
+// Disabled returns the built-in names listed under disable, in file order.
 func (c *RecognizerConfig) Disabled() []string {
 	out := make([]string, len(c.disable))
 	for i, d := range c.disable {
@@ -184,11 +165,8 @@ func (c *RecognizerConfig) Disabled() []string {
 }
 
 // Warnings reports custom recognizers whose findings a request at
-// scoreThreshold drops unless a context word boosts them: a pattern or
-// deny-list score below the threshold on a recognizer with no context
-// words. Those findings still surface when a request lowers
-// score_threshold, so this is a warning, not an error. The anonde server
-// logs them at boot.
+// scoreThreshold drops unless a context word boosts them. They surface if
+// a request lowers score_threshold, so this is a warning, not an error.
 func (c *RecognizerConfig) Warnings(scoreThreshold float64) []Issue {
 	var out []Issue
 	for _, e := range c.custom {
@@ -238,8 +216,7 @@ func LoadRecognizers(path string) (*RecognizerConfig, error) {
 func ParseRecognizers(source string, data []byte) (*RecognizerConfig, error) {
 	var is issues
 
-	// Pass 1: parse into a node tree. Catches syntax errors and extra
-	// documents, and keeps positions for the semantic checks below.
+	// Pass 1: node tree, for syntax errors and positions.
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var doc yaml.Node
 	if err := dec.Decode(&doc); err != nil {
@@ -260,16 +237,14 @@ func ParseRecognizers(source string, data []byte) (*RecognizerConfig, error) {
 		return nil, is.err(source)
 	}
 
-	// yaml.v3 drops null list items ("- " or "- null") while decoding, so
-	// "recognizers: [null]" would load as an empty, silently inert file.
-	// Reject them from the node tree instead.
+	// yaml.v3 drops null list items while decoding, so "recognizers: [null]"
+	// would load as a silently inert file; reject them from the node tree.
 	nullListItems(&is, &doc)
 	if len(is) > 0 {
 		return nil, is.err(source)
 	}
 
-	// Pass 2: strict decode into the typed spec. KnownFields(true) turns
-	// every key the loader does not know into an error.
+	// Pass 2: strict decode; KnownFields rejects unknown keys.
 	strict := yaml.NewDecoder(bytes.NewReader(data))
 	strict.KnownFields(true)
 	var spec fileSpec
@@ -334,9 +309,8 @@ func ParseRecognizers(source string, data []byte) (*RecognizerConfig, error) {
 	return cfg, nil
 }
 
-// buildRecognizer validates one recognizer entry and compiles it. It
-// returns nil when the entry has any problem (each one recorded in is),
-// plus every score the recognizer can emit.
+// buildRecognizer validates and compiles one entry. It returns nil if the
+// entry has any problem, plus every score the recognizer can emit.
 func buildRecognizer(is *issues, node *yaml.Node, path string, rs recognizerSpec) (*fileRecognizer, []float64) {
 	before := len(*is)
 	at := func(key string) *yaml.Node {
@@ -545,11 +519,9 @@ func re2Hint(re string) string {
 	return ""
 }
 
-// reservedName says why name cannot be a custom recognizer's name, or ""
-// when it can. Names the engine treats specially are reserved: a custom
-// recognizer with one would be skipped by disable_ner, fail requests
-// closed on error, win NER-preferred conflicts, or gain the checksum
-// carve-out of a validated recognizer it is not.
+// reservedName says why name cannot be a custom recognizer's name, or "".
+// The engine treats these names specially (disable_ner, fail-closed,
+// NER-preferred conflicts, checksum carve-out).
 func reservedName(name string) string {
 	if modelBacked(name) {
 		return "the engine treats this name as a model-backed NER recognizer"
@@ -563,11 +535,9 @@ func reservedName(name string) string {
 	return ""
 }
 
-// modelBacked reports whether the engine would treat a recognizer called
-// name as model-backed NER. The "NERRecognizer" suffix is the engine's
-// disable_ner rule; HasNERRecognizer is asked with its own predicate (it
-// also covers the GLiNER pool names), so a future NER name is caught
-// without a list to keep in sync here.
+// modelBacked reports whether the engine treats name as model-backed NER.
+// It asks the analyzer's own predicate so a future NER name is caught
+// without a list to maintain here.
 func modelBacked(name string) bool {
 	if strings.HasSuffix(name, "NERRecognizer") {
 		return true
@@ -577,8 +547,7 @@ func modelBacked(name string) bool {
 	return analyzer.HasNERRecognizer(analyzer.NewAnalyzerEngine(reg))
 }
 
-// nullListItems records an issue for every null item of every list in
-// the tree. No list in the schema has a meaningful null item.
+// nullListItems records an issue for every null list item in the tree.
 func nullListItems(is *issues, n *yaml.Node) {
 	if n == nil {
 		return

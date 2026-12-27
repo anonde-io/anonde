@@ -1,14 +1,12 @@
 # anonde recognizer config, schema version 1. Reference: docs/CONFIG.md.
 #
-# Point ANONDE_RECOGNIZERS_CONFIG at this file. The server checks the
-# whole file at boot, refuses to start if anything in it is invalid
-# (with file:line for every problem), and logs what it applied.
+# Point ANONDE_RECOGNIZERS_CONFIG at this file. The server refuses to
+# start if anything in it is invalid, listing every problem by file:line.
 version: 1
 
 recognizers:
-  # A regex recognizer. Regexes use Go RE2 syntax with Presidio's default
-  # flags: case-insensitive, multi-line, dot matches newline. Switch a
-  # flag off inside the regex, e.g. (?-i) for case-sensitive.
+  # A regex recognizer. Go RE2 syntax, Presidio's default flags (case-insensitive,
+  # multi-line, dot matches newline); switch one off in the regex, e.g. (?-i).
   - name: Acme employee ID
     supported_entity: EMPLOYEE_ID      # the token becomes <EMPLOYEE_ID_...>
     supported_language: "*"            # every language; quote the star
@@ -30,11 +28,9 @@ recognizers:
         score: 0.2
     context: [contract, vertrag, vertragsnummer]
 
-  # A deny list: every occurrence of these terms is flagged,
-  # case-insensitive, as a whole word. The score stays at 0.6 (the URL
-  # recognizer's score) so a codename inside a URL does not take over
-  # the URL finding and leave the rest of the URL in clear; see
-  # "Overlapping findings" in docs/CONFIG.md.
+  # A deny list: every whole-word, case-insensitive occurrence is flagged. Keep the
+  # score at 0.6 (the URL recognizer's) so a codename inside a URL cannot evict the
+  # URL finding; see "Overlapping findings" in docs/CONFIG.md.
   - name: Project codenames
     supported_entity: PROJECT_CODENAME
     supported_language: "*"
@@ -43,9 +39,8 @@ recognizers:
       - Nordlicht
     deny_list_score: 0.6
 
-# Built-in recognizers to turn off, by name (see docs/CONFIG.md). A
-# disabled recognizer no longer detects anything: only turn one off for a
-# type you do not treat as PII, or one that misfires on your traffic.
+# Built-in recognizers to turn off, by name (see docs/CONFIG.md). A disabled
+# recognizer detects nothing: only disable types you do not treat as PII.
 # Uncomment to turn username detection off:
 # disable:
 #   - UsernameRecognizer

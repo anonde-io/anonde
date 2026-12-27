@@ -8,15 +8,11 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// Apply checks the config against reg, then removes every recognizer
-// named under disable and adds the custom recognizers. It is all or
-// nothing: on error reg is unchanged.
+// Apply removes the disabled recognizers from reg and adds the custom ones.
+// It is all or nothing: on error reg is unchanged.
 //
-// Apply fails when a disable entry names a model-backed NER recognizer
-// (set ANALYZER_BACKEND=patterns to run without NER) or no recognizer in
-// reg, and when a custom recognizer's name is already taken by a
-// recognizer in reg, disabled or not. It is meant to run once, at boot,
-// before the engine serves requests.
+// It fails on a disable entry that is NER-backed (use ANALYZER_BACKEND=patterns)
+// or unknown, and on a custom name already in reg. Run it once, at boot.
 func (c *RecognizerConfig) Apply(reg *analyzer.RecognizerRegistry) error {
 	if reg == nil {
 		return errors.New("recognizer config: nil registry")
@@ -54,7 +50,7 @@ func (c *RecognizerConfig) Apply(reg *analyzer.RecognizerRegistry) error {
 		}
 	}
 	if unknown {
-		// Positionless, so it sorts last; names the options once.
+		// Positionless, so it sorts last.
 		is = append(is, Issue{Message: "the recognizers this server runs are: " + strings.Join(names, ", ")})
 	}
 	if err := is.err(c.source); err != nil {
