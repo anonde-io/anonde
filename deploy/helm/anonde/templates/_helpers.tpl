@@ -6,8 +6,7 @@ Chart name, truncated to the 63-char DNS label limit.
 {{- end }}
 
 {{/*
-Fully qualified app name. Release name is reused as-is when it already
-contains the chart name.
+Fully qualified app name; the release name alone when it contains the chart name.
 */}}
 {{- define "anonde.fullname" -}}
 {{- if .Values.fullnameOverride }}
@@ -90,8 +89,8 @@ GLiNER pool size, >= 1.
 {{- end }}
 
 {{/*
-True when a value is unset: missing, null or "". Chart values use ""
-as the "automatic" sentinel because Helm can drop null keys.
+True when a value is unset: missing, null or "". "" is the "automatic"
+sentinel because Helm can drop null keys.
 */}}
 {{- define "anonde.isAuto" -}}
 {{- or (kindIs "invalid" .) (eq (toString .) "") }}
@@ -117,10 +116,8 @@ image default: on in the NER image, off in the patterns image.
 {{- end }}
 
 {{/*
-Non-negative integer from (list "<value name>" <value>). Numbers must be
-integral; strings must be plain digits. Anything else (e.g. "10Mi")
-fails the render instead of silently becoming 0, which the server reads
-as "no limit".
+Non-negative integer from (list "<name>" <value>). Anything else (e.g. "10Mi")
+fails the render, since 0 means "no limit" to the server.
 */}}
 {{- define "anonde.uint" -}}
 {{- $name := index . 0 }}
@@ -141,9 +138,8 @@ as "no limit".
 {{- end }}
 
 {{/*
-Effective ANONDE_MAX_CONCURRENT_REQUESTS. "" = docs/DEPLOYMENT.md
-"HTTP concurrency budget": 16 for patterns, ceil(1.5 x pool) for ner.
-0 = unlimited.
+Effective ANONDE_MAX_CONCURRENT_REQUESTS. "" = 16 for patterns, ceil(1.5 x pool)
+for ner (docs/DEPLOYMENT.md). 0 = unlimited.
 */}}
 {{- define "anonde.maxConcurrentRequests" -}}
 {{- $c := .Values.config.maxConcurrentRequests }}
@@ -160,9 +156,8 @@ Effective ANONDE_MAX_CONCURRENT_REQUESTS. "" = docs/DEPLOYMENT.md
 {{- end }}
 
 {{/*
-Effective MAX_CONTENT_BYTES. "" = 1 MiB for patterns (so 16 concurrent
-worst-case bodies fit the 512Mi pod), 10 MiB (the server default) for
-ner, where PDFs need the room. 0 = no body cap.
+Effective MAX_CONTENT_BYTES. "" = 1 MiB for patterns, 10 MiB for ner (PDFs
+need the room). 0 = no body cap.
 */}}
 {{- define "anonde.maxContentBytes" -}}
 {{- $b := .Values.config.maxContentBytes }}
@@ -174,11 +169,9 @@ ner, where PDFs need the room. 0 = no body cap.
 {{- end }}
 
 {{/*
-Go-heap budget in MiB for in-flight requests, measured on the 0.2.0
-patterns image with a PII-dense body (every few bytes an entity) and
-GOMEMLIMIT set: one request peaks at about 40x its body size, and each
-further concurrent request adds about 20x (16 x 1 MiB fit in 320Mi;
-1 x 10 MiB needed 448Mi). Only used when the chart plans memory.
+Go-heap budget in MiB for in-flight requests: about 40x the body size for
+one request plus 20x per further concurrent one (PII-dense bodies, 0.2.0
+patterns image). Only used when the chart plans memory.
 */}}
 {{- define "anonde.requestBudgetMiB" -}}
 {{- $cap := int64 (include "anonde.maxConcurrentRequests" .) }}
@@ -196,9 +189,8 @@ further concurrent request adds about 20x (16 x 1 MiB fit in 320Mi;
 {{- end }}
 
 {{/*
-Memory reserved for state kept between requests: vault and store
-entries (the in-memory store is not size-bounded; a TTL only expires
-entries once they are older than it) and the bbolt cache.
+Memory reserved for vault and store entries (the in-memory store is
+unbounded; a TTL only expires old entries) and the bbolt cache.
 */}}
 {{- define "anonde.retainedMiB" -}}
 {{- $r := .Values.retainedMemoryMiB }}
@@ -210,9 +202,8 @@ entries once they are older than it) and the bbolt cache.
 {{- end }}
 
 {{/*
-GOMEMLIMIT in MiB (Go-managed memory only): in-flight budget + retained
-reserve + Go runtime / analyzer state (32 MiB patterns, 256 MiB ner).
-ONNX Runtime and model memory is outside the Go heap.
+GOMEMLIMIT in MiB: in-flight budget + retained reserve + Go runtime and
+analyzer state (32 patterns, 256 ner). ONNX memory is outside the Go heap.
 */}}
 {{- define "anonde.goMemLimitMiB" -}}
 {{- $base := ternary 256 32 (eq (include "anonde.variant" .) "ner") }}
@@ -220,15 +211,10 @@ ONNX Runtime and model memory is outside the Go heap.
 {{- end }}
 
 {{/*
-Container memory limit in MiB (request = limit): GOMEMLIMIT x 10/9, so
-GOMEMLIMIT is 90% of the Go part of the limit;
-at least 512Mi for patterns (docs/DEPLOYMENT.md "256-512 MiB VM").
-ner adds native memory measured on the 0.2.0 NER image (FP32):
-  ~900 MiB per GLiNER pool instance;
-  with the PDF endpoint on: ~540 MiB YOLOS weights, 300 MiB tesseract
-  (docs/DEPLOYMENT.md: 6 languages x 30-50 MB), and the ONNX Runtime
-  arena YOLOS keeps after its first page (~1100 MiB) plus ~550 MiB
-  for each further concurrent PDF (the detector session is shared).
+Container memory limit in MiB (request = limit): GOMEMLIMIT x 10/9, at
+least 512Mi for patterns. ner adds native memory (0.2.0 FP32 image):
+900 per pool instance; with PDF on, 840 (YOLOS + tesseract), 1100 ONNX
+arena and 550 per further concurrent PDF.
 */}}
 {{- define "anonde.memoryLimitMiB" -}}
 {{- $mib := div (mul (int64 (include "anonde.goMemLimitMiB" .)) 10) 9 }}
@@ -254,10 +240,9 @@ or limit of its own.
 {{- end }}
 
 {{/*
-Container resources: the chart's plan, with any keys from .Values.resources
-merged over it. A memory request or limit in .Values.resources turns
-the memory plan (and GOMEMLIMIT) off. No CPU limit by default:
-throttling stalls inference.
+Container resources: the chart's plan with .Values.resources merged over it.
+A memory request or limit there turns the memory plan (and GOMEMLIMIT) off.
+No CPU limit: throttling stalls inference.
 */}}
 {{- define "anonde.resources" -}}
 {{- $plan := dict "requests" (dict "cpu" (ternary "1" "250m" (eq (include "anonde.variant" .) "ner"))) }}
@@ -313,8 +298,7 @@ install and upgrade runs them.
 {{- fail "recognizersConfig.content must be the YAML file as a string (content: |)" }}
 {{- end }}
 {{- $content := .Values.recognizersConfig.content | default "" }}
-{{- /* The server exits at boot on a file with no YAML in it ("file is
-empty") or without a top-level version key; catch both at render time. */}}
+{{- /* The server exits at boot on a file with no YAML or no top-level version key. */}}
 {{- if not (regexReplaceAll "(?m)#.*$" $content "" | trim) }}
 {{- fail "recognizersConfig.enabled needs recognizersConfig.content (or recognizersConfig.existingConfigMap). An empty or comments-only file stops the server at boot; start from \"version: 1\" and see docs/CONFIG.md for the schema" }}
 {{- end }}
