@@ -60,8 +60,7 @@ type Cluster struct {
 //
 // Backends are started serially to keep Docker layer cache hits
 // deterministic. Parallel start would shave seconds but add log noise
-// when one variant downloads the model weights while another
-// concurrently rebuilds the same image.
+// when one variant downloads model weights while another rebuilds the image.
 func StartCluster(ctx context.Context, t *testing.T, v Variant, n int) *Cluster {
 	t.Helper()
 	if n < 2 {

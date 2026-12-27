@@ -11,7 +11,7 @@
 # Test binary, built with `go test -c`
 *.test
 
-# Local build output (`make build-scan` writes bin/anonde-scan)
+# Local build output (make build-scan)
 /bin/
 
 # Code coverage profiles and other test artifacts

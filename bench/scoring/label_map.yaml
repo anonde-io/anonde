@@ -298,13 +298,7 @@ anonde:
   DE_STEUER_ID: ID
   SECRET: SECRET
   DENY_LIST: ~
-  # Country recognizers behind recognizers.ParityDE / ParityUKUS /
-  # ParityIntlA / ParityIntlB. Entity names are Presidio's supported_entity
-  # strings. Every one is an identifier; the canonical vocabulary has no
-  # vehicle class, so plates (DE_KFZ, UK_VEHICLE_REGISTRATION,
-  # TR_LICENSE_PLATE, NG_VEHICLE_REGISTRATION, ZA_LICENSE_PLATE) map to ID
-  # like IN_VEHICLE_REGISTRATION above. UK and CA postcodes emit POSTAL_CODE
-  # and ZA phone numbers PHONE_NUMBER, both already mapped.
+  # Presidio country recognizers (recognizers.Parity*). The canonical vocabulary has no vehicle class, so plates map to ID.
   DE_ID_CARD: ID
   DE_PASSPORT: ID
   DE_SOCIAL_SECURITY: ID
@@ -351,17 +345,11 @@ anonde:
   ZA_COMPANY_REGISTRATION: ID
   ZA_TRAFFIC_REGISTER_NUMBER: ID
   ZA_LICENSE_PLATE: ID
-  # Generic types (recognizers.ParityGeneric). The ai4privacy gold labels
-  # coordinates LOCATION. UUID is dropped from scoring: the server's
-  # anonymization and synthesis endpoints report UUIDs but leave them in
-  # the text (detect only) unless a request names UUID in its entities or
-  # has a deny_list term inside one, so a UUID finding is not coverage,
-  # and counting it as coverage would hide that leak.
+  # ai4privacy gold labels coordinates LOCATION. UUID is dropped: it is detect-only by default, so a finding is not coverage.
   GEO_COORDINATES: LOCATION
   UUID: ~
 
-# Presidio entity labels (see runner_presidio.py output). Presidio is
-# community-maintained at data-privacy-stack/presidio.
+# Presidio entity labels (see runner_presidio.py output).
 presidio:
   PERSON: PERSON
   LOCATION: LOCATION
@@ -397,9 +385,7 @@ presidio:
   IN_VOTER: ID
   IN_PASSPORT: ID
   MEDICAL_LICENSE: ID
-  # UK and US recognizers Presidio ships disabled; mapped so a run that
-  # enables them scores their types. UK_POSTCODE is the name Presidio uses
-  # where anonde emits POSTAL_CODE.
+  # Recognizers Presidio ships disabled. UK_POSTCODE is anonde's POSTAL_CODE.
   UK_POSTCODE: ADDRESS
   UK_PASSPORT: ID
   UK_DRIVING_LICENCE: ID
@@ -411,7 +397,7 @@ presidio:
   US_PRESCRIPTION_NUMBER: ID
   US_REFERRAL_NUMBER: ID
   US_PROVIDER_TAX_ID: ID
-  # Dropped, as in the anonde section, so both engines score UUIDs alike.
+  # Dropped, as in the anonde section.
   UUID: ~
 
 # Python sidecar GLiNER PII output (see bench/runners/gliner.py).

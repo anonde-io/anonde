@@ -25,8 +25,7 @@ disable:
   - EmailRecognizer
 `
 
-// TestConfigFlag: --config adds the file's recognizers and disables the
-// listed built-ins, for scanning, --entities and --list-entities.
+// TestConfigFlag: --config adds recognizers and disables built-ins for scanning, --entities and --list-entities.
 func TestConfigFlag(t *testing.T) {
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "recognizers.yaml")
@@ -57,8 +56,7 @@ func TestConfigFlag(t *testing.T) {
 		t.Fatalf("--list-entities with --config lacks EMPLOYEE_ID:\n%s", stdout)
 	}
 
-	// The process-wide default engine is untouched: without --config the
-	// email is found again and the custom type is unknown.
+	// The default engine is untouched without --config.
 	_, stdout, _ = runCLI(t, "", "--format", "json", f)
 	var sawEmail bool
 	for _, fd := range decodeJSON(t, stdout).Findings {
@@ -72,8 +70,7 @@ func TestConfigFlag(t *testing.T) {
 	}
 }
 
-// TestConfigFlag_Invalid: a config that does not load or apply is a usage
-// error (exit 2, nothing scanned) whose message carries file:line.
+// TestConfigFlag_Invalid: a bad config is a usage error (exit 2) with file:line.
 func TestConfigFlag_Invalid(t *testing.T) {
 	dir := t.TempDir()
 	f := filepath.Join(dir, "a.txt")
@@ -115,8 +112,7 @@ func TestConfigFlag_Invalid(t *testing.T) {
 	}
 }
 
-// TestConfigFlag_WarnsBelowThreshold: a custom recognizer that --threshold
-// would always drop is reported on stderr, as the server logs it.
+// TestConfigFlag_WarnsBelowThreshold: a recognizer --threshold would always drop is reported on stderr.
 func TestConfigFlag_WarnsBelowThreshold(t *testing.T) {
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "recognizers.yaml")
@@ -139,7 +135,6 @@ func TestDefaultThresholdMatchesServer(t *testing.T) {
 	}
 }
 
-// textProbe records the text every Analyze call receives.
 type textProbe struct {
 	mu    sync.Mutex
 	texts []string
@@ -155,9 +150,7 @@ func (p *textProbe) Analyze(_ context.Context, text string, _ []string, _ string
 	return nil, nil
 }
 
-// TestBOMStrippedBeforeAnalyze: the analyzer never sees a leading byte
-// order mark (UTF-8, or kept by the UTF-16 transcoding), and positions
-// and byte offsets still refer to the file.
+// TestBOMStrippedBeforeAnalyze: the analyzer never sees a leading BOM; offsets still refer to the file.
 func TestBOMStrippedBeforeAnalyze(t *testing.T) {
 	dir := t.TempDir()
 	utf8File := filepath.Join(dir, "utf8.txt")

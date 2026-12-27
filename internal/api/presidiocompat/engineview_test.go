@@ -7,10 +7,8 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// engineView builds a fresh analyzer.AnalyzerEngine over the live registry
-// and sets only its metrics. If AnalyzerEngine gains a field that the
-// server's engine sets, the view would silently run without it; this test
-// fails first, so the new field gets copied in engineView.
+// engineView builds an engine over the live registry with only metrics set. This test
+// fails when AnalyzerEngine gains a field the server sets, so copy it in here.
 func TestEngineView_CopiesEveryEngineField(t *testing.T) {
 	typ := reflect.TypeOf(analyzer.AnalyzerEngine{})
 	var got []string

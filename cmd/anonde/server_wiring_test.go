@@ -60,8 +60,7 @@ func TestPDFAnalysisConfig(t *testing.T) {
 	}
 }
 
-// TestCompatDepsFor: the compat surface gets the server's normalization
-// setting and the core default threshold.
+// TestCompatDepsFor: the compat surface gets the server's normalization setting and default threshold.
 func TestCompatDepsFor(t *testing.T) {
 	engine := anonde.DefaultAnalyzerEngine()
 	for _, on := range []bool{true, false} {
@@ -89,9 +88,7 @@ func TestMountPresidioCompat_LogsTheMount(t *testing.T) {
 	}
 }
 
-// TestSupportedEntityTypes: the telemetry allow-set holds the built-in
-// types, sorted and unique, and main reads it before the recognizer
-// config file can add a type.
+// TestSupportedEntityTypes: the telemetry allow-set is the built-in types, sorted and unique, read before config.
 func TestSupportedEntityTypes(t *testing.T) {
 	engine := anonde.DefaultAnalyzerEngine()
 	before := supportedEntityTypes(engine)
@@ -114,10 +111,7 @@ func TestSupportedEntityTypes(t *testing.T) {
 	}
 }
 
-// TestServer_UUIDDetectOnly composes the HTTP surface the way main() does
-// and checks the UUID detect-only default end to end: a UUID is reported on the
-// native API and on /presidio/analyze, and neither mints a vault token
-// for it.
+// TestServer_UUIDDetectOnly: a UUID is reported on the native API and /presidio/analyze, and mints no token.
 func TestServer_UUIDDetectOnly(t *testing.T) {
 	const id = "c0ffee42-beef-4cab-8dad-0badcafe0bad"
 	engine := anonde.DefaultAnalyzerEngine()
@@ -184,8 +178,7 @@ func TestServer_UUIDDetectOnly(t *testing.T) {
 	}
 }
 
-// TestNewService_AppliesTextNormalization: the service main() builds
-// follows ANONDE_TEXT_NORMALIZATION.
+// TestNewService_AppliesTextNormalization: the service follows ANONDE_TEXT_NORMALIZATION.
 func TestNewService_AppliesTextNormalization(t *testing.T) {
 	const email = "jane.doe\u200B@example.com"
 	doc := "write to " + email + " today"
@@ -206,8 +199,7 @@ func TestNewService_AppliesTextNormalization(t *testing.T) {
 	}
 }
 
-// TestGaugesConfig: anonde_config_recognizers reports the config file's
-// recognizers; anonde_custom_recognizers keeps reporting the registry.
+// TestGaugesConfig: anonde_config_recognizers counts config recognizers; anonde_custom_recognizers the registry.
 func TestGaugesConfig(t *testing.T) {
 	engine := anonde.DefaultAnalyzerEngine()
 	reg := prometheus.NewRegistry()
@@ -231,9 +223,7 @@ func TestGaugesConfig(t *testing.T) {
 	}
 }
 
-// TestTeeTelemetry_HeartbeatOnlyNamesBuiltins: with the recorder main()
-// builds, an entity type outside the built-in set reaches the heartbeat
-// as CUSTOM, even from a recognizer that is not a config recognizer.
+// TestTeeTelemetry_HeartbeatOnlyNamesBuiltins: a non-built-in entity type reaches the heartbeat as CUSTOM.
 func TestTeeTelemetry_HeartbeatOnlyNamesBuiltins(t *testing.T) {
 	collector := telemetry.NewCollector()
 	rec := teeTelemetry(metrics.NewNoop(), collector, []string{"EMAIL_ADDRESS"}, nil)

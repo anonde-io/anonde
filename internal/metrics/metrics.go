@@ -42,18 +42,14 @@ type Recorder interface {
 	// duration is captured even on early returns. The operation
 	// label is the method name in lowercase ("ingest", "reveal",
 	// "detokenize", "delete", "synthesize", "analyze",
-	// "list_entities", "get_version"), or for the Presidio-compatible
-	// surface "presidio_analyze", "presidio_anonymize" and
-	// "presidio_deanonymize".
+	// "list_entities", "get_version", "presidio_analyze",
+	// "presidio_anonymize", "presidio_deanonymize").
 	Request(op string) RequestSpan
 
 	// EntityDetected records one surviving finding emitted by the
 	// analyzer after RemoveConflicts. Called once per finding,
-	// cardinality is bounded by the entity types and recognizer names
-	// the binary and its recognizer config file define. Findings of
-	// recognizers a request defines (Presidio ad-hoc recognizers) are
-	// recorded under CustomEntityType, so a request can never mint a
-	// new label value.
+	// cardinality is bounded by the binary's and the config file's names.
+	// Request-defined (ad-hoc) recognizers record as CustomEntityType.
 	EntityDetected(entityType, recognizer string, score float64)
 
 	// ConflictResolved records one pair-wise conflict resolved
@@ -81,8 +77,7 @@ type RequestSpan interface {
 	BytesOut(n int)
 
 	// AnalyzeDuration records the analyzer.Analyze sub-span duration.
-	// Only the ops that run the analyzer (ingest, synthesize, analyze,
-	// presidio_analyze) call this, once per analyzer call.
+	// Only ops that run the analyzer call this, once per analyzer call.
 	AnalyzeDuration(backend string, seconds float64)
 
 	// Done finalises the span: emits request_duration_seconds and
@@ -101,11 +96,9 @@ func New(reg *prometheus.Registry) Recorder {
 	return r
 }
 
-// CustomEntityType is the entity_type label value for findings whose
-// own type name is not anonde's to publish: findings of recognizers a
-// request defines (Presidio ad-hoc recognizers, on /metrics and in the
-// telemetry heartbeat) and of the operator's recognizer config file (in
-// the telemetry heartbeat only).
+// CustomEntityType is the entity_type label for findings whose type name is
+// not anonde's to publish: ad-hoc request recognizers (metrics and heartbeat)
+// and config-file recognizers (heartbeat only).
 const CustomEntityType = "CUSTOM"
 
 // NewNoop returns a Recorder that drops every call on the floor. Use

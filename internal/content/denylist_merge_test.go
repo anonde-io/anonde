@@ -11,10 +11,7 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// A periodic term over a long run has one overlapping occurrence per byte.
-// They are one finding, not one each: 1 MB of "a" with a 100-letter term
-// gives a single finding over the whole text instead of failing the request
-// with ErrDenyListTooManyHits.
+// A periodic term over a long run is one finding, not one per byte (no ErrDenyListTooManyHits).
 func TestDenyListMatcher_OverlappingHitsAreOneFinding(t *testing.T) {
 	text := strings.Repeat("a", 1<<20)
 	m := NewDenyListMatcher([]string{strings.Repeat("a", 100)}, nil)
@@ -34,8 +31,7 @@ func TestDenyListMatcher_OverlappingHitsAreOneFinding(t *testing.T) {
 	}
 }
 
-// findPerHit is Find as it was before overlapping occurrences were merged:
-// one finding per occurrence. The reference for the equivalence test.
+// findPerHit is the per-occurrence reference for the equivalence test.
 func findPerHit(d *DenyListMatcher, text string) []analyzer.RecognizerResult {
 	view := text
 	var chain OffsetChain
@@ -66,10 +62,7 @@ func findPerHit(d *DenyListMatcher, text string) []analyzer.RecognizerResult {
 	return out
 }
 
-// Merging overlapping occurrences in Find changes nothing a caller sees:
-// MergeDenyListFindings returns exactly what it returned from one finding
-// per occurrence, with and without other findings around, through case
-// mapping that changes byte lengths and through ANSI escapes.
+// Merging overlapping occurrences in Find changes nothing MergeDenyListFindings returns.
 func TestDenyListMatcher_MergedHitsMergeTheSame(t *testing.T) {
 	rng := rand.New(rand.NewSource(7))
 	alphabet := []string{"a", "b", "A", "ẞ", "ß", "İ", "i", " ", "\x1b[1m", "\x1b[0m", "-"}
@@ -94,7 +87,6 @@ func TestDenyListMatcher_MergedHitsMergeTheSame(t *testing.T) {
 		}
 		want := findPerHit(m, text)
 
-		// Random non-overlapping findings, as Analyze returns them.
 		var findings []analyzer.RecognizerResult
 		for pos := 0; pos < len(text); {
 			start := pos + rng.Intn(4)
@@ -120,11 +112,7 @@ func TestDenyListMatcher_MergedHitsMergeTheSame(t *testing.T) {
 	}
 }
 
-// 255 periodic terms ("aa" up to 256 "a"s, the most a request may send)
-// over 10 MiB of "a": each term occurs at almost every byte. A search from
-// every byte took about 15 to 20 s of CPU per request here on an arm64
-// laptop; the scan takes each term's run in one pass. The bound sits far
-// from both.
+// 255 periodic terms over 10 MiB of "a" must finish in one pass per term run.
 func TestDenyListMatcher_PeriodicTermsStayFast(t *testing.T) {
 	text := strings.Repeat("a", 10<<20)
 	terms := make([]string, 0, 255)

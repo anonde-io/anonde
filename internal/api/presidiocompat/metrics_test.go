@@ -11,7 +11,7 @@ import (
 	"github.com/anonde-io/anonde/internal/metrics"
 )
 
-// countingRecorder keeps every finding and conflict it is told about.
+// countingRecorder keeps every finding and conflict recorded.
 type countingRecorder struct {
 	mu        sync.Mutex
 	entities  []string // "TYPE/recognizer"
@@ -34,7 +34,6 @@ func (r *countingRecorder) ConflictResolved(string, string) {
 	r.mu.Unlock()
 }
 
-// take returns and clears what was recorded.
 func (r *countingRecorder) take() (entities []string, conflicts int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -44,7 +43,6 @@ func (r *countingRecorder) take() (entities []string, conflicts int) {
 	return entities, conflicts
 }
 
-// fixedRec reports one fixed substring of the text as entity.
 type fixedRec struct {
 	name, entity, sub string
 	score             float64
@@ -70,11 +68,7 @@ func reported(out []resultJSON) []string {
 	return got
 }
 
-// TestAnalyze_RecordsEachFindingOnce: a request that needs the second,
-// unresolved engine call (a regex allow list drops a finding) records
-// every returned finding exactly once and every conflict once, the same
-// as a request that needs one call. The engine used to record both
-// calls' findings, and its own conflicts on top of mergeFindings'.
+// TestAnalyze_RecordsEachFindingOnce: the second, unresolved engine call (regex allow list) still records each finding and conflict once.
 func TestAnalyze_RecordsEachFindingOnce(t *testing.T) {
 	reg := analyzer.NewRecognizerRegistry()
 	reg.Add(
@@ -110,9 +104,7 @@ func TestAnalyze_RecordsEachFindingOnce(t *testing.T) {
 	}
 }
 
-// TestAnalyze_AdHocFindingsRecordedAsCustom: an ad-hoc recognizer's
-// request-chosen entity and recognizer names never become metric labels
-// (nor, through the telemetry tee, heartbeat keys).
+// TestAnalyze_AdHocFindingsRecordedAsCustom: request-chosen names never become metric labels or heartbeat keys.
 func TestAnalyze_AdHocFindingsRecordedAsCustom(t *testing.T) {
 	rec := &countingRecorder{}
 	d := realDeps()
@@ -144,9 +136,7 @@ func TestAnalyze_AdHocFindingsRecordedAsCustom(t *testing.T) {
 	}
 }
 
-// TestAnalyze_TextNormalizationFollowsDeps: Deps.DisableTextNormalization
-// reaches the engine, so ANONDE_TEXT_NORMALIZATION=off applies to
-// /presidio/ as it does to the native API.
+// TestAnalyze_TextNormalizationFollowsDeps: Deps.DisableTextNormalization reaches the engine.
 func TestAnalyze_TextNormalizationFollowsDeps(t *testing.T) {
 	text := "Write to jane.doe\u200B@example.com today"
 	for _, disable := range []bool{false, true} {
@@ -166,10 +156,7 @@ func TestAnalyze_TextNormalizationFollowsDeps(t *testing.T) {
 	}
 }
 
-// TestAnalyze_UUIDReported: the compat surface reports a UUID like any
-// other finding. It never mints tokens (TestStateless_*); the detect-only
-// UUID default applies to the native API's anonymizer, while /anonymize
-// applies whatever operator the caller chose, as Presidio does.
+// TestAnalyze_UUIDReported: /presidio reports UUIDs like any finding and mints no tokens (TestStateless_*).
 func TestAnalyze_UUIDReported(t *testing.T) {
 	const id = "c0ffee42-beef-4cab-8dad-0badcafe0bad"
 	text := "request " + id + " failed"

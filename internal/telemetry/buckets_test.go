@@ -7,8 +7,7 @@ import (
 	"github.com/anonde-io/anonde/internal/metrics"
 )
 
-// entityRecorder keeps every EntityDetected call, standing in for the
-// local Prometheus recorder.
+// entityRecorder keeps every EntityDetected call.
 type entityRecorder struct {
 	metrics.Recorder
 	types []string
@@ -18,10 +17,7 @@ func (r *entityRecorder) EntityDetected(entityType, _ string, _ float64) {
 	r.types = append(r.types, entityType)
 }
 
-// TestWrapRecorderCustom_BucketsCustomRecognizers: a config-file
-// recognizer's findings reach the heartbeat as CUSTOM, whatever type they
-// carry (even a built-in name), while the local recorder keeps the real
-// type.
+// TestWrapRecorderCustom_BucketsCustomRecognizers: config-file findings reach the heartbeat as CUSTOM, even with a built-in type.
 func TestWrapRecorderCustom_BucketsCustomRecognizers(t *testing.T) {
 	c := NewCollector()
 	local := &entityRecorder{Recorder: metrics.NewNoop()}
@@ -40,8 +36,7 @@ func TestWrapRecorderCustom_BucketsCustomRecognizers(t *testing.T) {
 	}
 }
 
-// TestCollectorKnownEntityTypes: with a known set, any other type name is
-// counted as CUSTOM; without one, every name passes (the old behaviour).
+// TestCollectorKnownEntityTypes: with a known set, other names count as CUSTOM.
 func TestCollectorKnownEntityTypes(t *testing.T) {
 	c := NewCollector()
 	c.RecordEntity("EMPLOYEE_ID")

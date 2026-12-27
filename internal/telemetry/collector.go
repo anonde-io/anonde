@@ -31,8 +31,7 @@ type Collector struct {
 	requestCount uint64
 	errorCount   uint64
 	entityCounts map[string]uint64
-	// knownTypes, when set, is the closed set of entity type names the
-	// heartbeat may carry (KnownEntityTypes); nil allows every name.
+	// knownTypes, when set, is the closed set of names the heartbeat may carry.
 	knownTypes map[string]bool
 
 	// Ring buffer of request durations in seconds. Older samples are
@@ -98,13 +97,9 @@ func (c *Collector) RecordEntity(entityType string) {
 	c.mu.Unlock()
 }
 
-// KnownEntityTypes limits the entity type names the heartbeat may carry
-// to types: RecordEntity counts any other type under
-// metrics.CustomEntityType. cmd/anonde passes the types the built-in
-// recognizers support, read before the recognizer config file is
-// applied, so a type name that an operator or a request made up stays on
-// the host even if a recording path forgets to bucket it. Call it once
-// at boot; without it every type is counted under its own name.
+// KnownEntityTypes limits heartbeat entity names to types; RecordEntity counts
+// any other under metrics.CustomEntityType, so operator- or request-made names
+// stay on the host. Call once at boot, before the recognizer config applies.
 func (c *Collector) KnownEntityTypes(types []string) {
 	known := make(map[string]bool, len(types))
 	for _, t := range types {
