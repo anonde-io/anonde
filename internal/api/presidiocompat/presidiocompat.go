@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"sort"
+	"strings"
 
 	"github.com/anonde-io/anonde/analyzer"
 	"github.com/anonde-io/anonde/internal/metrics"
@@ -70,30 +72,65 @@ func (d Deps) withDefaults() Deps {
 	return d
 }
 
-// routes are relative to the mount point; /health serves both services.
-var routes = []string{
-	"POST /analyze",
-	"GET /recognizers",
-	"GET /supportedentities",
-	"GET /health",
-	"POST /anonymize",
-	"POST /deanonymize",
-	"GET /anonymizers",
-	"GET /deanonymizers",
-}
-
+// server holds the handlers and routes itself, so unknown paths and wrong
+// methods answer Presidio's JSON error shape, not the mux's plain text.
 type server struct {
-	deps Deps
+	deps   Deps
+	routes map[string]map[string]http.HandlerFunc
 }
 
-// New returns the compat handler; paths are relative to the mount point.
+// New returns the compat handler; paths are relative to the mount point and
+// /health serves both services.
 func New(d Deps) http.Handler {
 	s := &server{deps: d.withDefaults()}
-	mux := http.NewServeMux()
-	for _, pattern := range routes {
-		mux.HandleFunc(pattern, s.notImplemented)
+	s.routes = map[string]map[string]http.HandlerFunc{
+		"/analyze":           {http.MethodPost: s.notImplemented},
+		"/recognizers":       {http.MethodGet: s.notImplemented},
+		"/supportedentities": {http.MethodGet: s.notImplemented},
+		"/health":            {http.MethodGet: s.notImplemented},
+		"/anonymize":         {http.MethodPost: s.notImplemented},
+		"/deanonymize":       {http.MethodPost: s.notImplemented},
+		"/anonymizers":       {http.MethodGet: s.notImplemented},
+		"/deanonymizers":     {http.MethodGet: s.notImplemented},
 	}
-	return mux
+	return s
+}
+
+// ServeHTTP routes on the exact path: HEAD uses the GET handler, OPTIONS
+// answers Allow, anything else unknown is a JSON 404 / 405.
+func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	methods, ok := s.routes[r.URL.Path]
+	if !ok {
+		writeError(w, http.StatusNotFound, "The requested URL was not found on this server.")
+		return
+	}
+	h, ok := methods[r.Method]
+	if !ok && r.Method == http.MethodHead {
+		h, ok = methods[http.MethodGet]
+	}
+	if ok {
+		h(w, r)
+		return
+	}
+	w.Header().Set("Allow", allowHeader(methods))
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeError(w, http.StatusMethodNotAllowed, "The method is not allowed for the requested URL.")
+}
+
+func allowHeader(methods map[string]http.HandlerFunc) string {
+	names := make([]string, 0, len(methods)+2)
+	for m := range methods {
+		names = append(names, m)
+		if m == http.MethodGet {
+			names = append(names, http.MethodHead)
+		}
+	}
+	names = append(names, http.MethodOptions)
+	sort.Strings(names)
+	return strings.Join(names, ", ")
 }
 
 func (s *server) notImplemented(w http.ResponseWriter, _ *http.Request) {
