@@ -1,21 +1,9 @@
 // Package config loads anonde's recognizer config: a YAML file that adds
 // custom pattern and deny-list recognizers and turns built-ins off. The
-// server reads it from ANONDE_RECOGNIZERS_CONFIG; library users apply it
-// to their engine's registry:
-//
-//	engine := anonde.DefaultAnalyzerEngine()
-//	cfg, err := config.LoadRecognizers("/etc/anonde/recognizers/recognizers.yaml")
-//	if err != nil {
-//		log.Fatal(err)
-//	}
-//	if err := cfg.Apply(engine.Registry); err != nil {
-//		log.Fatal(err)
-//	}
-//
-// The schema follows Presidio's ad-hoc recognizer YAML and adds disable.
-// Reference: docs/CONFIG.md. Validation fails fast with file:line
-// positions, and never accepts a key it cannot honour: a config that
-// silently does nothing is a PII leak.
+// server reads ANONDE_RECOGNIZERS_CONFIG; libraries call LoadRecognizers,
+// then Apply on the engine's registry. Schema: Presidio's ad-hoc recognizer
+// YAML plus disable (docs/CONFIG.md). Unknown keys fail with file:line, since
+// a config that silently does nothing is a PII leak.
 package config
 
 import (
