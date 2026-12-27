@@ -8,68 +8,47 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// UUIDRecognizer layout, per the specs (not per any implementation):
+// Layout per RFC 9562 §4 (obsoletes RFC 4122): 32 hex digits as 8-4-4-4-12,
+// case-insensitive.
 //
-//   - RFC 9562 §4 (which obsoletes RFC 4122): the string form is 32 hex
-//     digits in five hyphen-separated groups, 8-4-4-4-12, case-insensitive
-//     on input.
-//   - RFC 9562 §4.1 / RFC 4122 §4.1.1: the variant is the high bits of
-//     octet 8, the first hex digit of the fourth group. The RFC variant is
-//     binary 10xx, so that digit is 8, 9, a or b. 0-7 (NCS), c-d (Microsoft)
-//     and e-f (reserved) are other variants and are rejected.
-//   - RFC 9562 §4.2 / RFC 4122 §4.1.3: the version is the high nibble of
-//     octet 6, the first hex digit of the third group. Versions 1-5 come
-//     from RFC 4122, 6-8 from RFC 9562. 0 and f only appear in the Nil and
-//     Max UUIDs (RFC 9562 §5.9, §5.10), which are sentinels, not
-//     identifiers.
+//   - Variant (§4.1): first digit of the fourth group must be 8, 9, a or b
+//     (binary 10xx); other variants are rejected.
+//   - Version (§4.2): first digit of the third group, 1 to 8. 0 and f appear
+//     only in the Nil and Max UUIDs (§5.9, §5.10), which are sentinels.
 //
-// Reference for scope and edge cases: Presidio
-// presidio-analyzer/presidio_analyzer/predefined_recognizers/generic/uuid_recognizer.py
-// (MIT). This is an independent implementation; no regex or vector is
-// copied from it.
+// Independent implementation; scope follows Presidio's uuid_recognizer.py (MIT).
 //
-// What anonde does differently from Presidio, on purpose:
+// Deliberate differences from Presidio:
 //
-//   - Boundaries are "not an ASCII letter or digit", not \b, so a UUID
-//     glued to an underscore (file_<uuid>.log, req_<uuid>) is still found.
-//     A hyphen is a boundary too, so pvc-<uuid> and <uuid>-backup match.
-//   - No context words, so no context boost. The score is a fixed constant;
-//     see genUUIDScore for why.
-//   - The 32-hex form without hyphens is not detected: it is the same shape
-//     as an MD5 digest and has no version/variant structure to validate.
+//   - Boundaries are "not an ASCII letter or digit", not \b, so file_<uuid>
+//     and pvc-<uuid> still match.
+//   - No context words, so the score is a fixed constant (see genUUIDScore).
+//   - The hyphenless 32-hex form is not detected: it looks like an MD5 digest
+//     and has no version or variant to validate.
 
 // genUUIDScore is the fixed score of every UUID finding: 0.30, the server's
-// default threshold (the threshold filter keeps scores >= the threshold).
+// default threshold.
 //
-// A UUID often sits inside or next to another finding: a URL (URLRecognizer,
-// 0.6), an email local part (1.0), a SECRET value, a model span (GLiNER URL /
-// ID / PERSON). The server leaves UUIDs verbatim by default, so a UUID must
-// never take bytes such a span covers. RemoveConflicts never lets a UUID
-// displace an overlapping finding, at any score, and gives it only the bytes
-// no other finding covers. The score adds a second guard: at the threshold
-// itself every other span that passes the threshold scores at least as much,
-// including GLiNER's per-class floors (ID and ORGANIZATION 0.30, PERSON
-// 0.22), which a higher score would not clear.
+// A UUID often sits inside or next to a URL, email, SECRET or GLiNER span, and
+// the server leaves UUIDs verbatim by default, so it must never take their
+// bytes. RemoveConflicts never lets a UUID displace an overlapping finding and
+// gives it only uncovered bytes; the score is a second guard, since at the
+// threshold every other passing span scores at least as much (GLiNER's
+// per-class floors: ID and ORGANIZATION 0.30, PERSON 0.22).
 //
-// Limit: a caller whose threshold is above 0.30 gets no UUID findings.
+// Limit: a threshold above 0.30 yields no UUIDs.
 //
-// A pattern sub-span that fires inside a UUID (IN_PASSPORT /
-// IN_VEHICLE_REGISTRATION 0.5, US_DRIVER_LICENSE 0.6, a boosted
-// US_BANK_NUMBER, IN_AADHAAR 1.0, or a PHONE_NUMBER that starts on a "+02"
-// timezone offset just before the UUID) takes its own bytes, and the UUID is
-// reported for the rest. TestUUIDEngine_NoCoverageLoss pins that trade.
-//
-// No context words means no boost, so the score never moves and the winner
-// of an overlap is decided by this constant alone. No other pattern
-// recognizer emits exactly a UUID span, so there are no exact ties to flip.
+// A higher-scoring pattern sub-span inside a UUID (IN_PASSPORT 0.5,
+// US_DRIVER_LICENSE 0.6, IN_AADHAAR 1.0, a PHONE_NUMBER starting on a "+02"
+// offset) takes its own bytes and the UUID covers the rest;
+// TestUUIDEngine_NoCoverageLoss pins that.
 const genUUIDScore = 0.30
 
 // genUUIDCandidateRE finds 8-4-4-4-12 hex groups. Boundaries, version and
 // variant are checked in code (RE2 has no lookaround).
 var genUUIDCandidateRE = regexp.MustCompile(`[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}`)
 
-// genUUIDNil is the Nil UUID (RFC 9562 §5.9). Its version digit (0) already
-// fails the version check; it is named here so the intent is explicit.
+// genUUIDNil is the Nil UUID (RFC 9562 §5.9).
 const genUUIDNil = "00000000-0000-0000-0000-000000000000"
 
 // genUUIDRecognizer implements analyzer.EntityRecognizer for UUID.
@@ -90,8 +69,7 @@ func (r *genUUIDRecognizer) Analyze(_ context.Context, text string, _ []string, 
 	var out []analyzer.RecognizerResult
 	for _, m := range genUUIDCandidateRE.FindAllStringIndex(text, -1) {
 		s, e := m[0], m[1]
-		// A letter or digit on either side means the hex run is part of a
-		// longer token (a 9-hex first group, a 13-hex last group, a word).
+		// A letter or digit on either side means a longer token.
 		if s > 0 && genIsASCIIAlnum(text[s-1]) {
 			continue
 		}
@@ -112,14 +90,13 @@ func (r *genUUIDRecognizer) Analyze(_ context.Context, text string, _ []string, 
 	return out, nil
 }
 
-// genValidUUID reports whether u (an 8-4-4-4-12 hex string) carries an RFC
-// version (1-8) and the RFC variant (10xx), and is not the Nil UUID.
+// genValidUUID reports whether u has an RFC version (1-8) and variant (10xx)
+// and is not the Nil UUID.
 func genValidUUID(u string) bool {
 	if len(u) != 36 || strings.EqualFold(u, genUUIDNil) {
 		return false
 	}
-	// Index 14: first digit of the third group (version nibble).
-	// Index 19: first digit of the fourth group (variant bits).
+	// Index 14 is the version digit, 19 the variant digit.
 	if v := u[14]; v < '1' || v > '8' {
 		return false
 	}

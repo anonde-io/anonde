@@ -9,17 +9,13 @@ import (
 	"testing"
 )
 
-// Test vectors were computed outside Go, with `printf '%s%s' TEXT SALT |
-// shasum -a 256` (or -a 512), and cross-checked with Python
-// hashlib.sha256(TEXT.encode() + SALT), the construction in Presidio's
-// presidio_anonymizer/operators/hash.py. All values are synthetic.
+// Vectors were computed outside Go (shasum, Python hashlib) using Presidio's
+// text+salt construction. All values are synthetic.
 const (
 	hashTestSalt = "anonde-test-salt" // exactly MinHashSaltBytes
 )
 
-// TestHash_UnsaltedDefaultUnchanged pins the pre-salt output. Existing
-// callers store and join on these digests, so the zero-value Hash must keep
-// producing them byte for byte.
+// TestHash_UnsaltedDefaultUnchanged pins the zero-value Hash output.
 func TestHash_UnsaltedDefaultUnchanged(t *testing.T) {
 	cases := []struct {
 		op   Hash
@@ -43,9 +39,7 @@ func TestHash_UnsaltedDefaultUnchanged(t *testing.T) {
 	}
 }
 
-// TestHash_UnsaltedMatchesPlainDigest checks the nil-salt path against a
-// plain digest of the text over random inputs, including multibyte text and
-// the empty string.
+// TestHash_UnsaltedMatchesPlainDigest compares the nil-salt path to a plain digest.
 func TestHash_UnsaltedMatchesPlainDigest(t *testing.T) {
 	rng := rand.New(rand.NewSource(9))
 	pool := []rune("abcXYZ 0189-_@.äöüß日本€\t")
@@ -99,9 +93,7 @@ func TestHash_SaltedVectors(t *testing.T) {
 	}
 }
 
-// TestHash_SaltChangesDigestDeterministically: a salt must change the digest
-// (otherwise it protects nothing) and must keep it stable across calls (so
-// values stay joinable).
+// TestHash_SaltChangesDigestDeterministically: a salt changes the digest and keeps it stable.
 func TestHash_SaltChangesDigestDeterministically(t *testing.T) {
 	plain, _ := (&Hash{}).Anonymize("4111111111111111", "CREDIT_CARD")
 	salted := &Hash{Salt: []byte(hashTestSalt)}
@@ -159,8 +151,7 @@ func TestHash_UnknownTypeRejected(t *testing.T) {
 	}
 }
 
-// TestHash_DoesNotMutateSalt guards against append writing into the caller's
-// salt backing array.
+// TestHash_DoesNotMutateSalt pins that append never writes into the caller's salt.
 func TestHash_DoesNotMutateSalt(t *testing.T) {
 	buf := make([]byte, MinHashSaltBytes, 64)
 	copy(buf, hashTestSalt)

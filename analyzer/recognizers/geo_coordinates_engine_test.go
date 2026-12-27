@@ -82,11 +82,8 @@ func TestGeoEngine_URLWins(t *testing.T) {
 	}
 }
 
-// TestGeoEngine_NoCoverageLoss is the leak guard for GEO_COORDINATES: random
-// coordinates in every notation, in prose, address, URL, JSON and log
-// templates, including a capitalised word or a line break right after the
-// pair. At zero threshold it holds for these templates only: a span scored
-// under 0.30 that overlaps a pair loses to it (see genUUIDScore).
+// TestGeoEngine_NoCoverageLoss is the leak guard: random coordinates in every
+// notation and template, including a capitalised word or line break after the pair.
 func TestGeoEngine_NoCoverageLoss(t *testing.T) {
 	with, without := anonde.DefaultAnalyzerEngine(), genEngineWithoutL9()
 	templates := []string{

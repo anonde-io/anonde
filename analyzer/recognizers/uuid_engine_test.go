@@ -1,8 +1,7 @@
 package recognizers_test
 
-// Engine-level checks for the UUID and GEO_COORDINATES recognizers, run through the real default
-// engine (every pattern recognizer, context boost, threshold, conflict
-// resolution). External test package so it can import the root package.
+// Engine-level checks for the UUID and GEO_COORDINATES recognizers through the
+// real default engine. External package so it can import the root package.
 
 import (
 	"context"
@@ -16,12 +15,10 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// genEngineCfg mirrors the server defaults (core.Service: RemoveConflicts,
-// threshold 0.30).
+// genEngineCfg mirrors the server defaults (RemoveConflicts, threshold 0.30).
 var genEngineCfg = analyzer.AnalysisConfig{Language: "en", RemoveConflicts: true, ScoreThreshold: 0.3}
 
-// genEngineWithoutL9 is the default engine minus the UUID and GEO recognizers: the
-// baseline every coverage check compares against.
+// genEngineWithoutL9 is the default engine minus the UUID and GEO recognizers.
 func genEngineWithoutL9() *analyzer.AnalyzerEngine {
 	e := anonde.DefaultAnalyzerEngine()
 	e.Registry.Remove("UUIDRecognizer")
@@ -39,10 +36,8 @@ func genCovered(n int, fs []analyzer.RecognizerResult) []bool {
 	return c
 }
 
-// genAssertNoCoverageLoss fails if the default engine leaves any byte of text
-// uncovered that the engine without the UUID and GEO recognizers covered. A new recognizer may only add
-// coverage; RemoveConflicts drops a loser whole, so a badly scored new span
-// can un-redact a wider one.
+// genAssertNoCoverageLoss fails if the default engine leaves uncovered a byte
+// that the engine without the new recognizers covered.
 func genAssertNoCoverageLoss(t *testing.T, with, without *analyzer.AnalyzerEngine, text string, cfg analyzer.AnalysisConfig) {
 	t.Helper()
 	fw, err := with.Analyze(context.Background(), text, cfg)
@@ -104,8 +99,7 @@ func TestUUIDEngine_FoundInLogsJSONAndProse(t *testing.T) {
 	}
 }
 
-// TestUUIDEngine_WiderSpansWin: a UUID inside a URL or an email local part
-// must not shrink that finding to the UUID.
+// TestUUIDEngine_WiderSpansWin: a UUID in a URL or email must not shrink that finding.
 func TestUUIDEngine_WiderSpansWin(t *testing.T) {
 	eng := anonde.DefaultAnalyzerEngine()
 	const u = "c0ffee42-7d1e-4b2a-9f3c-5e8d1a6b4c20"
@@ -133,10 +127,8 @@ func TestUUIDEngine_WiderSpansWin(t *testing.T) {
 	}
 }
 
-// TestUUIDEngine_SecretContext records the SECRET interplay. SecretRecognizer
-// deliberately rejects an exact UUID value after a secret keyword
-// (isPlausibleSecretValue), so a UUID-shaped api key is reported as UUID; a
-// longer secret value that merely starts with a UUID stays one SECRET span.
+// TestUUIDEngine_SecretContext: an exact UUID after a secret keyword is a UUID
+// (isPlausibleSecretValue rejects it); a longer value starting with one stays SECRET.
 func TestUUIDEngine_SecretContext(t *testing.T) {
 	eng := anonde.DefaultAnalyzerEngine()
 	const u = "c0ffee42-7d1e-4b2a-9f3c-5e8d1a6b4c20"
@@ -156,12 +148,9 @@ func TestUUIDEngine_SecretContext(t *testing.T) {
 	}
 }
 
-// TestUUIDEngine_NoCoverageLoss is the leak guard: over random UUIDs in log,
-// URL, JSON, email and prose templates, the engine with the UUID and GEO recognizers covers every byte
-// the engine without it covered, at the server threshold and, for these
-// templates, at zero. Below the server threshold the guarantee is not
-// general: a span scored under 0.30 that overlaps a UUID loses to it (see
-// genUUIDScore).
+// TestUUIDEngine_NoCoverageLoss is the leak guard: over random UUIDs in common
+// templates, the engine with the new recognizers covers every byte the engine
+// without them covered, at the server threshold and at zero.
 func TestUUIDEngine_NoCoverageLoss(t *testing.T) {
 	with, without := anonde.DefaultAnalyzerEngine(), genEngineWithoutL9()
 	templates := []string{
@@ -191,8 +180,7 @@ func TestUUIDEngine_NoCoverageLoss(t *testing.T) {
 	}
 }
 
-// TestUUIDEngine_Deterministic: recognizers run concurrently and the sort is
-// not stable, so an exact tie would flip between runs. Repeat and compare.
+// TestUUIDEngine_Deterministic: recognizers run concurrently, so repeat and compare.
 func TestUUIDEngine_Deterministic(t *testing.T) {
 	eng := anonde.DefaultAnalyzerEngine()
 	text := "2026-12-21 18:48:33+02 ec7d9023-6416-4be0-943e-6dd1685e9862 update; " +
