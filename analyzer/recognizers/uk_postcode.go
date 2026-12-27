@@ -2,38 +2,23 @@ package recognizers
 
 import "regexp"
 
-// UK postcode format, from three sources that agree on the shape:
+// UK postcode format: UPU addressing sheet for the UK (upu.int, gbrEn.pdf) gives six
+// formats plus GIR 0AA with one space between outward and inward code; ESFA ILR
+// Appendix C bars C, I, K, M, O and V from the inward code; Home Office BDT section 3
+// bars I and Z as the second letter of a two-letter area.
 //
-//   - Universal Postal Union, addressing sheet "United Kingdom of Great Britain
-//     and Northern Ireland" (upu.int, gbrEn.pdf): six formats AN NAA, ANN NAA,
-//     AAN NAA, AANN NAA, ANA NAA, AANA NAA, plus the single exception GIR 0AA;
-//     a one-character space separates outward and inward code.
-//   - Education and Skills Funding Agency, ILR Specification Appendix C "Valid
-//     postcode format" (assets.publishing.service.gov.uk): the inward code
-//     never uses C, I, K, M, O or V.
-//   - Home Office, "Bulk Data Transfer: additional validation for CAS upload",
-//     section 3 (gov.uk): in the two-letter outward formats the second letter
-//     is one of ABCDEFGHJKLMNOPQRSTUVWXY (not I, not Z).
+// Royal Mail's per-position letter rules are not applied: the PAF guide was
+// unreachable and extra precision would only cost recall.
 //
-// Royal Mail's PAF Programmers' Guide adds further per-position letter rules
-// (first letter not Q/V/X, and so on). That guide was not reachable, so those
-// rules are not applied: the extra precision would rest on an unverified
-// source and could only cost recall.
-//
-// The space is optional because people type "SW1A1AA". Upper case only:
-// lower-case letter-digit runs ("mp3 4th") are common in prose and the
-// standard writes postcodes in capitals.
+// The space is optional ("SW1A1AA"). Upper case only: lower-case runs ("mp3 4th") are
+// common in prose.
 var ukusPostcodeRE = regexp.MustCompile(
 	`\b(?:GIR ?0AA|[A-Z](?:\d{1,2}|[A-HJ-Y]\d{1,2}|\d[A-Z]|[A-HJ-Y]\d[A-Z]) ?\d[ABD-HJLNP-UW-Z]{2})\b`,
 )
 
-// ukusPostcodeCues gate the postcode. The format alone is a weak signal (it
-// is a short alphanumeric shape), so a match must sit near an address word.
-// English and German, because the recognizer runs for every language. Key
-// names are split into words before matching ("Postal_Code", "PostalCode"
-// read as "postal code"; see ukusHasCue); "postalcode" and "zipcode" cover
-// the all-lower-case keys. ENG, SCT, WLS and NIR are the ISO 3166-2:GB codes
-// of the four countries, which forms and exports use as the region field.
+// ukusPostcodeCues gate the postcode: the format alone is weak, so a match must sit near
+// an address word. Keys are split into words (see ukusHasCue); ENG, SCT, WLS and NIR
+// are the ISO 3166-2:GB region codes.
 var ukusPostcodeCues = []string{
 	// en
 	"postcode", "postcodes", "post code", "postal code", "postal", "zip", "zip code", "zipcode",
@@ -52,19 +37,12 @@ var ukusPostcodeCues = []string{
 	"domicilio", "reino unido", "indirizzo", "regno unito",
 }
 
-// NewUKPostcodeRecognizer detects UK postcodes and emits POSTAL_CODE (the
-// generic type every postal-code recognizer in anonde emits; Presidio's name
-// is UK_POSTCODE, which the Presidio-compat layer aliases).
-//
-// Format-only, so the match is hard-gated on an address cue (see
-// ukusPostcodeCues); the other items of a list that starts near a cue count
-// too (ukusChainLists). Score 0.4, GLiNER's default threshold, so in other
-// languages the postcode does not evict a wider NER span at or above that
-// threshold. Two limits: in English the engine boost lifts it to 0.75,
-// because USZipRecognizer supplies context keywords for POSTAL_CODE, and a
-// wider span scored below 0.4 can still lose to it. Either way the wider span
-// keeps its other bytes under its own type; only the postcode's bytes are
-// labelled POSTAL_CODE.
+// NewUKPostcodeRecognizer detects UK postcodes and emits the generic POSTAL_CODE
+// (Presidio's UK_POSTCODE is aliased by the compat layer). Hard-gated on an address cue,
+// with list items chained (ukusChainLists). Score 0.4 is GLiNER's default threshold, so
+// outside English it does not evict a wider NER span at or above it. In English the
+// engine boost lifts it to 0.75 (USZipRecognizer's keywords), so a wider span scored
+// below 0.4 can lose to it; that span keeps its other bytes.
 func NewUKPostcodeRecognizer() *ukusRecognizer {
 	return &ukusRecognizer{
 		name:      "UKPostcodeRecognizer",

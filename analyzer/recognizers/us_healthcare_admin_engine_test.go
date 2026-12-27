@@ -26,7 +26,7 @@ func TestUKUSEngine_HealthcareAdmin(t *testing.T) {
 	ukusExpectWinner(t, "Referral number: REF-1234567", "en", "REF-1234567", "US_REFERRAL_NUMBER")
 	ukusExpectWinner(t, "Billing provider tax ID: 12-3456789", "en", "12-3456789", "US_PROVIDER_TAX_ID")
 
-	// Overlaps another set's recognizer may win: only coverage is pinned.
+	// Overlaps another recognizer may win: only coverage is pinned.
 	ukusExpectCovered(t, "Federal tax ID 98-7654321", "en", "98-7654321")
 	ukusExpectCovered(t, "Claim number 212-555-0143", "en", "212-555-0143")
 	ukusExpectCovered(t, "Claim number: 4111111111111111", "en", "4111111111111111")
