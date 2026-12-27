@@ -9,64 +9,38 @@ import (
 
 // Text normalization: zero-width and full-width characters.
 //
-// Patterns and models expect ASCII. An identifier typed with a full-width
-// input method ("４０００…", "jane＠example.com") or split by invisible
-// characters ("DE12\u200B3456…", card digits joined by U+200D) matches
-// nothing, so it is returned unredacted. Analyze therefore runs recognizers on
-// a normalized copy of the text and maps every finding back to the caller's
-// bytes.
+// Identifiers typed full-width ("４０００…", "jane＠example.com") or split by
+// invisible characters match no recognizer. Analyze therefore runs recognizers
+// on a normalized copy and maps findings back to the caller's bytes. The
+// transform is deliberately narrow (no NFKC, which would rewrite "①", "²" or
+// half-width katakana), so it is safe for any language:
 //
-// The transform is deliberately narrow, so it is safe for text in any
-// language. There is no Unicode compatibility (NFKC) normalization, which
-// would rewrite characters such as "①", "²" or half-width katakana.
+//   - Removed: U+00AD, U+200B, U+2060, U+2061..U+2064, U+FEFF.
+//   - Always folded to ASCII: full-width digits and letters.
+//   - Other full-width ASCII forms (＠ ． － …): folded when the nearest visible
+//     character on each side is a letter or digit. Punctuation in running text
+//     ("，" after a Han character) is kept.
+//   - Lead symbols ＋ （ ） － ． ／ ＃ ＠ ＿ ：: also folded before a letter or
+//     digit, whatever precedes, so "电话：＋４４ ２０" and "（０３０）" reach the
+//     phone patterns. Only the last symbol of a run can qualify.
+//   - A closing ）: also folded after a letter or digit. Only the first symbol
+//     of a run can qualify.
+//   - U+200C and U+200D: removed only between ASCII neighbours after folding;
+//     Persian, Urdu, Indic scripts and emoji sequences need them.
 //
-//   - Removed: U+00AD SOFT HYPHEN, U+200B ZERO WIDTH SPACE, U+2060 WORD
-//     JOINER, U+2061..U+2064 (invisible math operators), U+FEFF ZERO WIDTH
-//     NO-BREAK SPACE (byte order mark).
-//   - Folded to ASCII, always: full-width digits and letters (U+FF10..U+FF19,
-//     U+FF21..U+FF3A, U+FF41..U+FF5A).
-//   - Folded to ASCII between letters or digits: the other full-width
-//     ASCII forms in U+FF01..U+FF5E (＠ ． － …). A run of them is folded when
-//     the nearest visible character on each side is an ASCII or full-width
-//     letter or digit, as in an e-mail address or an ID. Full-width
-//     punctuation in running text ("，" after a Han character) is kept.
-//   - Also folded before a letter or digit: the symbols that open or join an
-//     identifier, ＋ （ ） － ． ／ ＃ ＠ ＿ ：, when the next visible
-//     character is a letter or digit (after folding), whatever precedes them.
-//     A full-width phone number starts with "＋" after a space or a Han
-//     character ("电话：＋４４ ２０ …", "（０３０）"), and the phone patterns
-//     need the "+" or "(". Only the last symbol of a run can qualify, since
-//     the next visible character of any other is a symbol.
-//   - Also folded after a letter or digit: a closing ）, so "（０３０） １２３"
-//     reads "(030) 123". Only the first symbol of a run can qualify.
-//   - U+200C ZERO WIDTH NON-JOINER and U+200D ZERO WIDTH JOINER: removed only
-//     when the nearest visible character on each side is ASCII after folding.
-//     Next to non-ASCII they are kept, because Persian, Urdu, Indic scripts
-//     and emoji sequences need them for correct spelling.
-//
-// "Visible" in the neighbour tests means "not one of the removed characters
-// and not a joiner", so stacked invisibles ("4000\u200D\u200D0012") cannot
+// "Visible" means not removed and not a joiner, so stacked invisibles cannot
 // shield each other.
 //
-// The rules mirror Presidio's FullWidthAndInvisibleCharsNormalizer
-// (docs/analyzer/text_normalization.md, data-privacy-stack/presidio), with
-// two deliberate differences:
-//   - Presidio keeps U+200C / U+200D everywhere, which misses a card whose
-//     digits are joined by U+200D.
-//   - Presidio folds symbols only between letters or digits, which misses a
-//     full-width phone number led by "＋" or written "（０３０） …". The
-//     before-a-letter-or-digit rule and the "）" after-rule above are both
-//     deliberate deviations from Presidio; without the "）" rule "（０３０） １２３" still leaks. The normalized
-//     text only feeds detection and offsets map back to the original, so
-//     folding more can only change which spans are found, and the shadow
-//     pass in Analyze keeps whatever the un-normalized text yields.
+// Mirrors Presidio's FullWidthAndInvisibleCharsNormalizer, with two deliberate
+// deviations: Presidio keeps U+200C / U+200D everywhere (missing a card joined
+// by U+200D), and folds symbols only between letters or digits (missing a
+// phone led by "＋" or written "（０３０） …"). Folding more only changes which
+// spans are found; the shadow pass in Analyze keeps what the original text
+// yields.
 
-// normRun maps a stretch of normalized bytes back to the source text. The
-// normalized bytes [norm, norm+n) come from the source bytes
-// [src, src+n*width): width 1 for copied bytes, width 3 for folded
-// full-width characters (every U+FF01..U+FF5E is three bytes in UTF-8 and
-// folds to one ASCII byte). Source bytes that fall between two runs were
-// removed.
+// normRun maps normalized bytes [norm, norm+n) to source bytes
+// [src, src+n*width): width 1 for copied bytes, 3 for folded full-width
+// characters. Source bytes between two runs were removed.
 type normRun struct {
 	norm, src, n, width int
 }
@@ -75,11 +49,9 @@ type normRun struct {
 type normalizedText struct {
 	src  string // text before normalization
 	text string // text the recognizers see
-	// changed reports text != src. When false, runs is nil and offsets are
-	// identical in both texts.
+	// changed reports text != src. When false, runs is nil.
 	changed bool
-	// runs covers text contiguously, in order. Its size grows with the number
-	// of edits, not with the length of the text.
+	// runs covers text contiguously, in order.
 	runs []normRun
 }
 
@@ -101,7 +73,7 @@ const (
 	ncRemove                      // always removed
 	ncJoiner                      // U+200C / U+200D: removed between ASCII neighbours
 	ncFullAlnum                   // full-width letter or digit: always folded
-	ncFullSymbol                  // other full-width ASCII form: folded next to letters or digits (see above)
+	ncFullSymbol                  // other full-width ASCII form: folded conditionally
 )
 
 func classifyNormRune(r rune) normClass {
@@ -125,15 +97,14 @@ func isASCIIAlnum(r rune) bool {
 
 // isNormLeadByte reports whether b can start a rune that normalization may
 // change: U+00AD starts with 0xC2, U+200B..U+2064 with 0xE2, U+FEFF and
-// U+FF01..U+FF5E with 0xEF. UTF-8 continuation bytes are 0x80..0xBF, so a
-// byte scan for these never lands inside a rune.
+// U+FF01..U+FF5E with 0xEF. Continuation bytes are 0x80..0xBF, so the scan
+// never lands inside a rune.
 func isNormLeadByte(b byte) bool {
 	return b == 0xC2 || b == 0xE2 || b == 0xEF
 }
 
-// mayNeedNormalization is the fast path: false means src contains none of
-// the characters the normalizer touches. It is a single byte scan with no
-// allocation, so ASCII and most non-ASCII text pays almost nothing.
+// mayNeedNormalization is a no-allocation byte-scan fast path: false means src
+// has no character the normalizer touches.
 func mayNeedNormalization(src string) bool {
 	for i := 0; i < len(src); i++ {
 		if !isNormLeadByte(src[i]) {
@@ -152,8 +123,6 @@ func normalizeText(src string) normalizedText {
 	if !mayNeedNormalization(src) {
 		return identityNormalization(src)
 	}
-	// Characters that stay as they are need no call: the builder copies the
-	// source up to each edit, and allocates nothing before the first one.
 	nb := normBuilder{src: src}
 	i := 0
 	for i < len(src) {
@@ -175,13 +144,8 @@ func normalizeText(src string) normalizedText {
 		}
 
 		// A cluster is a maximal stretch of removed characters, joiners and
-		// full-width symbols. Its full-width symbols form one run in the
-		// visible sequence (the invisibles between them do not count): they
-		// all fold when the visible neighbours just outside the cluster are
-		// letters or digits; the last one also folds when it is a lead
-		// symbol and the neighbour after the cluster is a letter or digit,
-		// and the first one when it is "）" after a letter or digit.
-		// Clusters are maximal, so the rune before i, if any, is visible.
+		// full-width symbols; its symbols form one run, invisibles ignored.
+		// The rune before i is visible, since clusters are maximal.
 		prev, prevSize := utf8.DecodeLastRuneInString(src[:i])
 		hasPrev := prevSize > 0
 		end, symbols := i, 0
@@ -209,8 +173,7 @@ func normalizeText(src string) normalizedText {
 		foldRun := symbols > 0 && prevAlnum && nextAlnum
 		foldLast := symbols > 0 && nextAlnum && isLeadSymbol(lastSymbol)
 		foldFirst := symbols > 0 && prevAlnum && firstSymbol == fullWidthRightParen
-		// symbolFolds reports whether the k-th full-width symbol of the
-		// cluster (0-based) folds.
+		// symbolFolds reports whether the k-th symbol of the cluster folds.
 		symbolFolds := func(k int) bool {
 			return foldRun || (k == symbols-1 && foldLast) || (k == 0 && foldFirst)
 		}
@@ -267,15 +230,14 @@ func isAlnumAfterFold(r rune) bool {
 	return isASCIIAlnum(r) || classifyNormRune(r) == ncFullAlnum
 }
 
-// isASCIIAfterFold: ASCII, or a full-width letter or digit (always folded).
-// Callers only pass visible characters outside a cluster, so a full-width
-// symbol never reaches this function.
+// isASCIIAfterFold: ASCII, or a full-width letter or digit. Callers pass only
+// visible characters outside a cluster, never a full-width symbol.
 func isASCIIAfterFold(r rune) bool {
 	return r < utf8.RuneSelf || classifyNormRune(r) == ncFullAlnum
 }
 
-// normBuilder accumulates the normalized text and its runs. Edits arrive in
-// source order; the unchanged source between them is copied lazily.
+// normBuilder accumulates the normalized text and runs. Edits arrive in source
+// order; unchanged source is copied lazily.
 type normBuilder struct {
 	src     string
 	out     strings.Builder
@@ -284,10 +246,10 @@ type normBuilder struct {
 	changed bool
 }
 
-// emit appends n normalized bytes that come from source bytes starting at
-// srcPos, width source bytes each, extending the last run when contiguous.
+// emit appends n normalized bytes from source bytes at srcPos, extending the
+// last run when contiguous.
 func (b *normBuilder) emit(srcPos, n, width int) {
-	norm := b.out.Len() - n // bytes are already written
+	norm := b.out.Len() - n
 	if k := len(b.runs) - 1; k >= 0 {
 		last := &b.runs[k]
 		if last.width == width && last.norm+last.n == norm && last.src+last.n*last.width == srcPos {
@@ -353,10 +315,9 @@ func (nt *normalizedText) srcEnd(j int) int {
 	return r.src + (j-r.norm+1)*r.width
 }
 
-// toSource maps a normalized span [start, end) to the source span from the
-// first source byte of its first character to the last source byte of its
-// last character. Removed characters inside the span are covered, so
-// redaction removes them too. ok is false for an empty or out-of-range span.
+// toSource maps a normalized span [start, end) to the source span, covering
+// removed characters inside it so redaction removes them too. ok is false for
+// an empty or out-of-range span.
 func (nt *normalizedText) toSource(start, end int) (int, int, bool) {
 	if !nt.changed {
 		return start, end, 0 <= start && start < end && end <= len(nt.text)
@@ -367,12 +328,10 @@ func (nt *normalizedText) toSource(start, end int) (int, int, bool) {
 	return nt.srcStart(start), nt.srcEnd(end - 1), true
 }
 
-// findingsToSource rewrites findings from normalized offsets to source
-// offsets in place. An End past the normalized text is clamped (over-redact
-// rather than drop); an empty or negative span cannot be mapped and is
-// dropped with a log line. Mapped spans are widened to UTF-8 boundaries of
-// the source, so a recognizer that returns a mid-rune offset can never leave
-// part of a character behind.
+// findingsToSource rewrites findings from normalized to source offsets in
+// place. An End past the text is clamped (over-redact rather than drop); an
+// unmappable span is dropped. Spans widen to UTF-8 boundaries so a mid-rune
+// offset never leaves part of a character behind.
 func (nt *normalizedText) findingsToSource(findings []RecognizerResult) []RecognizerResult {
 	if !nt.changed {
 		return findings
@@ -401,19 +360,10 @@ func (nt *normalizedText) findingsToSource(findings []RecognizerResult) []Recogn
 }
 
 // backfillFindings adds to kept whatever the shadow findings cover and kept
-// does not. Both are in source (cleanText) offsets; shadow is the
-// un-normalized run after steps 5 to 8.
-//
-// With resolved (RemoveConflicts), kept and shadow are each free of overlaps
-// and the result must stay so, or the anonymizer's own conflict pass would
-// drop spans again. Each shadow finding therefore contributes only its
-// stretches outside every kept span, as findings of its own type and score;
-// a kept UUID or GEO_COORDINATES finding does not count as covering, and
-// gives way to them. As in appendUncovered, a stretch with no letter or
-// digit is not added, and an edge run of white space with a line break is
-// left out of a stretch.
-// Without resolved, the caller gets every finding anyway, so shadow findings
-// are added whole unless an identical one (same span and type) is present.
+// does not (both in cleanText offsets). With resolved, the result must stay
+// overlap-free, so each shadow finding adds only its stretches outside every
+// kept span; a kept UUID or GEO_COORDINATES finding does not count as
+// covering. Without it, shadow findings are added whole unless identical.
 func backfillFindings(src string, kept, shadow []RecognizerResult, resolved bool) []RecognizerResult {
 	if len(shadow) == 0 {
 		return kept
@@ -445,12 +395,9 @@ func backfillFindings(src string, kept, shadow []RecognizerResult, resolved bool
 		return kept
 	}
 
-	// A UUID or GEO_COORDINATES finding is detect-only, so it is not
-	// coverage: the server leaves a UUID verbatim, and another finding under
-	// it would otherwise stay in clear text. As in RemoveConflicts, such a
-	// finding keeps only the bytes no other finding covers. Kept and shadow
-	// findings of other types are placed first, then the kept UUID/GEO
-	// findings fill what is left, then the shadow ones.
+	// UUID and GEO_COORDINATES findings are detect-only (the server leaves
+	// them verbatim), so they are not coverage: place other findings first,
+	// then these fill what is left.
 	var hard, soft, shadowSoft []RecognizerResult
 	for _, r := range kept {
 		if neverEvicts(r) {
@@ -483,11 +430,9 @@ func backfillFindings(src string, kept, shadow []RecognizerResult, resolved bool
 	return out
 }
 
-// appendUncovered appends to out the stretches of r outside every covered
-// interval (sorted, disjoint), each as a finding of r's type and score. As
-// with the resolver's leftover pieces, a stretch with no letter or digit
-// (white space, invisible characters, a lone ".") is not added, and an edge
-// run of white space with a line break is left out of a stretch.
+// appendUncovered appends r's stretches outside the covered intervals (sorted,
+// disjoint). As in the resolver, a stretch with no letter or digit is skipped
+// and edge white space with a line break is trimmed.
 func appendUncovered(src string, out []RecognizerResult, r RecognizerResult, covered [][2]int) []RecognizerResult {
 	pos := r.Start
 	k := sort.Search(len(covered), func(i int) bool { return covered[i][1] > r.Start })
@@ -535,18 +480,15 @@ func coveredIntervals(findings []RecognizerResult) [][2]int {
 }
 
 // normalizeTerms normalizes allow- and deny-list entries for comparison with
-// the normalized text. A term is normalized without the text around it, so
-// a full-width symbol at its edge would be kept even where the text folds
-// it ("！１２" is "!12" after a letter, "！12" after a space).
-// Each changed term therefore yields two forms: normalized on its own, and
-// normalized between ASCII digits (as if the text folded its edges). Returns
-// terms itself when no term changes.
+// the normalized text. An edge symbol may fold in the text but not alone
+// ("！１２" is "!12" after a letter, "！12" after a space), so each changed term
+// yields two forms: alone, and between ASCII digits.
 func normalizeTerms(terms []string) []string {
 	var out []string
 	for i, t := range terms {
 		alone := normalizeText(t).text
-		// The '0' brackets are ASCII and never rewritten, so dropping one
-		// byte at each end of the result removes exactly them.
+		// The ASCII '0' brackets are never rewritten, so trimming one byte at
+		// each end removes exactly them.
 		bracketed := normalizeText("0" + t + "0").text
 		inText := bracketed[1 : len(bracketed)-1]
 		if out == nil {

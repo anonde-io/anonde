@@ -119,13 +119,10 @@ type AnalysisConfig struct {
 	// trimmed) equals any value here. Use to suppress known false positives
 	// like fixture emails.
 	AllowList []string
-	// DenyList forces findings for the given strings even if no recognizer
-	// fired. Matching is case-insensitive and by substring. Matches are
-	// emitted with EntityType="DENY_LIST" and score 1.0; occurrences that
-	// overlap or touch are emitted as one finding over their union. A term
-	// that is also on AllowList is not matched. Use sparingly; for code-names
-	// / brand strings that must always be redacted regardless of recognizer
-	// coverage.
+	// DenyList forces DENY_LIST findings (score 1.0) for the given strings
+	// even if no recognizer fired. Matching is case-insensitive and by
+	// substring; overlapping or touching hits merge. A term also on AllowList
+	// is not matched. Use sparingly, for code-names and brand strings.
 	DenyList []string
 
 	// ContextEnhancement overrides defaults for the context-keyword score
@@ -135,12 +132,8 @@ type AnalysisConfig struct {
 	// DisableContextEnhancement turns off the context boost entirely.
 	DisableContextEnhancement bool
 
-	// DisableTextNormalization turns off zero-width / full-width text
-	// normalization (see normalize.go). Normalization is on by default:
-	// without it, an identifier typed with full-width characters or split by
-	// invisible characters ("jane\u200B@example.com", card digits joined by
-	// U+200D) matches no recognizer and is returned unredacted. Findings
-	// always carry offsets into the caller's text either way.
+	// DisableTextNormalization turns off zero-width and full-width character
+	// normalization (normalize.go). Findings always carry caller offsets.
 	DisableTextNormalization bool
 }
 
@@ -242,22 +235,20 @@ func NewAnalyzerEngine(registry *RecognizerRegistry) *AnalyzerEngine {
 //
 // Pipeline order (matching Presidio's AnalyzerEngine):
 //  0. Strip ANSI escapes, then normalize zero-width / full-width characters
-//     (unless DisableTextNormalization). Steps 3 to 8 run on the result.
+//     (unless DisableTextNormalization).
 //  1. Filter recognizers by language and (optional) requested entity set.
 //  2. Skip NER recognizers when DisableNER is set.
 //  3. Dispatch surviving recognizers concurrently. When normalization changed
-//     the text, pattern recognizers also run on the un-normalized text, for
-//     the shadow pass after step 8.
+//     the text, pattern recognizers also run on the un-normalized text.
 //  4. Merge results.
 //  5. Apply context-keyword score boost (so a weak pattern hit can clear a
 //     score threshold when "phone:" / "ssn:" / etc. appears nearby).
 //  6. Apply AllowList (drop false positives) and DenyList (forced findings).
 //  7. Filter below ScoreThreshold.
 //  8. Resolve span conflicts (keep highest score, then longest).
-//  9. Map offsets back through normalization and ANSI stripping to the
-//     caller's text. In between, when normalization changed the text, a
-//     shadow pass runs steps 5 to 8 on the un-normalized findings and adds
-//     back anything it covers that the result does not.
+//  9. Map offsets back to the caller's text. If normalization changed the
+//     text, a shadow pass first adds back what the un-normalized findings
+//     cover and the result does not.
 func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisConfig) ([]RecognizerResult, error) {
 	if cfg.Language == "" {
 		cfg.Language = "en"
@@ -272,14 +263,9 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 	originalText := text
 	cleanText, offsetMap := stripANSI(text)
 
-	// Then normalize zero-width and full-width characters (normalize.go), so
-	// "jane\u200B@example.com" or a card in full-width digits reaches the
-	// recognizers as ASCII. Offsets map back in two steps at the end:
-	// normalized -> cleanText -> original. On text without such characters
-	// norm.changed is false and both the text and the offsets are unchanged.
-	// Allow- and deny-list entries are compared with the normalized text, so
-	// they are normalized too, in both edge forms (see normalizeTerms); the
-	// shadow pass after step 8 uses them as given.
+	// Normalize zero-width and full-width characters (normalize.go). Offsets
+	// map back normalized -> cleanText -> original. List entries are
+	// normalized too (normalizeTerms); the shadow pass uses them as given.
 	norm := identityNormalization(cleanText)
 	denyList, allowList := cfg.DenyList, cfg.AllowList
 	if !cfg.DisableTextNormalization {
@@ -328,9 +314,8 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 		results     []RecognizerResult
 		err         error
 		modelBacked bool // came from a NER/model recognizer (fail-closed on error)
-		// srcResults are the findings of a pattern recognizer on the
-		// un-normalized text (cleanText offsets), set only when normalization
-		// changed the text. See the shadow pass after step 8.
+		// srcResults: pattern findings on the un-normalized text (cleanText
+		// offsets), for the shadow pass.
 		srcResults []RecognizerResult
 	}
 
@@ -360,23 +345,16 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 			ch <- partial{results: res, err: err, modelBacked: ner}
 			return
 		}
-		// Normalization changed the text and r is a pattern recognizer.
-		// Normalization can also break a match: removing a zero-width space
-		// between a label and an ID glues them ("IBAN\u200BDE…" -> "IBANDE…")
-		// and the pattern's \b anchor no longer fits. Pattern recognizers
-		// therefore also run on the un-normalized text; the shadow pass after
-		// step 8 uses these findings so that nothing the un-normalized run
-		// would redact is lost. Model-backed recognizers run on the
-		// normalized text only (cost).
-		//
-		// A panic on the normalized text becomes an error here, so the
-		// un-normalized pass still runs and can stand in for it.
+		// Removing a zero-width space can glue a label to an ID
+		// ("IBAN\u200BDE…" -> "IBANDE…") and defeat a \b anchor, so pattern
+		// recognizers also run on the un-normalized text for the shadow pass.
+		// Model-backed ones do not (cost).
+		// A panic on the normalized text becomes an error so that pass can
+		// still stand in.
 		res, err := analyzeRecovering(ctx, r, text, cfg)
 		srcRes, srcOK := analyzeSourcePass(ctx, r, cleanText, cfg)
 		if err != nil && srcOK {
-			// Only the normalized pass failed: the recognizer still
-			// contributes what it finds without normalization, as it did
-			// before normalization existed.
+			// Only the normalized pass failed: keep the un-normalized findings.
 			log.Printf("analyzer: pattern recognizer %s error on normalized text (tolerated, un-normalized findings kept): %v", r.Name(), err)
 			res, err = nil, nil
 		}
@@ -471,8 +449,8 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 	//     backend that errors must fail the request, never return quietly.
 	var (
 		all     []RecognizerResult
-		srcAll  []RecognizerResult // shadow findings on cleanText, see after step 8
-		nerAll  []RecognizerResult // copies of model-backed findings, for the shadow pass
+		srcAll  []RecognizerResult // shadow findings on cleanText
+		nerAll  []RecognizerResult // model-backed findings, for the shadow pass
 		errs    []error
 		nerErrs []error
 		okCount int
@@ -531,60 +509,43 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 		return nil, ctxErr
 	}
 
-	// Steps 5 to 8 on the normalized text. Wire the metrics callback so
-	// anonde_conflicts_resolved_total{winner_kind, loser_kind} tracks
-	// pattern-vs-NER arbitration in production. Cardinality is 2×2 since
-	// the kinds collapse to {"ner","pattern"} regardless of recognizer name.
+	// Steps 5 to 8 on the normalized text. The callback feeds
+	// anonde_conflicts_resolved_total{winner_kind, loser_kind}.
 	rec := e.recorder()
 	conflictCB := func(winner, loser RecognizerResult) {
 		rec.ConflictResolved(conflictKind(winner), conflictKind(loser))
 	}
 	all = refineFindings(text, all, candidates, cfg, denyList, allowList, conflictCB)
 
-	// 9a. Normalized text -> cleanText. No-op when normalization changed
-	// nothing.
+	// 9a. Normalized text -> cleanText.
 	all = norm.findingsToSource(all)
 
-	// Shadow pass. When normalization changed the text, the pattern
-	// recognizers' findings on cleanText go through steps 5 to 8 exactly as
-	// they did before normalization existed (raw allow and deny entries, no
-	// metrics). Whatever that run covers and the result above does not is
-	// added back, so normalization can only add coverage: a wide normalized
-	// finding winning a conflict cannot leave characters that the
-	// un-normalized run redacted in the clear.
-	//
-	// Model-backed recognizers run only on the normalized text, but their
-	// findings join the shadow pass too (mapped to cleanText): otherwise a
-	// pattern that only matches after normalization could evict an NER span
-	// above, and nothing in the shadow pass would restore what it covered.
+	// Shadow pass: un-normalized pattern findings, plus NER findings mapped to
+	// cleanText, go through steps 5 to 8 (raw lists, no metrics) and what they
+	// cover that the result lacks is added back, so normalization can only add
+	// coverage. NER joins so a pattern matching only after normalization
+	// cannot evict an NER span unrestored.
 	if norm.changed {
 		srcAll = append(srcAll, norm.findingsToSource(nerAll)...)
 		shadow := refineFindings(cleanText, srcAll, candidates, cfg, cfg.DenyList, cfg.AllowList, nil)
 		all = backfillFindings(cleanText, all, shadow, cfg.RemoveConflicts)
 	}
 
-	// Emit per-finding metrics over the surviving set. Done here (vs.
-	// upstream of conflict resolution) because we want the
-	// score histogram + entities counter to reflect what the
-	// anonymizer actually tokenizes; losers in a conflict don't
-	// show up downstream and shouldn't be double-counted as
-	// "detected".
+	// Metrics over the surviving set, so they match what the anonymizer
+	// tokenizes.
 	for _, r := range all {
 		rec.EntityDetected(r.EntityType, r.RecognizerName, r.Score)
 	}
 
-	// 9b. cleanText -> original input. No-op when stripANSI found no escape
-	// sequences (offsetMap == nil). Must be the last step so every
-	// downstream consumer (anonymizer, vault, audit log) sees positions that
-	// match the caller-supplied text exactly.
+	// 9b. cleanText -> original input. Must be last so downstream consumers
+	// see positions in the caller's text.
 	_ = originalText // retained for clarity; the caller owns the slice.
 	all = translateFindings(all, offsetMap)
 
 	return all, nil
 }
 
-// refineFindings applies pipeline steps 5 to 8 to findings on text: context
-// boost, deny and allow lists, score threshold, conflict resolution.
+// refineFindings applies pipeline steps 5 to 8 to findings on text.
 func refineFindings(text string, all []RecognizerResult, candidates []EntityRecognizer, cfg AnalysisConfig, denyList, allowList []string, conflictCB func(winner, loser RecognizerResult)) []RecognizerResult {
 	// 5. Context-keyword score enhancement.
 	if !cfg.DisableContextEnhancement && len(all) > 0 {
@@ -596,10 +557,8 @@ func refineFindings(text string, all []RecognizerResult, candidates []EntityReco
 		all = EnhanceWithContext(text, all, keywords, ctxCfg)
 	}
 
-	// 6. AllowList (drop false positives), then DenyList (forced
-	// redaction). The deny scan skips a term that is also allowed, which is
-	// what the allow list did to such a term's hits when it ran second; a
-	// merged deny span is never dropped by the allow list.
+	// 6. AllowList, then DenyList. The deny scan skips terms that are also
+	// allowed, so a term on both lists is not redacted.
 	if len(allowList) > 0 {
 		all = applyAllowList(text, all, allowList)
 	}
@@ -618,10 +577,8 @@ func refineFindings(text string, all []RecognizerResult, candidates []EntityReco
 		all = filtered
 	}
 
-	// 8. Conflict resolution. The text-aware resolver drops a loser's
-	// leftover stretch that holds no letter or digit: a lone "\n" between
-	// two findings would otherwise come back as a finding of its own and be
-	// tokenized, taking the line break out of the anonymized text.
+	// 8. Conflict resolution. The text-aware resolver drops leftover stretches
+	// with no letter or digit, so a lone "\n" is not tokenized.
 	if cfg.RemoveConflicts {
 		all = RemoveConflictsInTextWithCallback(text, all, conflictCB)
 	} else {
@@ -640,9 +597,8 @@ func analyzeRecovering(ctx context.Context, r EntityRecognizer, text string, cfg
 	return r.Analyze(ctx, text, cfg.Entities, cfg.Language)
 }
 
-// analyzeSourcePass runs a pattern recognizer on the un-normalized text.
-// ok is false if it failed; the failure is logged, and a panic here must
-// not discard the recognizer's findings on the normalized text.
+// analyzeSourcePass runs a pattern recognizer on the un-normalized text. ok is
+// false on failure, which must not discard its normalized-text findings.
 func analyzeSourcePass(ctx context.Context, r EntityRecognizer, src string, cfg AnalysisConfig) ([]RecognizerResult, bool) {
 	res, err := analyzeRecovering(ctx, r, src, cfg)
 	if err != nil {
@@ -652,28 +608,13 @@ func analyzeSourcePass(ctx context.Context, r EntityRecognizer, src string, cfg 
 	return res, true
 }
 
-// scanDenyList returns DENY_LIST findings (score 1.0, recognizer
-// DenyListScanner) that cover every case-insensitive occurrence of any
-// denylisted string in text, overlapping occurrences included, at byte
-// offsets into text. Terms are trimmed and lower-cased, duplicates dropped,
-// and each is searched for as a substring of the lower-cased text, as in
-// internal/content's DenyListMatcher. A term that is also on the allow list
-// (same comparison as applyAllowList) is not searched, so a term in both
-// lists is not redacted.
+// scanDenyList returns DENY_LIST findings (score 1.0) over every
+// case-insensitive occurrence of a deny term; overlapping or touching hits
+// merge into one finding. A term also on the allow list is skipped. There is
+// no hit cap: a cap would leave later occurrences in clear text.
 //
-// Occurrences that overlap or touch are merged into one finding as they are
-// found: "aa" in "aaaa" is one finding over all four bytes, not three. The
-// covered bytes are the same, and memory grows with the number of separate
-// spans, not with the number of hits; a periodic run with a long term would
-// otherwise produce a finding per byte. The time is about linear in the
-// text for each term, also where a term occurs at almost every byte
-// (textscan.OverlapRuns). There is deliberately no hit cap: a cap would
-// leave the occurrences past it in clear text.
-//
-// Lower-casing can change a rune's UTF-8 length ("ẞ" -> "ß", "İ" -> "i"),
-// so a hit's offsets in the lower-cased copy are mapped back to text through
-// lowerWithOffsets; used as they are, they drift after such a rune and the
-// finding covers the wrong bytes.
+// Lower-casing can change a rune's UTF-8 length, so hit offsets map back
+// through lowerWithOffsets.
 func scanDenyList(text string, deny, allow []string) []RecognizerResult {
 	if text == "" || len(deny) == 0 {
 		return nil
@@ -705,8 +646,6 @@ func scanDenyList(text string, deny, allow []string) []RecognizerResult {
 		}
 		skip[needle] = struct{}{}
 		needles++
-		// Overlapping occurrences are all found ("aa" occurs in "aaa" at 0
-		// and at 1); runs that touch join too.
 		runStart, runEnd := -1, -1 // the current merged run, in lower offsets
 		textscan.OverlapRuns(lower, needle, func(start, end int) bool {
 			if runEnd >= start {
@@ -742,18 +681,16 @@ func scanDenyList(text string, deny, allow []string) []RecognizerResult {
 	return merged
 }
 
-// lowerEdit records that bytes [dst, dst+dstLen) of a lower-cased copy came
-// from bytes [src, src+srcLen) of its source, where the two lengths differ.
+// lowerEdit maps bytes [dst, dst+dstLen) of a lower-cased copy to bytes
+// [src, src+srcLen) of its source, where the lengths differ.
 type lowerEdit struct{ dst, dstLen, src, srcLen int }
 
-// lowerMap maps byte offsets in strings.ToLower(s) back to s. It lists only
-// the runes whose lower case has a different UTF-8 length, in order; a nil
-// map is the identity.
+// lowerMap maps offsets in strings.ToLower(s) back to s. It lists only the
+// length-changing runes, in order; nil is the identity.
 type lowerMap []lowerEdit
 
-// lowerChangesLength reports whether strings.ToLower(s) moves any byte
-// offset: some rune lower-cases to a different UTF-8 length, or an invalid
-// byte, which strings.ToLower turns into the three-byte U+FFFD, is present.
+// lowerChangesLength reports whether strings.ToLower(s) moves any byte offset,
+// including via an invalid byte, which becomes the three-byte U+FFFD.
 func lowerChangesLength(s string) bool {
 	for i := 0; i < len(s); {
 		if s[i] < utf8.RuneSelf {
@@ -769,9 +706,7 @@ func lowerChangesLength(s string) bool {
 	return false
 }
 
-// lowerWithOffsets returns strings.ToLower(s) and the map from its byte
-// offsets back to s. Like strings.ToLower, it maps every rune through
-// unicode.ToLower and writes U+FFFD for an invalid byte.
+// lowerWithOffsets returns strings.ToLower(s) and the map back to s.
 func lowerWithOffsets(s string) (string, lowerMap) {
 	if !lowerChangesLength(s) {
 		return strings.ToLower(s), nil
@@ -799,15 +734,14 @@ func lowerWithOffsets(s string) (string, lowerMap) {
 	return b.String(), m
 }
 
-// span maps the non-empty span [start, end) of the lower-cased copy to the
-// source bytes it came from. A span edge inside a changed rune widens to
-// that whole rune.
+// span maps [start, end) of the lower-cased copy to source bytes, widening an
+// edge inside a changed rune to the whole rune.
 func (m lowerMap) span(start, end int) (int, int) {
 	return m.offset(start, false), m.offset(end-1, true)
 }
 
-// offset maps byte x of the lower-cased copy to the source: to the start of
-// the source rune it belongs to, or with past set, to the end of that rune.
+// offset maps byte x of the lower-cased copy to the start of its source rune,
+// or its end when past is set.
 func (m lowerMap) offset(x int, past bool) int {
 	i := sort.Search(len(m), func(k int) bool { return m[k].dst > x }) - 1
 	src, dst := 0, 0 // the last position before x where both copies align
