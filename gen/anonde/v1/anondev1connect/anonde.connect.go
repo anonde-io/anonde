@@ -62,6 +62,10 @@ const (
 	// ServiceSynthesizeContentProcedure is the fully-qualified name of the Service's SynthesizeContent
 	// RPC.
 	ServiceSynthesizeContentProcedure = "/anonde.v1.Service/SynthesizeContent"
+	// ServiceAnalyzeContentProcedure is the fully-qualified name of the Service's AnalyzeContent RPC.
+	ServiceAnalyzeContentProcedure = "/anonde.v1.Service/AnalyzeContent"
+	// ServiceListEntitiesProcedure is the fully-qualified name of the Service's ListEntities RPC.
+	ServiceListEntitiesProcedure = "/anonde.v1.Service/ListEntities"
 	// ServiceDeleteAnonymizationProcedure is the fully-qualified name of the Service's
 	// DeleteAnonymization RPC.
 	ServiceDeleteAnonymizationProcedure = "/anonde.v1.Service/DeleteAnonymization"
@@ -100,6 +104,19 @@ type ServiceClient interface {
 	//
 	// REST: POST /v1/synthesize
 	SynthesizeContent(context.Context, *connect.Request[v1.SynthesizeContentRequest]) (*connect.Response[v1.SynthesizeContentResponse], error)
+	// AnalyzeContent runs detection only, never touching the vault or store and minting no tokens,
+	// so it needs no tenant_id. It detects what CreateAnonymization does, except JSON also reports
+	// string values a later duplicate key shadows. Offsets are exact byte offsets into the submitted
+	// content; a span inside an escape is widened to the whole escape.
+	//
+	// REST: POST /v1/analyses
+	AnalyzeContent(context.Context, *connect.Request[v1.AnalyzeContentRequest]) (*connect.Response[v1.AnalyzeContentResponse], error)
+	// ListEntities lists the entity types the running server can detect and the recognizers that
+	// emit each, read from the live recognizer registry on every call, so it reflects the build
+	// (patterns-only vs NER) and runtime changes.
+	//
+	// REST: GET /v1/entities?language={language}
+	ListEntities(context.Context, *connect.Request[v1.ListEntitiesRequest]) (*connect.Response[v1.ListEntitiesResponse], error)
 	// DeleteAnonymization removes the stored anonymization and every
 	// vault entry it linked. Idempotent: returns OK even if nothing
 	// existed (deleted=false in that case).
@@ -186,6 +203,18 @@ func NewServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...con
 			connect.WithSchema(serviceMethods.ByName("SynthesizeContent")),
 			connect.WithClientOptions(opts...),
 		),
+		analyzeContent: connect.NewClient[v1.AnalyzeContentRequest, v1.AnalyzeContentResponse](
+			httpClient,
+			baseURL+ServiceAnalyzeContentProcedure,
+			connect.WithSchema(serviceMethods.ByName("AnalyzeContent")),
+			connect.WithClientOptions(opts...),
+		),
+		listEntities: connect.NewClient[v1.ListEntitiesRequest, v1.ListEntitiesResponse](
+			httpClient,
+			baseURL+ServiceListEntitiesProcedure,
+			connect.WithSchema(serviceMethods.ByName("ListEntities")),
+			connect.WithClientOptions(opts...),
+		),
 		deleteAnonymization: connect.NewClient[v1.DeleteAnonymizationRequest, v1.DeleteAnonymizationResponse](
 			httpClient,
 			baseURL+ServiceDeleteAnonymizationProcedure,
@@ -225,6 +254,8 @@ type serviceClient struct {
 	detokenizeTokens    *connect.Client[v1.DetokenizeTokensRequest, v1.DetokenizeTokensResponse]
 	revealContent       *connect.Client[v1.RevealContentRequest, v1.RevealContentResponse]
 	synthesizeContent   *connect.Client[v1.SynthesizeContentRequest, v1.SynthesizeContentResponse]
+	analyzeContent      *connect.Client[v1.AnalyzeContentRequest, v1.AnalyzeContentResponse]
+	listEntities        *connect.Client[v1.ListEntitiesRequest, v1.ListEntitiesResponse]
 	deleteAnonymization *connect.Client[v1.DeleteAnonymizationRequest, v1.DeleteAnonymizationResponse]
 	getVersion          *connect.Client[v1.GetVersionRequest, v1.GetVersionResponse]
 	healthCheck         *connect.Client[v1.HealthCheckRequest, v1.HealthCheckResponse]
@@ -250,6 +281,16 @@ func (c *serviceClient) RevealContent(ctx context.Context, req *connect.Request[
 // SynthesizeContent calls anonde.v1.Service.SynthesizeContent.
 func (c *serviceClient) SynthesizeContent(ctx context.Context, req *connect.Request[v1.SynthesizeContentRequest]) (*connect.Response[v1.SynthesizeContentResponse], error) {
 	return c.synthesizeContent.CallUnary(ctx, req)
+}
+
+// AnalyzeContent calls anonde.v1.Service.AnalyzeContent.
+func (c *serviceClient) AnalyzeContent(ctx context.Context, req *connect.Request[v1.AnalyzeContentRequest]) (*connect.Response[v1.AnalyzeContentResponse], error) {
+	return c.analyzeContent.CallUnary(ctx, req)
+}
+
+// ListEntities calls anonde.v1.Service.ListEntities.
+func (c *serviceClient) ListEntities(ctx context.Context, req *connect.Request[v1.ListEntitiesRequest]) (*connect.Response[v1.ListEntitiesResponse], error) {
+	return c.listEntities.CallUnary(ctx, req)
 }
 
 // DeleteAnonymization calls anonde.v1.Service.DeleteAnonymization.
@@ -302,6 +343,19 @@ type ServiceHandler interface {
 	//
 	// REST: POST /v1/synthesize
 	SynthesizeContent(context.Context, *connect.Request[v1.SynthesizeContentRequest]) (*connect.Response[v1.SynthesizeContentResponse], error)
+	// AnalyzeContent runs detection only, never touching the vault or store and minting no tokens,
+	// so it needs no tenant_id. It detects what CreateAnonymization does, except JSON also reports
+	// string values a later duplicate key shadows. Offsets are exact byte offsets into the submitted
+	// content; a span inside an escape is widened to the whole escape.
+	//
+	// REST: POST /v1/analyses
+	AnalyzeContent(context.Context, *connect.Request[v1.AnalyzeContentRequest]) (*connect.Response[v1.AnalyzeContentResponse], error)
+	// ListEntities lists the entity types the running server can detect and the recognizers that
+	// emit each, read from the live recognizer registry on every call, so it reflects the build
+	// (patterns-only vs NER) and runtime changes.
+	//
+	// REST: GET /v1/entities?language={language}
+	ListEntities(context.Context, *connect.Request[v1.ListEntitiesRequest]) (*connect.Response[v1.ListEntitiesResponse], error)
 	// DeleteAnonymization removes the stored anonymization and every
 	// vault entry it linked. Idempotent: returns OK even if nothing
 	// existed (deleted=false in that case).
@@ -384,6 +438,18 @@ func NewServiceHandler(svc ServiceHandler, opts ...connect.HandlerOption) (strin
 		connect.WithSchema(serviceMethods.ByName("SynthesizeContent")),
 		connect.WithHandlerOptions(opts...),
 	)
+	serviceAnalyzeContentHandler := connect.NewUnaryHandler(
+		ServiceAnalyzeContentProcedure,
+		svc.AnalyzeContent,
+		connect.WithSchema(serviceMethods.ByName("AnalyzeContent")),
+		connect.WithHandlerOptions(opts...),
+	)
+	serviceListEntitiesHandler := connect.NewUnaryHandler(
+		ServiceListEntitiesProcedure,
+		svc.ListEntities,
+		connect.WithSchema(serviceMethods.ByName("ListEntities")),
+		connect.WithHandlerOptions(opts...),
+	)
 	serviceDeleteAnonymizationHandler := connect.NewUnaryHandler(
 		ServiceDeleteAnonymizationProcedure,
 		svc.DeleteAnonymization,
@@ -424,6 +490,10 @@ func NewServiceHandler(svc ServiceHandler, opts ...connect.HandlerOption) (strin
 			serviceRevealContentHandler.ServeHTTP(w, r)
 		case ServiceSynthesizeContentProcedure:
 			serviceSynthesizeContentHandler.ServeHTTP(w, r)
+		case ServiceAnalyzeContentProcedure:
+			serviceAnalyzeContentHandler.ServeHTTP(w, r)
+		case ServiceListEntitiesProcedure:
+			serviceListEntitiesHandler.ServeHTTP(w, r)
 		case ServiceDeleteAnonymizationProcedure:
 			serviceDeleteAnonymizationHandler.ServeHTTP(w, r)
 		case ServiceGetVersionProcedure:
@@ -457,6 +527,14 @@ func (UnimplementedServiceHandler) RevealContent(context.Context, *connect.Reque
 
 func (UnimplementedServiceHandler) SynthesizeContent(context.Context, *connect.Request[v1.SynthesizeContentRequest]) (*connect.Response[v1.SynthesizeContentResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("anonde.v1.Service.SynthesizeContent is not implemented"))
+}
+
+func (UnimplementedServiceHandler) AnalyzeContent(context.Context, *connect.Request[v1.AnalyzeContentRequest]) (*connect.Response[v1.AnalyzeContentResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("anonde.v1.Service.AnalyzeContent is not implemented"))
+}
+
+func (UnimplementedServiceHandler) ListEntities(context.Context, *connect.Request[v1.ListEntitiesRequest]) (*connect.Response[v1.ListEntitiesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("anonde.v1.Service.ListEntities is not implemented"))
 }
 
 func (UnimplementedServiceHandler) DeleteAnonymization(context.Context, *connect.Request[v1.DeleteAnonymizationRequest]) (*connect.Response[v1.DeleteAnonymizationResponse], error) {

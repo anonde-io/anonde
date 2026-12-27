@@ -15,6 +15,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -187,7 +188,7 @@ func ExtractAnalyzable(ctx context.Context, content, format string) (string, err
 func TransformJSONStringLeaves(content string, fn func(string) (string, error)) (string, error) {
 	var doc any
 	if err := json.Unmarshal([]byte(content), &doc); err != nil {
-		return "", fmt.Errorf("parse json content: %w", err)
+		return "", wrapJSONParse(err)
 	}
 	updated, err := transformJSONValue(doc, fn)
 	if err != nil {
@@ -262,11 +263,8 @@ func TransformJSONStringLeavesAt(content string, fn func(value string, base int)
 	// Reject trailing data after the top-level value so this matches
 	// json.Unmarshal's single-document strictness (relied on by the
 	// NDJSON per-line parse and by ResolveAutoFormat's classification).
-	if _, err := w.dec.Token(); err != io.EOF {
-		if err != nil {
-			return "", fmt.Errorf("parse json content: %w", err)
-		}
-		return "", fmt.Errorf("parse json content: unexpected data after top-level value")
+	if err := w.checkEOF(); err != nil {
+		return "", err
 	}
 	// parseValue only builds the lazy tree (buffering the last-wins value per
 	// object key); fn runs here, once per retained leaf in source order, so a
@@ -297,6 +295,34 @@ type jsonLeafWalker struct {
 	src string
 	dec *json.Decoder
 	fn  func(value string, base int) (string, error)
+	// all, when set, receives every string leaf at parse time, including values a later duplicate key shadows.
+	all   *[]pendingLeaf
+	depth int
+}
+
+// maxJSONDepth caps nesting, as encoding/json does: parseValue recurses per
+// level, and a deep enough document would overflow the stack.
+const maxJSONDepth = 10000
+
+// VisitAllJSONStringLeaves calls fn for every string value in source order with the
+// byte offset of its quoted text, including values a later duplicate key shadows.
+// Invalid JSON returns a JSONParseError before any call; an fn error stops the walk
+// and is returned unwrapped.
+func VisitAllJSONStringLeaves(content string, fn func(value string, base int) error) error {
+	var leaves []pendingLeaf
+	w := &jsonLeafWalker{src: content, dec: json.NewDecoder(strings.NewReader(content)), all: &leaves}
+	if _, err := w.parseValue(); err != nil {
+		return err
+	}
+	if err := w.checkEOF(); err != nil {
+		return err
+	}
+	for _, leaf := range leaves {
+		if err := fn(leaf.value, leaf.base); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // pendingLeaf is a not-yet-transformed JSON string value plus the byte offset
@@ -334,6 +360,12 @@ func (w *jsonLeafWalker) parseValue() (any, error) {
 	}
 	switch t := tok.(type) {
 	case json.Delim:
+		if t == '{' || t == '[' {
+			if w.depth++; w.depth > maxJSONDepth {
+				return nil, wrapJSONParse(fmt.Errorf("nesting deeper than %d levels", maxJSONDepth))
+			}
+			defer func() { w.depth-- }()
+		}
 		switch t {
 		case '{':
 			obj := &pendingObj{vals: map[string]any{}}
@@ -388,7 +420,11 @@ func (w *jsonLeafWalker) parseValue() (any, error) {
 		if rel := strings.IndexByte(w.src[before:after], '"'); rel >= 0 {
 			base = before + rel + 1
 		}
-		return &pendingLeaf{value: t, base: base}, nil
+		leaf := &pendingLeaf{value: t, base: base}
+		if w.all != nil {
+			*w.all = append(*w.all, *leaf)
+		}
+		return leaf, nil
 	default: // float64, bool, nil
 		return t, nil
 	}
@@ -428,8 +464,35 @@ func (w *jsonLeafWalker) resolve(node any) (any, error) {
 	}
 }
 
+// checkEOF rejects trailing data after the top-level value, like json.Unmarshal.
+func (w *jsonLeafWalker) checkEOF() error {
+	if _, err := w.dec.Token(); err != io.EOF {
+		if err != nil {
+			return wrapJSONParse(err)
+		}
+		return wrapJSONParse(errors.New("unexpected data after top-level value"))
+	}
+	return nil
+}
+
+// JSONParseError reports that the content itself is not valid JSON, as opposed to a
+// callback error. TransformLines and TransformLinesAt fall back to text only on this error.
+type JSONParseError struct {
+	Err error
+}
+
+func (e *JSONParseError) Error() string { return "parse json content: " + e.Err.Error() }
+
+func (e *JSONParseError) Unwrap() error { return e.Err }
+
+// IsJSONParseError reports whether err wraps a JSONParseError.
+func IsJSONParseError(err error) bool {
+	var pe *JSONParseError
+	return errors.As(err, &pe)
+}
+
 func wrapJSONParse(err error) error {
-	return fmt.Errorf("parse json content: %w", err)
+	return &JSONParseError{Err: err}
 }
 
 // TransformLines splits content on \n, applies fn to each line, and
@@ -439,7 +502,8 @@ func wrapJSONParse(err error) error {
 //
 // The forceJSON flag controls whether each non-empty line MUST parse
 // as JSON (NDJSON behavior); when false, lines are auto-classified
-// per line as JSON-or-text (logs behavior).
+// per line as JSON-or-text (logs behavior). Only a JSONParseError falls back
+// to textFn (logs) or fails as "not valid JSON" (NDJSON).
 func TransformLines(content string, forceJSON bool, jsonFn, textFn func(string) (string, error)) (string, error) {
 	if content == "" {
 		return content, nil
@@ -474,7 +538,9 @@ func TransformLines(content string, forceJSON bool, jsonFn, textFn func(string) 
 			looksJSON := len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[')
 			if looksJSON {
 				processed, err = jsonFn(cleaned)
-				if err != nil {
+				// Only a parse error falls back to text: re-running after a callback error
+				// would miss PII hidden by JSON escapes and orphan minted tokens.
+				if err != nil && IsJSONParseError(err) {
 					if forceJSON {
 						return "", fmt.Errorf("ndjson line is not valid JSON: %w", err)
 					}
@@ -482,7 +548,7 @@ func TransformLines(content string, forceJSON bool, jsonFn, textFn func(string) 
 					processed, err = textFn(cleaned)
 				}
 			} else if forceJSON {
-				return "", fmt.Errorf("ndjson line does not start with { or [: %q", trimmed)
+				return "", fmt.Errorf("ndjson line at byte %d does not start with { or [", i) // the line may hold PII
 			} else {
 				processed, err = textFn(cleaned)
 			}
@@ -542,7 +608,9 @@ func TransformLinesAt(content string, forceJSON bool, jsonFn, textFn func(line s
 			looksJSON := len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[')
 			if looksJSON {
 				processed, err = jsonFn(cleaned, lineStart)
-				if err != nil {
+				// Only a parse error falls back to text: re-running after a callback error
+				// would miss PII hidden by JSON escapes and orphan minted tokens.
+				if err != nil && IsJSONParseError(err) {
 					if forceJSON {
 						return "", fmt.Errorf("ndjson line is not valid JSON: %w", err)
 					}
@@ -550,7 +618,7 @@ func TransformLinesAt(content string, forceJSON bool, jsonFn, textFn func(line s
 					processed, err = textFn(cleaned, lineStart)
 				}
 			} else if forceJSON {
-				return "", fmt.Errorf("ndjson line does not start with { or [: %q", trimmed)
+				return "", fmt.Errorf("ndjson line at byte %d does not start with { or [", lineStart) // the line may hold PII
 			} else {
 				processed, err = textFn(cleaned, lineStart)
 			}

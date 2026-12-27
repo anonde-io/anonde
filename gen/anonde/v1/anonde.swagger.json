@@ -17,6 +17,40 @@
     "application/json"
   ],
   "paths": {
+    "/v1/analyses": {
+      "post": {
+        "summary": "AnalyzeContent runs detection only, never touching the vault or store and minting no tokens,\nso it needs no tenant_id. It detects what CreateAnonymization does, except JSON also reports\nstring values a later duplicate key shadows. Offsets are exact byte offsets into the submitted\ncontent; a span inside an escape is widened to the whole escape.",
+        "description": "REST: POST /v1/analyses",
+        "operationId": "Service_AnalyzeContent",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1AnalyzeContentResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/v1AnalyzeContentRequest"
+            }
+          }
+        ],
+        "tags": [
+          "Service"
+        ]
+      }
+    },
     "/v1/anonymizations": {
       "post": {
         "summary": "CreateAnonymization analyzes content, mints tokens for every\ndetected entity, persists the (token → cleartext) map in the\nvault, and stores the anonymization keyed by (tenant_id, id).",
@@ -167,6 +201,27 @@
             "in": "query",
             "required": false,
             "type": "boolean"
+          },
+          {
+            "name": "allowList",
+            "description": "allow_list / deny_list: same semantics and limits as AnalyzerOptions, applied to the text the\nPDF pipeline extracts (OCR words in visual mode). Over REST pass them as repeated query\nparameters: ?allow_list=ACME%20GmbH\u0026allow_list=... They add to any server-side default list.",
+            "in": "query",
+            "required": false,
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "collectionFormat": "multi"
+          },
+          {
+            "name": "denyList",
+            "in": "query",
+            "required": false,
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "collectionFormat": "multi"
           }
         ],
         "tags": [
@@ -320,6 +375,39 @@
           },
           {
             "name": "tenantId",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "Service"
+        ]
+      }
+    },
+    "/v1/entities": {
+      "get": {
+        "summary": "ListEntities lists the entity types the running server can detect and the recognizers that\nemit each, read from the live recognizer registry on every call, so it reflects the build\n(patterns-only vs NER) and runtime changes.",
+        "description": "REST: GET /v1/entities?language={language}",
+        "operationId": "Service_ListEntities",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1ListEntitiesResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "language",
+            "description": "Only recognizers that run for this language (exact match) plus language-agnostic ones.\nEmpty = every recognizer.",
             "in": "query",
             "required": false,
             "type": "string"
@@ -492,6 +580,42 @@
         }
       }
     },
+    "v1AnalyzeContentRequest": {
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "contentFormat": {
+          "type": "string",
+          "description": "text | json | ndjson | logs | auto. Empty = text. pdf is rejected with InvalidArgument: use\nPOST /v1/anonymizations/pdf."
+        },
+        "options": {
+          "$ref": "#/definitions/v1AnalyzerOptions"
+        }
+      }
+    },
+    "v1AnalyzeContentResponse": {
+      "type": "object",
+      "properties": {
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1Finding"
+          },
+          "description": "Detected spans, document-relative byte offsets (see Finding)."
+        },
+        "language": {
+          "type": "string",
+          "description": "language the analyzer ran with: options.language, else auto-detected, else the server default."
+        },
+        "contentFormat": {
+          "type": "string",
+          "description": "content_format the content was parsed as. Useful with \"auto\"."
+        }
+      }
+    },
     "v1AnalyzerOptions": {
       "type": "object",
       "properties": {
@@ -517,6 +641,20 @@
         "disableNer": {
           "type": "boolean",
           "description": "disable_ner = true → skip NER recognizers (pattern-only path)."
+        },
+        "allowList": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "allow_list drops findings whose matched text, trimmed, equals one of these values\n(case-insensitive), and the findings inside them, e.g. known false positives. Applied after\ndeny_list, so a term in both is NOT redacted. At most 256 entries of at most 256 bytes each; over either limit is\nInvalidArgument (HTTP 400)."
+        },
+        "denyList": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "deny_list forces a finding for every occurrence of each value, even where no recognizer fires.\nMatching is case-insensitive substring (\"ann\" hits \"Hannover\") and sees through ANSI escapes;\nblank and duplicate entries are ignored. Matches report as DENY_LIST, score 1.0, recognizer\nDenyListScanner; inside another finding that one stays, partial overlaps merge into one span.\nSame limits as allow_list, plus at most 100000 matches per request (InvalidArgument, HTTP 400)."
         }
       },
       "description": "AnalyzerOptions are optional overrides for the analyzer pipeline.\nEmpty values fall back to service defaults."
@@ -640,6 +778,22 @@
         }
       }
     },
+    "v1EntityInfo": {
+      "type": "object",
+      "properties": {
+        "entityType": {
+          "type": "string"
+        },
+        "recognizers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Recognizer names, sorted, de-duplicated."
+        }
+      },
+      "description": "EntityInfo is one entity type and the recognizers that can emit it."
+    },
     "v1Finding": {
       "type": "object",
       "properties": {
@@ -696,6 +850,50 @@
           "$ref": "#/definitions/HealthCheckResponseServingStatus"
         }
       }
+    },
+    "v1ListEntitiesResponse": {
+      "type": "object",
+      "properties": {
+        "entities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1EntityInfo"
+          },
+          "description": "Sorted by entity_type. DENY_LIST is not listed: it is emitted only\nfor a request's deny_list, not by a registered recognizer."
+        },
+        "recognizers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1RecognizerInfo"
+          },
+          "description": "Sorted by name."
+        }
+      }
+    },
+    "v1RecognizerInfo": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "supportedEntities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Entity types the recognizer can emit, sorted."
+        },
+        "supportedLanguages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Language codes the recognizer runs for; \"*\" = every language."
+        }
+      },
+      "description": "RecognizerInfo describes one registered recognizer."
     },
     "v1RevealContentResponse": {
       "type": "object",

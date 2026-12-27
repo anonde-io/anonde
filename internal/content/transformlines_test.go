@@ -119,3 +119,14 @@ func TestTransformLines_ForceJSONParity(t *testing.T) {
 		}
 	}
 }
+
+// The line stays out of the error: it may hold PII, and "not found" in it
+// must not turn the 400 into a 404.
+func TestTransformLinesAt_NonJSONLineErrorOmitsTheLine(t *testing.T) {
+	line := "user alice@example.com not found"
+	keep := func(s string, _ int) (string, error) { return s, nil }
+	_, err := TransformLinesAt("{}\n"+line, true, keep, keep)
+	if err == nil || strings.Contains(err.Error(), "alice") || strings.Contains(err.Error(), "not found") {
+		t.Errorf("err = %v", err)
+	}
+}
