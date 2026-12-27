@@ -11,9 +11,8 @@ import (
 	"github.com/anonde-io/anonde/analyzer/recognizers"
 )
 
-// ParityIntlA (international set A) test helpers. Every ID in these tests is
-// synthetic: an arbitrary body with its check digits computed by the
-// independent helpers below (not by the code under test).
+// Test helpers. Every ID is synthetic, with check digits computed independently
+// of the code under test.
 
 // intlaTestLuhn returns body + its Luhn check digit.
 func intlaTestLuhn(body string) string {
@@ -68,8 +67,8 @@ func intlaTestGSTIN(body string) string {
 	return body + string(alphabet[(36-sum%36)%36])
 }
 
-// intlaTestBump returns id with its last character changed, which breaks
-// every check digit used by ParityIntlA.
+// intlaTestBump returns id with its last character changed, which breaks every
+// check digit used here.
 func intlaTestBump(id string) string {
 	last := id[len(id)-1]
 	switch {
@@ -196,10 +195,8 @@ func TestParityIntlA_Recognizers(t *testing.T) {
 	}
 }
 
-// TestParityIntlA_ScoresOnGrid pins every score ParityIntlA can emit to the 0.05 grid
-// that pattern recognizers use. The bench's NER canary counts off-grid
-// scores as NER-attributable; an off-grid pattern score would make a silent
-// NER fallback look like NER fired.
+// TestParityIntlA_ScoresOnGrid pins scores to the 0.05 grid; an off-grid score
+// would look NER-attributable to the bench canary.
 func TestParityIntlA_ScoresOnGrid(t *testing.T) {
 	texts := []string{
 		"SIN: " + intlaTestLuhn("71234567"),
@@ -244,15 +241,11 @@ func TestParityIntlA_ContextWindow(t *testing.T) {
 	})
 }
 
-// TestParityIntlA_EngineOverlaps pins who wins when a ParityIntlA finding overlaps
-// another recognizer's in the default engine. Each row is resolved 25 times:
-// an exact tie (same span, score and length) would flip between runs, so a
-// stable answer also proves no row is a tie.
+// TestParityIntlA_EngineOverlaps pins who wins when a finding overlaps another
+// recognizer's. Each row runs 25 times so an exact tie would show as flapping.
 //
-// The design rule the rows encode: a ParityIntlA recognizer never outscores an
-// existing checksum recognizer that also validates the same span (those
-// score 1.0, ParityIntlA stays at or below 0.95), so it never relabels a span such a
-// recognizer already claims; it does outscore format-only overlaps.
+// Rule: never outscore an existing checksum recognizer (1.0), so a span it
+// claims is not relabelled; format-only overlaps are outscored.
 func TestParityIntlA_EngineOverlaps(t *testing.T) {
 	eng := anonde.DefaultAnalyzerEngine()
 	pnr := intlaTestLuhn("730417562")

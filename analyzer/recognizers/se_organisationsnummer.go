@@ -3,19 +3,14 @@ package recognizers
 import "regexp"
 
 // NewSEOrganisationsnummerRecognizer detects the Swedish organisation number
-// (organisationsnummer) of legal entities, emitted as SE_ORGANISATIONSNUMMER.
+// of legal entities, emitted as SE_ORGANISATIONSNUMMER.
 //
-// Format source: Skatteverket, "Organisationsnummer", SKV 709 edition 8, and
-// lag (1974:174) om identitetsbeteckning för juridiska personer m.fl. Ten
-// digits written G00000-000K: a group number, ordering digits, and a check
-// digit last. "Den tredje siffran är alltid lägst en tvåa" (the third digit is
-// always at least 2) so it cannot be mistaken for a personnummer, whose third
-// digit is the tens of the birth month (0 or 1). The check digit is the
-// personnummer check digit of SKV 704, i.e. Luhn over the ten digits.
+// Format: Skatteverket SKV 709, ten digits G00000-000K with a Luhn check
+// digit. The third digit is at least 2, which sets it apart from a
+// personnummer (0 or 1).
 //
 // Gated: Luhn plus the third-digit rule passes about one random ten-digit
-// number in twelve, on a shape ("123456-7890") that phone numbers with an
-// extension and order numbers also take.
+// number in twelve.
 func NewSEOrganisationsnummerRecognizer() *intlaRecognizer {
 	return &intlaRecognizer{
 		name:   "SEOrganisationsnummerRecognizer",
