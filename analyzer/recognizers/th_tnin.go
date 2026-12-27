@@ -5,18 +5,10 @@ import "regexp"
 // NewTHTNINRecognizer detects the Thai national identification number
 // (TNIN), emitted as TH_TNIN.
 //
-// Format: thirteen digits, N1 the person category, N2-N3 a province code, N13
-// a check digit:
-//
-//	x   = (13·N1 + 12·N2 + … + 2·N12) mod 11
-//	N13 = (11 − x) mod 10
-//
-// The formula and province ranges are those of Presidio's
-// th_tnin_recognizer.py; the issuing authority (DOPA) publishes no algorithm
-// we could reach, so the recognizer is context-gated.
-//
-// Surfaces: thirteen bare digits and the 1-4-5-2-1 card grouping (spaces or
-// hyphens). N1 is 1-9, N2N3 an existing province code.
+// Format: thirteen digits (category, province code, check digit N13 =
+// (11 - (13·N1 + ... + 2·N12) mod 11) mod 10), bare or in the 1-4-5-2-1 card
+// grouping. Formula and province ranges follow Presidio's th_tnin_recognizer.py.
+// Gated: DOPA publishes no algorithm we could reach.
 func NewTHTNINRecognizer() *intlaRecognizer {
 	const prov = `(?:[134]\d|2[0-7]|5[0-8]|[67][0-7]|8[0-6]|9[0-6])`
 	return &intlaRecognizer{

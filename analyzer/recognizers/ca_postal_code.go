@@ -5,13 +5,9 @@ import "regexp"
 // NewCAPostalCodeRecognizer detects Canadian postal codes as the shared
 // POSTAL_CODE type (Presidio names it CA_POSTAL_CODE).
 //
-// Format: Canada Post Addressing Guidelines, "ANA NAN"; the first letter is
-// limited to its area table (A B C E G H J K L M N P R S T V X Y). Other
-// letters accept any A-Z (Presidio also excludes D F I O Q U).
-//
-// Gated: opens on an upper-case province symbol right before the code
-// ("Toronto ON M5V 3L9") or a nearby keyword. Lower case needs the space,
-// since a lower-case run without it is too often a hex hash.
+// Format: Canada Post addressing guidelines, "ANA NAN" with the first letter
+// limited to its area table. Gated: an upper-case province symbol right
+// before the code ("Toronto ON M5V 3L9") or a nearby keyword.
 func NewCAPostalCodeRecognizer() *intlaRecognizer {
 	const code = `\b[ABCEGHJ-NPRSTVXY]\d[A-Z] ?\d[A-Z]\d\b`
 	return &intlaRecognizer{
