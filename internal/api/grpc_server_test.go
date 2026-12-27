@@ -31,15 +31,10 @@ import (
 	"github.com/anonde-io/anonde/internal/store"
 )
 
-// Cross-transport tests for the analyze / list-entities RPCs and the
-// allow_list / deny_list fields. One server (HTTP/1.1 + h2c on one port,
-// as in production) is driven through all three surfaces: REST via the
-// grpc-gateway, Connect, and native gRPC (grpc-go over h2c). Each case
-// runs once per transport so a field that is wired on one surface but not
-// another fails here.
+// Cross-transport tests for the analyze / list-entities RPCs and the allow_list / deny_list fields,
+// run once per transport (REST, Connect, gRPC) against one server.
 
-// countingVault / countingStore wrap the in-memory backends and count
-// every call, so tests can prove a path never touched them.
+// countingVault / countingStore count calls so tests can prove a path never touches them.
 type countingVault struct {
 	core.Vault
 	calls atomic.Int64
@@ -80,8 +75,7 @@ func (s *countingStore) Delete(ctx context.Context, tenantID, id string) (bool, 
 	return s.Store.Delete(ctx, tenantID, id)
 }
 
-// transport is the slice of the Service API these tests drive, with the
-// error reduced to a transport-neutral code ("ok", "invalid_argument", …).
+// transport is the slice of the Service API these tests drive, with errors reduced to a code string.
 type transport interface {
 	name() string
 	analyze(*anondev1.AnalyzeContentRequest) (*anondev1.AnalyzeContentResponse, string)
@@ -134,8 +128,6 @@ func newTransportEnv(t *testing.T) *transportEnv {
 	return env
 }
 
-// --- REST (grpc-gateway) ---------------------------------------------
-
 type restTransport struct {
 	t   *testing.T
 	srv *httptest.Server
@@ -143,8 +135,7 @@ type restTransport struct {
 
 func (restTransport) name() string { return "rest" }
 
-// call sends msg as snake_case JSON (the documented wire shape) and
-// decodes a 200 body into out. Non-200 statuses map to a code.
+// call sends msg as snake_case JSON and decodes a 200 body into out; other statuses map to a code.
 func (r restTransport) call(method, path string, msg, out proto.Message) string {
 	r.t.Helper()
 	var body io.Reader
@@ -212,8 +203,7 @@ func (r restTransport) synthesize(m *anondev1.SynthesizeContentRequest) (*anonde
 	return out, r.call(http.MethodPost, "/v1/synthesize", m, out)
 }
 
-// anonymizePDF sends the raw PDF body and binds the lists as repeated
-// query parameters, the documented REST shape.
+// anonymizePDF sends the raw PDF body with the lists as repeated query parameters.
 func (r restTransport) anonymizePDF(m *anondev1.AnonymizePDFRequest) string {
 	r.t.Helper()
 	q := url.Values{}
@@ -240,8 +230,6 @@ func (r restTransport) anonymizePDF(m *anondev1.AnonymizePDFRequest) string {
 	}
 	return "ok"
 }
-
-// --- Connect -----------------------------------------------------------
 
 type connectTransport struct {
 	c anondev1connect.ServiceClient
@@ -293,16 +281,13 @@ func (c connectTransport) anonymizePDF(m *anondev1.AnonymizePDFRequest) string {
 	return connectCode(err)
 }
 
-// --- native gRPC -------------------------------------------------------
-
 type grpcTransport struct {
 	c anondev1.ServiceClient
 }
 
 func (grpcTransport) name() string { return "grpc" }
 
-// grpcCode renders a gRPC status code in Connect's snake_case spelling
-// so all three transports compare against the same strings.
+// grpcCode renders a gRPC code in Connect's snake_case spelling.
 func grpcCode(err error) string {
 	if err == nil {
 		return "ok"
@@ -334,8 +319,6 @@ func (g grpcTransport) anonymizePDF(m *anondev1.AnonymizePDFRequest) string {
 	_, err := g.c.AnonymizePDF(context.Background(), m)
 	return grpcCode(err)
 }
-
-// --- tests ---------------------------------------------------------------
 
 const listsDoc = "Write to fixture@example.com and bob@example.com about Projekt STARFLEET."
 
@@ -419,9 +402,7 @@ func TestAnalyzeContent_RejectsBadInput_AllTransports(t *testing.T) {
 	}
 }
 
-// TestAnalyzeContent_OptionsReachAnalyzer_AllTransports: entities and
-// score_threshold are honoured on the new RPC, and deny hits (score 1.0)
-// are kept regardless of both.
+// TestAnalyzeContent_OptionsReachAnalyzer_AllTransports: entities and score_threshold apply; deny hits (score 1.0) survive both.
 func TestAnalyzeContent_OptionsReachAnalyzer_AllTransports(t *testing.T) {
 	env := newTransportEnv(t)
 	const doc = "Mail bob@example.com, IBAN DE89 3704 0044 0532 0130 00, Projekt STARFLEET"
@@ -457,9 +438,7 @@ func TestAnalyzeContent_OptionsReachAnalyzer_AllTransports(t *testing.T) {
 	}
 }
 
-// TestDenyList_NeverShrinksCoverage_AllTransports: a deny term inside a
-// PERSON / URL / postal-code span must not evict that span (it used to:
-// the score-1.0 hit beat the wider finding in conflict resolution).
+// TestDenyList_NeverShrinksCoverage_AllTransports: a deny term inside a PERSON / URL / postal-code span must not evict it.
 func TestDenyList_NeverShrinksCoverage_AllTransports(t *testing.T) {
 	env := newTransportEnv(t)
 	const doc = "Herr Thomas Becker, Hauptstraße 12, 10115 Berlin, https://intranet.example.org/u/tbecker"
@@ -637,8 +616,7 @@ func TestAnonymizePDF_AllowDenyLists_AllTransports(t *testing.T) {
 	}
 }
 
-// TestREST_AnalyzeContent_WireShape pins the JSON contract a curl user
-// sees: camelCase input is accepted, output keys are snake_case.
+// TestREST_AnalyzeContent_WireShape: camelCase input is accepted, output keys are snake_case.
 func TestREST_AnalyzeContent_WireShape(t *testing.T) {
 	srv, _ := newRESTTestEnv(t)
 	status, body := httpJSON(t, srv, http.MethodPost, "/v1/analyses", map[string]any{

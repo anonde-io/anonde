@@ -195,8 +195,7 @@ func RedactPDFVisual(ctx context.Context, raw []byte, opts RedactPDFOptions) ([]
 	if cfg.Language == "" {
 		cfg.Language = DetectLanguage(text)
 	}
-	// Deny terms go through the content matcher (exact offsets, union
-	// merge), not the analyzer's own DenyList scan; see denylist.go.
+	// Deny terms use the content matcher (exact offsets, union merge), not the analyzer's DenyList scan.
 	findings, err := AnalyzeWithDenyList(ctx, opts.Engine, text, cfg, NewDenyListMatcher(cfg.DenyList, cfg.AllowList))
 	if err != nil {
 		return nil, nil, fmt.Errorf("redact: analyze: %w", err)

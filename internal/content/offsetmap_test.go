@@ -8,10 +8,8 @@ import (
 	"unicode/utf8"
 )
 
-// TestHasLowerCaseLengthShift_MatchesStringsToLower proves the predicate
-// against strings.ToLower for every Unicode scalar value and for an
-// invalid byte: strings.ToLower changes the byte length of exactly the
-// runes the predicate flags.
+// TestHasLowerCaseLengthShift_MatchesStringsToLower checks the predicate against
+// strings.ToLower for every Unicode scalar value and an invalid byte.
 func TestHasLowerCaseLengthShift_MatchesStringsToLower(t *testing.T) {
 	var buf [utf8.UTFMax]byte
 	for r := rune(0); r <= utf8.MaxRune; r++ {
@@ -32,8 +30,7 @@ func TestHasLowerCaseLengthShift_MatchesStringsToLower(t *testing.T) {
 	}
 }
 
-// randomText mixes ASCII, multibyte runes, length-shifting case runes,
-// invalid bytes and ANSI escapes (some nested) so every map sees edits.
+// randomText mixes ASCII, multibyte and length-shifting runes, invalid bytes and (nested) ANSI escapes.
 func randomText(r *rand.Rand, n int) string {
 	pieces := []string{
 		"a", "B", "z", " ", "@", ".", "0", "Müller", "ẞ", "İ", "\u212a", "Ⱥ", "漢", "😀",
@@ -46,9 +43,7 @@ func randomText(r *rand.Rand, n int) string {
 	return b.String()
 }
 
-// checkMap asserts the map's contract on (derived, source): monotone,
-// in-bounds, and every derived run that came from plain copied bytes maps
-// to identical source bytes.
+// checkMap asserts the map is monotone, in bounds, and maps copied runs to identical source bytes.
 func checkMap(t *testing.T, label, derived, source string, m *OffsetMap) {
 	t.Helper()
 	prevS, prevE := -1, -1
@@ -108,9 +103,7 @@ func TestLowerMapped_MatchesStringsToLower(t *testing.T) {
 	}
 }
 
-// TestDecodeJSONStringMapped_MatchesEncodingJSON decodes literals the way
-// the JSON leaf walker hands them over and compares with encoding/json,
-// including escapes, surrogate pairs, lone surrogates and invalid bytes.
+// TestDecodeJSONStringMapped_MatchesEncodingJSON: escapes, surrogate pairs, lone surrogates and invalid bytes.
 func TestDecodeJSONStringMapped_MatchesEncodingJSON(t *testing.T) {
 	pieces := []string{
 		"a", "Z", " ", "@", "é", "漢", "😀", `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`,
@@ -144,8 +137,7 @@ func TestDecodeJSONStringMapped_MatchesEncodingJSON(t *testing.T) {
 }
 
 func TestOffsetMaps_SpansCoverWholeEscapes(t *testing.T) {
-	// "alice\u0040example.com": the e-mail in the decoded value starts and
-	// ends on literal bytes but spans the 6-byte escape, which it must cover.
+	// "alice\u0040example.com": the e-mail spans the 6-byte escape, which it must cover.
 	doc := `"alice\u0040example.com and more"`
 	decoded, m, err := DecodeJSONStringMapped(doc, 1)
 	if err != nil {

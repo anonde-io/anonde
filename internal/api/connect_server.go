@@ -66,8 +66,7 @@ func (h *ConnectServer) AnalyzeContent(ctx context.Context, req *connect.Request
 	return connect.NewResponse(resp), nil
 }
 
-// ListEntities fails only when the server has no analyzer wired, a
-// server-side fault, so it maps to Internal (same as GRPCServer).
+// ListEntities fails only without a wired analyzer, a server fault, so it maps to Internal.
 func (h *ConnectServer) ListEntities(ctx context.Context, req *connect.Request[anondev1.ListEntitiesRequest]) (*connect.Response[anondev1.ListEntitiesResponse], error) {
 	resp, err := executeListEntities(ctx, h.svc, req.Msg)
 	if err != nil {

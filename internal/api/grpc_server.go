@@ -74,8 +74,7 @@ func (s *GRPCServer) AnalyzeContent(ctx context.Context, req *anondev1.AnalyzeCo
 	return resp, nil
 }
 
-// ListEntities fails only when the server has no analyzer wired, a
-// server-side fault, so it maps to Internal rather than InvalidArgument.
+// ListEntities fails only without a wired analyzer, a server fault, so it maps to Internal.
 func (s *GRPCServer) ListEntities(ctx context.Context, req *anondev1.ListEntitiesRequest) (*anondev1.ListEntitiesResponse, error) {
 	resp, err := executeListEntities(ctx, s.svc, req)
 	if err != nil {

@@ -15,8 +15,7 @@ import (
 	"github.com/anonde-io/anonde/internal/metrics"
 )
 
-// forbiddenVault / forbiddenStore count every call. Analyze is contracted
-// to never reach either, so any non-zero count is a test failure.
+// forbiddenVault / forbiddenStore count every call; Analyze must make none.
 type forbiddenVault struct{ calls atomic.Int64 }
 
 func (v *forbiddenVault) Put(context.Context, string, VaultEntry) error {
@@ -66,10 +65,8 @@ func newListsTestService() *Service {
 	)
 }
 
-// TestAnalyze_NeverTouchesVaultOrStore pins the detection-only contract:
-// for every accepted content_format, with a deny_list that forces a
-// finding, Analyze returns findings without a single vault or store call
-// and without advancing any tenant's token counter.
+// TestAnalyze_NeverTouchesVaultOrStore: for every content_format, even with a forcing deny_list,
+// Analyze makes no vault or store call and advances no token counter.
 func TestAnalyze_NeverTouchesVaultOrStore(t *testing.T) {
 	vault := &forbiddenVault{}
 	store := &forbiddenStore{}
@@ -120,8 +117,7 @@ func TestAnalyze_NeverTouchesVaultOrStore(t *testing.T) {
 	}
 }
 
-// TestAnalyze_MatchesIngestFindings: /v1/analyses must report exactly the
-// spans /v1/anonymizations tokenizes for the same input and options.
+// TestAnalyze_MatchesIngestFindings: /v1/analyses reports the spans /v1/anonymizations tokenizes.
 func TestAnalyze_MatchesIngestFindings(t *testing.T) {
 	docs := map[string]string{
 		"text":   "Elena Rossi, alice@example.com, IBAN DE89 3704 0044 0532 0130 00, Projekt STARFLEET",
@@ -202,8 +198,7 @@ func TestAnalyze_RejectsInvalidRequests(t *testing.T) {
 	}
 }
 
-// TestIngest_AllowListKeepsTermDenyListTokenizesTerm covers both lists on
-// the vault-backed path, including that a deny_list hit round-trips.
+// TestIngest_AllowListKeepsTermDenyListTokenizesTerm: both lists on the vault path; a deny hit round-trips.
 func TestIngest_AllowListKeepsTermDenyListTokenizesTerm(t *testing.T) {
 	svc := newListsTestService()
 	ctx := context.Background()
@@ -258,8 +253,7 @@ func TestSynthesize_AllowAndDenyLists(t *testing.T) {
 	}
 }
 
-// TestTermListLimits checks the documented caps on every entry point:
-// exactly at the limit is accepted, one over is rejected before analysis.
+// TestTermListLimits: exactly at the limit is accepted, one over is rejected before analysis.
 func TestTermListLimits(t *testing.T) {
 	atLimit := make([]string, MaxListEntries)
 	for i := range atLimit {
@@ -306,10 +300,8 @@ func TestTermListLimits(t *testing.T) {
 	}
 }
 
-// TestDenyList_ExactAfterCaseFoldShiftAndANSI: the analyzer's own deny
-// scan reports " STARFLEE" after "ẞ" (leaking the final "T") and misses a
-// term split by a nested ANSI escape. The request deny_list must cover the
-// exact term on every path.
+// TestDenyList_ExactAfterCaseFoldShiftAndANSI: the analyzer's own deny scan leaks the final "T" after
+// "ẞ" and misses a term split by nested ANSI; the request deny_list must cover the exact term.
 func TestDenyList_ExactAfterCaseFoldShiftAndANSI(t *testing.T) {
 	ctx := context.Background()
 	svc := newListsTestService()
@@ -379,10 +371,8 @@ func coveredBytes(fs []analyzer.RecognizerResult) map[int]bool {
 	return out
 }
 
-// TestDenyList_NeverShrinksCoverage is the regression for deny terms
-// evicting wider findings: the analyzer's RemoveConflicts drops a
-// lower-scored PERSON / URL / address span whole when a score-1.0 deny hit
-// sits inside it. Adding any deny term must only ever ADD coverage.
+// TestDenyList_NeverShrinksCoverage: a deny term inside a wider finding must not evict it
+// (RemoveConflicts would), so coverage only grows.
 func TestDenyList_NeverShrinksCoverage(t *testing.T) {
 	ctx := context.Background()
 	svc := newListsTestService()
@@ -424,9 +414,8 @@ func TestDenyList_NeverShrinksCoverage(t *testing.T) {
 	}
 }
 
-// TestIngest_DenyHitCapRollsBack: a request whose deny_list matches more
-// than content.MaxDenyListHits times fails, and the tokens its earlier JSON
-// leaves minted are rolled back.
+// TestIngest_DenyHitCapRollsBack: exceeding MaxDenyListHits fails the request and rolls back
+// tokens minted for earlier JSON leaves.
 func TestIngest_DenyHitCapRollsBack(t *testing.T) {
 	vault := newTestVault()
 	svc := NewService(anonde.DefaultAnalyzerEngine(), anonde.DefaultAnonymizerEngine(), vault, newTestStore(), allowAllPolicy{}, metrics.NewNoop())
@@ -443,10 +432,8 @@ func TestIngest_DenyHitCapRollsBack(t *testing.T) {
 	}
 }
 
-// TestAnalyze_ExactOffsets: every span Analyze returns slices the
-// SUBMITTED content exactly, through JSON escapes, surrogate pairs, ANSI
-// sequences, multibyte text and per-line splitting. A span covering an
-// escape covers the whole escape.
+// TestAnalyze_ExactOffsets: every span slices the submitted content exactly, through JSON escapes,
+// surrogate pairs, ANSI, multibyte text and line splits.
 func TestAnalyze_ExactOffsets(t *testing.T) {
 	svc := newListsTestService()
 	cases := []struct {
@@ -482,9 +469,8 @@ func TestAnalyze_ExactOffsets(t *testing.T) {
 	}
 }
 
-// TestMergeAnalysisCfg_ListsExtendDefaults: request lists add to the
-// boot-time lists, and never write into the shared defaults' backing
-// array (a data race and a cross-request leak of list entries).
+// TestMergeAnalysisCfg_ListsExtendDefaults: request lists extend the boot-time lists without
+// writing into their shared backing array (a race and cross-request leak).
 func TestMergeAnalysisCfg_ListsExtendDefaults(t *testing.T) {
 	baseAllow := make([]string, 1, 8)
 	baseAllow[0] = "server-allow"
@@ -512,9 +498,8 @@ func TestMergeAnalysisCfg_ListsExtendDefaults(t *testing.T) {
 	}
 }
 
-// TestPDFTextMode_AllowAndDenyLists drives the real text-mode redactor on
-// a generated PDF: the allow-listed e-mail is not counted, the deny-listed
-// term is.
+// TestPDFTextMode_AllowAndDenyLists: on a generated PDF the allow-listed e-mail is not counted,
+// the deny-listed term is.
 func TestPDFTextMode_AllowAndDenyLists(t *testing.T) {
 	pdf, err := content.RenderTextAsPDF("Projekt STARFLEET. Mail fixture@example.com or bob@example.com.")
 	if err != nil {
@@ -540,8 +525,7 @@ func TestPDFTextMode_AllowAndDenyLists(t *testing.T) {
 		t.Fatalf("EMAIL_ADDRESS count = %d, want 1: only bob@, fixture@ is allow-listed (stats %+v)", stats.ByType["EMAIL_ADDRESS"], stats.ByType)
 	}
 
-	// A deny term inside a wider finding must not evict it in text mode
-	// either: "example" sits inside both e-mails, which stay EMAIL_ADDRESS.
+	// "example" sits inside both e-mails, which must stay EMAIL_ADDRESS.
 	_, stats, err = red.Redact(context.Background(), pdf, RedactOptions{
 		Mode:       "text",
 		DisableNER: true,
@@ -555,8 +539,7 @@ func TestPDFTextMode_AllowAndDenyLists(t *testing.T) {
 	}
 }
 
-// TestRedactPDF_RejectsOversizeListsBeforeRedacting: the limit check runs
-// in the service, ahead of the (expensive) redactor.
+// TestRedactPDF_RejectsOversizeListsBeforeRedacting: the service checks limits before the redactor.
 func TestRedactPDF_RejectsOversizeListsBeforeRedacting(t *testing.T) {
 	svc := newListsTestService()
 	called := false
@@ -659,10 +642,7 @@ func TestListEntities_ReadsLiveRegistry(t *testing.T) {
 	}
 }
 
-// TestListEntities_DefaultEngineCoversEveryRegisteredType checks the real
-// pattern registry end to end: every type any registered recognizer
-// declares is listed, so a recognizer a later lane adds appears without
-// touching this code.
+// TestListEntities_DefaultEngineCoversEveryRegisteredType: every type a registered recognizer declares is listed.
 func TestListEntities_DefaultEngineCoversEveryRegisteredType(t *testing.T) {
 	eng := anonde.DefaultAnalyzerEngine()
 	svc := NewService(eng, nil, newTestVault(), newTestStore(), allowAllPolicy{}, metrics.NewNoop())
@@ -689,11 +669,8 @@ func TestListEntities_DefaultEngineCoversEveryRegisteredType(t *testing.T) {
 	}
 }
 
-// TestLines_CallbackErrorDoesNotFallBackToText: in logs and ndjson, an
-// error raised while analyzing a JSON line's values (here the deny-list
-// nesting limit) fails the request. Re-running that line as text would
-// leave the email hidden by the \u0040 escape in the output and drop the
-// token already minted for it.
+// TestLines_CallbackErrorDoesNotFallBackToText: in logs and ndjson a callback error on a JSON line
+// fails the request; re-running as text would leak the \u0040-hidden email and orphan its token.
 func TestLines_CallbackErrorDoesNotFallBackToText(t *testing.T) {
 	line := `{"e":"alice\u0040example.com","x":"` + strings.Repeat(`\u001b[`, 14) + "1m" + strings.Repeat("1m", 13) + `ok"}`
 	for _, format := range []string{"logs", "ndjson"} {
@@ -733,9 +710,7 @@ func TestLines_CallbackErrorDoesNotFallBackToText(t *testing.T) {
 	}
 }
 
-// TestAnalyze_SeesValuesShadowedByDuplicateKeys: JSON keeps the last
-// value of a duplicate key, but the earlier value is still in the
-// submitted bytes, so Analyze reports it with its exact span.
+// TestAnalyze_SeesValuesShadowedByDuplicateKeys: a value shadowed by a duplicate key is reported with its exact span.
 func TestAnalyze_SeesValuesShadowedByDuplicateKeys(t *testing.T) {
 	svc := newListsTestService()
 	cases := []struct {

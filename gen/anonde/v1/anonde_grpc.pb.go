@@ -94,32 +94,20 @@ type ServiceClient interface {
 	//
 	// REST: POST /v1/synthesize
 	SynthesizeContent(ctx context.Context, in *SynthesizeContentRequest, opts ...grpc.CallOption) (*SynthesizeContentResponse, error)
-	// AnalyzeContent runs detection only: it returns the PII findings for
-	// the submitted content and anonymizes nothing. It never reads or writes
-	// the vault or the anonymization store and never mints tokens, so it
-	// needs no tenant_id. The analyzer runs exactly as it does for
-	// CreateAnonymization (same segmenting, sanitising, deny_list merge and
-	// adjacent same-type merge), so both endpoints detect the same spans.
-	// One exception: in JSON, AnalyzeContent also reports string values that
-	// a later duplicate key shadows. CreateAnonymization drops those values
-	// from its output (JSON keeps the last one), but they are still in the
-	// submitted content. Object keys are not analyzed, as in
-	// CreateAnonymization.
+	// AnalyzeContent runs detection only and returns the findings without anonymizing. It never
+	// touches the vault or the store and mints no tokens, so it needs no tenant_id. It detects the
+	// same spans as CreateAnonymization, except that in JSON it also reports string values a later
+	// duplicate key shadows (they are still in the submitted content).
 	//
-	// Offsets are byte offsets into the submitted content and, unlike the
-	// general caveat on Finding, they are EXACT: they are mapped back
-	// through JSON string escapes, ANSI escape sequences, UTF-8 repair and
-	// the per-line split. A span that starts or ends inside an escape is
-	// widened to cover the whole escape, so slicing the submitted content
-	// by [start, end) always covers the detected text.
+	// Offsets are EXACT byte offsets into the submitted content, mapped back through JSON escapes,
+	// ANSI sequences, UTF-8 repair and the per-line split; a span inside an escape is widened to
+	// cover the whole escape.
 	//
 	// REST: POST /v1/analyses
 	AnalyzeContent(ctx context.Context, in *AnalyzeContentRequest, opts ...grpc.CallOption) (*AnalyzeContentResponse, error)
-	// ListEntities lists the entity types the running server can detect,
-	// with the recognizers that emit each one. It is read from the live
-	// recognizer registry on every call (never a hard-coded list), so it
-	// reflects the build (patterns-only vs NER) and any recognizer added
-	// or removed at runtime.
+	// ListEntities lists the entity types the running server can detect and the recognizers that
+	// emit each, read from the live recognizer registry on every call, so it reflects the build
+	// (patterns-only vs NER) and runtime changes.
 	//
 	// REST: GET /v1/entities?language={language}
 	ListEntities(ctx context.Context, in *ListEntitiesRequest, opts ...grpc.CallOption) (*ListEntitiesResponse, error)
@@ -335,32 +323,20 @@ type ServiceServer interface {
 	//
 	// REST: POST /v1/synthesize
 	SynthesizeContent(context.Context, *SynthesizeContentRequest) (*SynthesizeContentResponse, error)
-	// AnalyzeContent runs detection only: it returns the PII findings for
-	// the submitted content and anonymizes nothing. It never reads or writes
-	// the vault or the anonymization store and never mints tokens, so it
-	// needs no tenant_id. The analyzer runs exactly as it does for
-	// CreateAnonymization (same segmenting, sanitising, deny_list merge and
-	// adjacent same-type merge), so both endpoints detect the same spans.
-	// One exception: in JSON, AnalyzeContent also reports string values that
-	// a later duplicate key shadows. CreateAnonymization drops those values
-	// from its output (JSON keeps the last one), but they are still in the
-	// submitted content. Object keys are not analyzed, as in
-	// CreateAnonymization.
+	// AnalyzeContent runs detection only and returns the findings without anonymizing. It never
+	// touches the vault or the store and mints no tokens, so it needs no tenant_id. It detects the
+	// same spans as CreateAnonymization, except that in JSON it also reports string values a later
+	// duplicate key shadows (they are still in the submitted content).
 	//
-	// Offsets are byte offsets into the submitted content and, unlike the
-	// general caveat on Finding, they are EXACT: they are mapped back
-	// through JSON string escapes, ANSI escape sequences, UTF-8 repair and
-	// the per-line split. A span that starts or ends inside an escape is
-	// widened to cover the whole escape, so slicing the submitted content
-	// by [start, end) always covers the detected text.
+	// Offsets are EXACT byte offsets into the submitted content, mapped back through JSON escapes,
+	// ANSI sequences, UTF-8 repair and the per-line split; a span inside an escape is widened to
+	// cover the whole escape.
 	//
 	// REST: POST /v1/analyses
 	AnalyzeContent(context.Context, *AnalyzeContentRequest) (*AnalyzeContentResponse, error)
-	// ListEntities lists the entity types the running server can detect,
-	// with the recognizers that emit each one. It is read from the live
-	// recognizer registry on every call (never a hard-coded list), so it
-	// reflects the build (patterns-only vs NER) and any recognizer added
-	// or removed at runtime.
+	// ListEntities lists the entity types the running server can detect and the recognizers that
+	// emit each, read from the live recognizer registry on every call, so it reflects the build
+	// (patterns-only vs NER) and runtime changes.
 	//
 	// REST: GET /v1/entities?language={language}
 	ListEntities(context.Context, *ListEntitiesRequest) (*ListEntitiesResponse, error)
