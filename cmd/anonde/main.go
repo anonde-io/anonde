@@ -45,14 +45,10 @@ func main() {
 		downloadModelsAndExit(analyzerEngine)
 	}
 
-	// The entity types the built-in recognizers report, read before the
-	// recognizer config file can add any: the telemetry heartbeat names
-	// only these and counts every other type as CUSTOM.
+	// Read before the config file adds recognizers: the heartbeat names only these types.
 	builtinEntityTypes := supportedEntityTypes(analyzerEngine)
 
-	// Custom recognizers and disabled built-ins from the YAML file in
-	// ANONDE_RECOGNIZERS_CONFIG. Applied to the engine's registry, so it
-	// holds for every ANALYZER_BACKEND, and before anything serves.
+	// Applied to the engine's registry, so it holds for every ANALYZER_BACKEND.
 	customRecognizers := applyRecognizersConfigFromEnv(analyzerEngine)
 
 	// Zero-width / full-width text normalization, on unless
@@ -234,13 +230,10 @@ func main() {
 	}
 }
 
-// applyRecognizersConfigFromEnv applies the recognizer config file named
-// by ANONDE_RECOGNIZERS_CONFIG to engine's registry and returns the names
-// of the custom recognizers it added. Unset or empty is a no-op. Any
-// problem (unreadable file, unknown key, invalid regex, out-of-range
-// score, unknown or NER name under disable, a name clash) exits the
-// process with every problem listed by file:line: a config the server
-// cannot honour must never boot as if it applied.
+// applyRecognizersConfigFromEnv applies the file named by
+// ANONDE_RECOGNIZERS_CONFIG and returns the custom recognizer names. Unset
+// is a no-op. Any problem exits with every issue listed: a config the
+// server cannot honour must never boot as if it applied.
 func applyRecognizersConfigFromEnv(engine *analyzer.AnalyzerEngine) map[string]bool {
 	path := strings.TrimSpace(os.Getenv(config.RecognizersConfigEnv))
 	if path == "" {
@@ -256,11 +249,9 @@ func applyRecognizersConfigFromEnv(engine *analyzer.AnalyzerEngine) map[string]b
 	return custom
 }
 
-// applyRecognizersConfig loads the file at path, applies it to engine's
-// registry and returns the custom recognizer names plus the boot log
-// lines: what changed, then warnings for custom scores the default
-// request threshold drops. Never logs regexes or deny-list terms, which
-// may themselves be PII.
+// applyRecognizersConfig applies the file at path and returns the custom
+// recognizer names plus boot log lines. It never logs regexes or deny-list
+// terms, which may be PII.
 func applyRecognizersConfig(engine *analyzer.AnalyzerEngine, path string) (map[string]bool, []string, error) {
 	cfg, err := config.LoadRecognizers(path)
 	if err != nil {
@@ -283,8 +274,7 @@ func applyRecognizersConfig(engine *analyzer.AnalyzerEngine, path string) (map[s
 	return custom, lines, nil
 }
 
-// quotedList renders names as ["a", "b c"], unambiguous when a name
-// contains spaces.
+// quotedList renders names as ["a", "b c"].
 func quotedList(names []string) string {
 	q := make([]string, len(names))
 	for i, n := range names {
@@ -303,9 +293,8 @@ func newService(engine *analyzer.AnalyzerEngine, vault core.Vault, anonStore cor
 }
 
 // gaugesConfig adapts the vault, store and registry to the scrape-time
-// gauges, keeping the metrics package free of internal/core and
-// internal/store dependencies (and vice versa). custom is the set of
-// recognizers the recognizer config file added.
+// gauges, keeping metrics free of core and store imports. custom is the
+// set of recognizers the config file added.
 func gaugesConfig(vault core.Vault, anonStore core.Store, engine *analyzer.AnalyzerEngine, custom map[string]bool, backend string) metrics.GaugesConfig {
 	return metrics.GaugesConfig{
 		Vault: func() metrics.Stats {
@@ -327,27 +316,21 @@ func gaugesConfig(vault core.Vault, anonStore core.Store, engine *analyzer.Analy
 	}
 }
 
-// teeTelemetry limits the heartbeat to builtins, the entity types of the
-// built-in recognizers (any other name is counted as CUSTOM), and tees
-// recorder observations into the collector through wrapTelemetry.
+// teeTelemetry limits the heartbeat to the built-in entity types (others
+// count as CUSTOM) and tees observations through wrapTelemetry.
 func teeTelemetry(local metrics.Recorder, c *telemetry.Collector, builtins []string, custom map[string]bool) metrics.Recorder {
 	c.KnownEntityTypes(builtins)
 	return wrapTelemetry(local, c, custom)
 }
 
-// wrapTelemetry tees recorder observations into the telemetry collector.
-// Findings from the custom recognizers of the recognizer config file are
-// counted under metrics.CustomEntityType ("CUSTOM") in the heartbeat: the
-// operator's own type names (EMPLOYEE_ID, ACME_PROJECT_...) never leave
-// the host. The local recorder (Prometheus /metrics, or no-op) still sees
-// the real type and recognizer names. Without custom recognizers this is
-// exactly telemetry.WrapRecorder.
+// wrapTelemetry tees observations into the telemetry collector. Custom
+// findings are counted as metrics.CustomEntityType so the operator's own
+// type names never leave the host; the local recorder keeps the real names.
 func wrapTelemetry(local metrics.Recorder, c *telemetry.Collector, custom map[string]bool) metrics.Recorder {
 	return telemetry.WrapRecorderCustom(local, c, custom)
 }
 
-// supportedEntityTypes lists, sorted and once each, every entity type a
-// recognizer in engine's registry declares.
+// supportedEntityTypes lists every entity type the registry declares, sorted and deduplicated.
 func supportedEntityTypes(engine *analyzer.AnalyzerEngine) []string {
 	set := map[string]bool{}
 	for _, r := range engine.Registry.All() {

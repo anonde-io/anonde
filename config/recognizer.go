@@ -8,18 +8,14 @@ import (
 	"github.com/anonde-io/anonde/analyzer/recognizers"
 )
 
-// fileRecognizer is a custom recognizer defined in a recognizer config
-// file: regex patterns and/or a deny list, emitting one entity type.
+// fileRecognizer is a custom recognizer from a recognizer config file.
 type fileRecognizer struct {
 	name      string
 	entity    string
 	languages []string
 	patterns  []filePattern
 	context   []string
-	// deny matches the deny-list terms with the rules of
-	// recognizers.NewDenyListRecognizer: case-insensitive, whole word on
-	// a side where the term starts or ends with an ASCII word character.
-	// Nil without a deny_list.
+	// deny follows recognizers.NewDenyListRecognizer's matching rules; nil without a deny_list.
 	deny      *recognizers.DenyListRecognizer
 	denyScore float64
 }
@@ -43,9 +39,8 @@ func (r *fileRecognizer) SupportedLanguages() []string {
 	return append([]string(nil), r.languages...)
 }
 
-// ContextKeywords implements analyzer.ContextProvider. The engine merges
-// keywords per entity type, so these words also boost other recognizers'
-// findings of the same entity type, as built-in context words do.
+// ContextKeywords implements analyzer.ContextProvider. Keywords merge per
+// entity type, so they also boost other recognizers' findings of that type.
 func (r *fileRecognizer) ContextKeywords() map[string][]string {
 	if len(r.context) == 0 {
 		return nil
@@ -53,10 +48,8 @@ func (r *fileRecognizer) ContextKeywords() map[string][]string {
 	return map[string][]string{r.entity: append([]string(nil), r.context...)}
 }
 
-// Analyze reports every pattern match and deny-list hit. Zero-length
-// matches are skipped: a regex like \b can match nothing at a position,
-// and a zero-length finding would anonymize nothing while looking like a
-// detection.
+// Analyze reports every pattern match and deny-list hit. Zero-length matches
+// (e.g. a lone \b) are skipped: they would anonymize nothing.
 func (r *fileRecognizer) Analyze(ctx context.Context, text string, _ []string, _ string) ([]analyzer.RecognizerResult, error) {
 	var out []analyzer.RecognizerResult
 	for _, p := range r.patterns {
@@ -97,8 +90,7 @@ func (r *fileRecognizer) Analyze(ctx context.Context, text string, _ []string, _
 	return out, nil
 }
 
-// namedOnly is a recognizer that has only a name. modelBackedName uses it
-// to ask the analyzer how it would classify a name.
+// namedOnly lets modelBacked ask the analyzer how it classifies a bare name.
 type namedOnly string
 
 func (n namedOnly) Name() string                 { return string(n) }

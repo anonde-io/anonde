@@ -57,8 +57,7 @@ func writeConfig(t *testing.T, content string) string {
 	return path
 }
 
-// anonymize composes the HTTP surface the way main() does and returns the
-// response of one POST /v1/anonymizations.
+// anonymize composes the HTTP surface like main() and POSTs /v1/anonymizations.
 func anonymize(t *testing.T, engine *analyzer.AnalyzerEngine, content string) map[string]any {
 	t.Helper()
 	svc := core.NewService(engine, anonde.DefaultAnonymizerEngine(),
@@ -83,9 +82,7 @@ func anonymize(t *testing.T, engine *analyzer.AnalyzerEngine, content string) ma
 	return out
 }
 
-// TestRecognizersConfig_Boot runs the boot step main() runs, then the
-// native REST API: the custom recognizer's entity is tokenized and the
-// disabled built-in's entity is not.
+// TestRecognizersConfig_Boot: the custom entity is tokenized, the disabled built-in's is not.
 func TestRecognizersConfig_Boot(t *testing.T) {
 	const text = "Badge EMP-123456 belongs to alice@example.com."
 
@@ -117,9 +114,7 @@ func TestRecognizersConfig_UnsetIsNoop(t *testing.T) {
 	}
 }
 
-// TestRecognizersConfig_LogLines: the boot log says what was applied and
-// warns about a score the default threshold drops, and never prints a
-// regex or deny-list term.
+// TestRecognizersConfig_LogLines: the boot log warns about a dropped score and never prints a regex or term.
 func TestRecognizersConfig_LogLines(t *testing.T) {
 	path := writeConfig(t, bootConfig)
 	custom, lines, err := applyRecognizersConfig(anonde.DefaultAnalyzerEngine(), path)
@@ -146,9 +141,7 @@ func TestRecognizersConfig_LogLines(t *testing.T) {
 	}
 }
 
-// TestRecognizersConfig_InvalidExits: an invalid file stops the process
-// with a non-zero status and file:line positions on stderr. Runs the boot
-// step in a child process, since it calls log.Fatalf.
+// TestRecognizersConfig_InvalidExits: an invalid file exits non-zero with file:line on stderr (child process, log.Fatalf).
 func TestRecognizersConfig_InvalidExits(t *testing.T) {
 	if os.Getenv("ANONDE_TEST_BOOT_CHILD") == "1" {
 		applyRecognizersConfigFromEnv(anonde.DefaultAnalyzerEngine())
@@ -196,9 +189,7 @@ func TestRecognizersConfig_InvalidExits(t *testing.T) {
 	}
 }
 
-// TestWrapTelemetry_CustomTypesStayLocal: the anonymous heartbeat counts a
-// custom recognizer's findings as CUSTOM, so an operator's own type and
-// recognizer names never leave the host; local Prometheus keeps them.
+// TestWrapTelemetry_CustomTypesStayLocal: the heartbeat sees CUSTOM; local Prometheus keeps the real names.
 func TestWrapTelemetry_CustomTypesStayLocal(t *testing.T) {
 	collector := telemetry.NewCollector()
 	reg := prometheus.NewRegistry()
@@ -270,8 +261,7 @@ func TestWrapTelemetry_CustomTypesStayLocal(t *testing.T) {
 	}
 }
 
-// TestWrapTelemetry_NoCustomIsUnchanged: without a config file the
-// recorder is the plain telemetry tee.
+// TestWrapTelemetry_NoCustomIsUnchanged: without custom recognizers it is the plain tee.
 func TestWrapTelemetry_NoCustomIsUnchanged(t *testing.T) {
 	collector := telemetry.NewCollector()
 	local := metrics.NewNoop()
@@ -282,8 +272,7 @@ func TestWrapTelemetry_NoCustomIsUnchanged(t *testing.T) {
 	}
 }
 
-// TestRecognizersConfig_BootWiresTelemetry: the names main() passes to
-// wrapTelemetry are the custom recognizer names from the file.
+// TestRecognizersConfig_BootWiresTelemetry: main() passes the custom names to wrapTelemetry.
 func TestRecognizersConfig_BootWiresTelemetry(t *testing.T) {
 	t.Setenv(config.RecognizersConfigEnv, writeConfig(t, bootConfig))
 	custom := applyRecognizersConfigFromEnv(anonde.DefaultAnalyzerEngine())

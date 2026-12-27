@@ -14,13 +14,10 @@ import (
 
 // Issue is one problem found in a recognizer config file.
 type Issue struct {
-	// Line and Column are 1-based positions in the file. Zero when the
-	// position is unknown (Column is often zero: the YAML decoder reports
-	// lines only for type errors).
+	// Line and Column are 1-based; zero when unknown.
 	Line   int
 	Column int
 	// Path locates the offending value, e.g. "recognizers[0].patterns[1].regex".
-	// Empty for file-level problems.
 	Path    string
 	Message string
 }
@@ -44,16 +41,13 @@ func (i Issue) String() string {
 	return b.String()
 }
 
-// Error is returned when a recognizer config file is invalid. It lists
-// every issue found, so an operator can fix them in one pass.
+// Error is returned for an invalid recognizer config file; it lists every issue.
 type Error struct {
-	// Source is the file path (or the name passed to ParseRecognizers).
 	Source string
 	Issues []Issue
 }
 
-// Error renders a summary line followed by one "source:line:col: ..."
-// line per issue, the format editors and CI annotations understand.
+// Error renders one "source:line:col: ..." line per issue, as editors and CI expect.
 func (e *Error) Error() string {
 	var b strings.Builder
 	noun := "problems"
@@ -74,7 +68,6 @@ func (e *Error) Error() string {
 	return b.String()
 }
 
-// issues collects problems while a file is validated.
 type issues []Issue
 
 func (is *issues) add(n *yaml.Node, path, format string, args ...any) {
@@ -91,7 +84,7 @@ func (is issues) err(source string) error {
 	}
 	sorted := make([]Issue, len(is))
 	copy(sorted, is)
-	// By position; issues without one (file-level notes) go last.
+	// By position; file-level notes go last.
 	sort.SliceStable(sorted, func(a, b int) bool {
 		la, lb := sorted[a].Line, sorted[b].Line
 		if (la == 0) != (lb == 0) {
@@ -106,16 +99,14 @@ func (is issues) err(source string) error {
 }
 
 var (
-	// (?s): a quoted YAML value may span lines, and the rewrite below
-	// must still apply so the value is not echoed.
+	// (?s): a quoted value may span lines and must still be rewritten, not echoed.
 	yamlLineRE     = regexp.MustCompile(`(?s)^(?:yaml: )?line (\d+): (.*)$`)
 	unknownFieldRE = regexp.MustCompile(`^field (.+) not found in type config\.(\w+)$`)
 	unmarshalRE    = regexp.MustCompile("(?s)^cannot unmarshal (!!\\w+)(?: `.*`)? into (\\S+)$")
 	unknownAliasRE = regexp.MustCompile(`(?s)^unknown anchor .* referenced$`)
 )
 
-// yamlKindWords names YAML node tags. Type errors are rendered with these
-// instead of the offending value, which may be a deny-list term (PII).
+// yamlKindWords names YAML tags so type errors never echo the value (it may be PII).
 var yamlKindWords = map[string]string{
 	"!!str":   "a string",
 	"!!int":   "an integer",
@@ -126,7 +117,6 @@ var yamlKindWords = map[string]string{
 	"!!map":   "a mapping",
 }
 
-// goTypeWords names the decode targets in words an operator can act on.
 var goTypeWords = map[string]string{
 	"[]config.recognizerSpec": "a list of recognizers",
 	"[]config.patternSpec":    "a list of patterns",
@@ -140,8 +130,7 @@ var goTypeWords = map[string]string{
 	"string":                  "a string",
 }
 
-// specKeys lists the YAML keys each spec type accepts, read from the
-// struct tags so the error message can never drift from the decoder.
+// specKeys is read from the struct tags so error messages track the decoder.
 var specKeys = map[string][]string{
 	"fileSpec":       yamlKeys(reflect.TypeOf(fileSpec{})),
 	"recognizerSpec": yamlKeys(reflect.TypeOf(recognizerSpec{})),
@@ -154,8 +143,7 @@ var specContext = map[string]string{
 	"patternSpec":    "in a pattern",
 }
 
-// presidioKeyHints explains keys that a Presidio recognizer file may carry
-// but version 1 of this schema does not honour, keyed by spec type.
+// presidioKeyHints explains Presidio keys that schema version 1 does not honour.
 var presidioKeyHints = map[string]map[string]string{
 	"fileSpec": {
 		"supported_languages":    "languages are set per recognizer (supported_language), not for the whole file",
@@ -187,8 +175,7 @@ func yamlKeys(t reflect.Type) []string {
 	return keys
 }
 
-// decodeIssues turns a yaml.v3 decode error into Issues, rewriting Go type
-// names into words an operator can act on.
+// decodeIssues rewrites a yaml.v3 decode error into operator-readable Issues.
 func decodeIssues(err error) issues {
 	var msgs []string
 	var te *yaml.TypeError
@@ -223,8 +210,7 @@ func decodeIssues(err error) issues {
 			}
 			is.Message = fmt.Sprintf("got %s, want %s", got, want)
 		} else if unknownAliasRE.MatchString(is.Message) {
-			// Do not echo the alias name: it is usually a value that
-			// starts with *, e.g. a deny-list term.
+			// Never echo the alias name: it may be a deny-list term.
 			is.Message = "a value starts with * and YAML reads it as an alias; quote values that start with *, e.g. \"*\""
 		} else if strings.Contains(is.Message, "did not find expected alphabetic or numeric character") {
 			is.Message += " (a bare * starts a YAML alias; write \"*\" with quotes)"
