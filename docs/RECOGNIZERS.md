@@ -8,7 +8,7 @@ Score is each pattern's confidence band; recognizers that validate via checksums
 
 | Region | Recognizers |
 |---|---|
-| Generic / international | `EmailRecognizer` · `PhoneRecognizer` · `CreditCardRecognizer` (Luhn) · `IBANRecognizer` (MOD-97) · `IPAddressRecognizer` · `MACAddressRecognizer` · `URLRecognizer` · `CryptoRecognizer` (Bitcoin/Ethereum) · `DateTimeRecognizer` |
+| Generic / international | `EmailRecognizer` · `PhoneRecognizer` · `CreditCardRecognizer` (Luhn) · `IBANRecognizer` (MOD-97) · `IPAddressRecognizer` · `MACAddressRecognizer` · `URLRecognizer` · `CryptoRecognizer` (Bitcoin/Ethereum/Nano) · `DateTimeRecognizer` |
 | English / US | `USSocialSecurityRecognizer` · `USPassportRecognizer` · `USBankRecognizer` · `USDriverLicenseRecognizer` · `USITINRecognizer` · `MedicalLicenseRecognizer` · `USNPIRecognizer` (NPI, Luhn + context-gated) · `USDEARecognizer` (DEA, checksum) · `USMBIRecognizer` (Medicare MBI) · `ENAnomalyRecognizer` (clinical-context PERSON) · `ENOrganizationRecognizer` |
 | United Kingdom | `UKNHSRecognizer` · `UKNINORecognizer` |
 | Italy | `ITFiscalCodeRecognizer` · `ITDriverLicenseRecognizer` · `ITVATCodeRecognizer` · `ITPassportRecognizer` · `ITIdentityCardRecognizer` |

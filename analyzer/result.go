@@ -264,6 +264,15 @@ func shouldReplace(kept, candidate RecognizerResult) bool {
 		return true
 	}
 
+	// A wallet address must not evict the URL or SECRET around it, or the
+	// rest of that span leaks.
+	if isCryptoInside(candidate, kept) {
+		return false
+	}
+	if isCryptoInside(kept, candidate) {
+		return true
+	}
+
 	// Both findings target the same entity type AND it's a type where
 	// we prefer NER; NER wins over pattern, otherwise score decides.
 	//
@@ -290,6 +299,14 @@ func shouldReplace(kept, candidate RecognizerResult) bool {
 		// same class on both sides; fall through to score.
 	}
 	return candidate.Score > kept.Score
+}
+
+// isCryptoInside reports whether inner is a CRYPTO span strictly inside a
+// URL or SECRET span.
+func isCryptoInside(inner, outer RecognizerResult) bool {
+	return inner.EntityType == "CRYPTO" &&
+		(outer.EntityType == "URL" || outer.EntityType == "SECRET") &&
+		inner.ContainedIn(outer) && spanLen(outer) > spanLen(inner)
 }
 
 func spanLen(r RecognizerResult) int { return r.End - r.Start }
