@@ -1,17 +1,11 @@
 // Package presidiocompat serves a REST surface compatible with Presidio's
-// analyzer and anonymizer services, so a tool that already talks to
-// Presidio over REST can point its base URL at anonde instead.
+// analyzer and anonymizer services.
 //
-// internal/api mounts the handler from New under /presidio/ with the
-// prefix stripped, so the handler routes on /analyze, /anonymize, and so
-// on. The mount shares the /v1/ request-body cap, and cmd/anonde wraps
-// it in the same concurrency budget as every other route.
-//
-// The surface is stateless: it never writes to the vault or the store
-// and never mints tokens (a test pins the package imports).
-//
-// Wire offsets are Unicode code points, as Presidio's (offsets.go).
-// Differences from Presidio: docs/PRESIDIO_COMPAT.md.
+// internal/api mounts New under /presidio/ with the prefix stripped, under
+// the /v1/ body cap and the shared concurrency budget. The surface is
+// stateless: it never writes to the vault or store and never mints tokens.
+// Wire offsets are code points (offsets.go); differences from Presidio:
+// docs/PRESIDIO_COMPAT.md.
 package presidiocompat
 
 import (

@@ -241,13 +241,9 @@ func adHocRecognizerName(i int) string {
 // analyzeText runs the engine and the ad-hoc recognizers on one text and
 // returns Presidio-shaped results in code-point offsets.
 //
-// The engine applies the allow list, the score threshold and conflict
-// resolution in that order, so dropping a finding never takes text it had
-// displaced. The entity filter and a regex allow list can only run after the
-// engine; when either drops an engine finding, that finding may have won a
-// conflict, so the engine is asked again for its unresolved findings and
-// every one passing the filters is kept. Ad-hoc findings pass their own
-// threshold and allow list, then everything merges (mergeFindings).
+// The entity filter and a regex allow list can only run after the engine, and
+// a finding they drop may have won a conflict, so the engine is asked again
+// for its unresolved findings.
 func (s *server) analyzeText(ctx context.Context, text string, p *analyzePlan, span metrics.RequestSpan, budget *matchBudget, found *int) ([]resultJSON, error) {
 	cfg := analyzer.AnalysisConfig{
 		Language:        p.language,
