@@ -14,6 +14,7 @@ import (
 	"math"
 	"os"
 	"regexp"
+	"regexp/syntax"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -467,9 +468,9 @@ func buildPattern(is *issues, node *yaml.Node, path string, ps patternSpec) (fil
 	if ps.Regex == "" {
 		is.add(node, path+".regex", "missing")
 	} else if _, err := regexp.Compile(ps.Regex); err != nil {
-		is.add(at("regex"), path+".regex", "invalid regex: %v%s", err, re2Hint(ps.Regex))
+		is.add(at("regex"), path+".regex", "invalid regex: %s%s", regexError(err), re2Hint(ps.Regex))
 	} else if compiled, err := regexp.Compile(regexFlags + ps.Regex); err != nil {
-		is.add(at("regex"), path+".regex", "invalid regex with the default flags %s: %v", regexFlags, err)
+		is.add(at("regex"), path+".regex", "invalid regex with the default flags %s: %s", regexFlags, regexError(err))
 	} else if compiled.MatchString("") {
 		is.add(at("regex"), path+".regex", "matches the empty string, so it would report zero-length findings; "+
 			"make at least one character required")
@@ -492,6 +493,16 @@ func validScore(s float64) bool { return !math.IsNaN(s) && s > 0 && s <= 1 }
 
 // re2Hint points Presidio users at the RE2 features Python's regex
 // module has and Go's does not.
+// regexError describes a regexp error without the expression it quotes,
+// which may be PII.
+func regexError(err error) string {
+	var se *syntax.Error
+	if errors.As(err, &se) {
+		return string(se.Code)
+	}
+	return "it does not compile"
+}
+
 func re2Hint(re string) string {
 	for _, tok := range []string{"(?<=", "(?<!", "(?=", "(?!"} {
 		if strings.Contains(re, tok) {

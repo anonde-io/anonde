@@ -306,7 +306,7 @@ Every problem is reported at once, with its file, line and column:
 ```text
 ANONDE_RECOGNIZERS_CONFIG: recognizer config bad.yaml is invalid (3 problems):
 	bad.yaml:4:23: recognizers[0].supported_entity: "employee_id" is not a valid entity type: use upper-case letters, digits and underscores, starting with a letter (at most 64 characters), e.g. EMPLOYEE_ID
-	bad.yaml:8:16: recognizers[0].patterns[0].regex: invalid regex: error parsing regexp: invalid named capture: `(?<=badge )EMP-\d{6}` (Go's RE2 syntax has no lookahead or lookbehind; match the surrounding text or use \b instead)
+	bad.yaml:8:16: recognizers[0].patterns[0].regex: invalid regex: invalid named capture (Go's RE2 syntax has no lookahead or lookbehind; match the surrounding text or use \b instead)
 	bad.yaml:9:16: recognizers[0].patterns[0].score: 90 is out of range; a score must be greater than 0 and at most 1
 ```
 
@@ -314,7 +314,7 @@ Checks against the running server's recognizers (the `disable` names and
 name clashes) run after the file itself is valid, so a second boot can
 report those.
 
-The boot log and errors never print deny-list terms.
+The boot log and errors never print deny-list terms or regexes.
 
 ## Differences from Presidio's recognizer YAML
 
