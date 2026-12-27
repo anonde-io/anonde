@@ -8,36 +8,13 @@ import (
 	"unicode/utf8"
 )
 
-// Text normalization: zero-width and full-width characters.
+// Text normalization: Analyze runs recognizers on a copy with zero-width
+// characters removed and full-width forms folded to ASCII, then maps findings
+// back to the caller's bytes. Deliberately narrow (no NFKC) so it is safe for
+// any language. U+200C/U+200D are removed only between ASCII neighbours.
 //
-// Identifiers typed full-width ("４０００…", "jane＠example.com") or split by
-// invisible characters match no recognizer. Analyze therefore runs recognizers
-// on a normalized copy and maps findings back to the caller's bytes. The
-// transform is deliberately narrow (no NFKC, which would rewrite "①", "²" or
-// half-width katakana), so it is safe for any language:
-//
-//   - Removed: U+00AD, U+200B, U+2060, U+2061..U+2064, U+FEFF.
-//   - Always folded to ASCII: full-width digits and letters.
-//   - Other full-width ASCII forms (＠ ． － …): folded when the nearest visible
-//     character on each side is a letter or digit. Punctuation in running text
-//     ("，" after a Han character) is kept.
-//   - Lead symbols ＋ （ ） － ． ／ ＃ ＠ ＿ ：: also folded before a letter or
-//     digit, whatever precedes, so "电话：＋４４ ２０" and "（０３０）" reach the
-//     phone patterns. Only the last symbol of a run can qualify.
-//   - A closing ）: also folded after a letter or digit. Only the first symbol
-//     of a run can qualify.
-//   - U+200C and U+200D: removed only between ASCII neighbours after folding;
-//     Persian, Urdu, Indic scripts and emoji sequences need them.
-//
-// "Visible" means not removed and not a joiner, so stacked invisibles cannot
-// shield each other.
-//
-// Mirrors Presidio's FullWidthAndInvisibleCharsNormalizer, with two deliberate
-// deviations: Presidio keeps U+200C / U+200D everywhere (missing a card joined
-// by U+200D), and folds symbols only between letters or digits (missing a
-// phone led by "＋" or written "（０３０） …"). Folding more only changes which
-// spans are found; the shadow pass in Analyze keeps what the original text
-// yields.
+// Presidio deviations: it keeps U+200C/U+200D everywhere, and folds symbols
+// only between letters or digits (missing "＋" leads and "（０３０）").
 
 // normRun maps normalized bytes [norm, norm+n) to source bytes
 // [src, src+n*width): width 1 for copied bytes, 3 for folded full-width
