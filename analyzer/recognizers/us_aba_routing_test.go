@@ -2,13 +2,8 @@ package recognizers
 
 import "testing"
 
-// Routing numbers below are generated: a random 8-digit stem in the named
-// prefix range plus the 3-7-1 check digit. None was taken from a bank list.
-//
-//	019174008 (01) 112975502 (11) 224736888 (22) 311398498 (31)
-//	631651569 (63) 804713412 (80) — all also fail the AU TFN checksum, so no
-//	engine test depends on an exact 1.0 tie with AUTFNRecognizer.
-//	130935731 (13) 458980536 (45) — checksum-valid, unassigned prefix.
+// Generated routing numbers (random stem plus 3-7-1 check digit); the 01..80 set also fails
+// the AU TFN checksum, 130935731 and 458980536 have an unassigned prefix.
 func TestUKUSABAValid(t *testing.T) {
 	for _, s := range []string{
 		"019174008", "112975502", "224736888", "311398498", "631651569", "804713412",
