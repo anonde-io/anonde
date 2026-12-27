@@ -9,29 +9,21 @@ import (
 	"unicode"
 )
 
-// Case-insensitive matching the way Python's `regex` module does it.
+// Case-insensitive matching as Python's `regex` module does it: under
+// IGNORECASE a character matches a literal or set when one of its cases is
+// in it (a negated set: when none is). Cases are the simple case-folding
+// orbit (unicode.SimpleFold) except pyFoldExceptions: the Turkish i letters
+// (not an equivalence, so RE2 folding cannot express it) and two Greek
+// letters and a ligature Python pairs with their compatibility twins. Under
+// the ASCII flag only ASCII letters have a second case.
 //
-// Under IGNORECASE the `regex` module matches a character x against a
-// literal or a set S when one of x's cases is in S, and against a negated
-// set when none is. The cases of a character are, for nearly every code
-// point, its simple case-folding orbit, the same orbit Go's
-// unicode.SimpleFold walks. pyFoldExceptions lists where they differ:
-// the Turkish i letters (i~I~İ and I~i~ı, which is not an equivalence, so
-// RE2's own folding cannot express it), and two Greek letters and a
-// ligature Python pairs with their compatibility twins. Under the ASCII
-// flag only the ASCII letters have a second case.
-//
-// Code points newer than Go's Unicode tables (the `regex` module is on a
-// later Unicode version) are left out on both sides, as they are for \w:
-// they are characters without case here, and not word characters.
-//
-// RE2's folding is never used: the translator spells every literal and
-// set out as an explicit, case-sensitive class (see
-// TestPyAllCases_MatchPython for the check against the `regex` module).
+// Code points newer than Go's Unicode tables are left out on both sides, as
+// for \w. RE2's folding is never used: the translator spells every literal
+// and set as an explicit case-sensitive class (TestPyAllCases_MatchPython
+// checks this against `regex`).
 
-// pyFoldExceptions maps a code point to its cases (itself included) where
-// the `regex` module (2026.12.19) disagrees with Go's SimpleFold orbit,
-// among the code points Go's tables know. Generated from
+// pyFoldExceptions maps a code point to its cases where `regex` (2026.12.19)
+// differs from Go's SimpleFold orbit. Generated from
 // regex._regex.get_all_cases.
 var pyFoldExceptions = map[rune][]rune{
 	0x0049: {0x0049, 0x0069, 0x0131},
@@ -46,8 +38,8 @@ var pyFoldExceptions = map[rune][]rune{
 	0xFB06: {0xFB05, 0xFB06},
 }
 
-// foldCaseLimit bounds the scan for cased code points: Go's tables have
-// none above it (checked by TestPyAllCases_MatchPython).
+// foldCaseLimit bounds the scan for cased code points; Go's tables have none
+// above it.
 const foldCaseLimit = 0x20000
 
 var (
@@ -55,7 +47,6 @@ var (
 	pyFoldRunes []rune // every code point with a second case, sorted
 )
 
-// pyAllCases returns the cases of r, r included, as Python matches them.
 func pyAllCases(r rune, ascii bool) []rune {
 	if ascii {
 		switch {
@@ -95,9 +86,7 @@ func foldRunes() []rune {
 }
 
 // foldClosure returns, as sorted disjoint [lo, hi] pairs, every code point
-// one of whose cases is in the class cls (pairs as regexp/syntax keeps
-// them). Cases are symmetric, so that is cls plus the cases of its
-// members.
+// with a case in cls (cls plus the cases of its members).
 func foldClosure(cls []rune, ascii bool) []rune {
 	ps := pairsOf(cls)
 	in := func(r rune) bool {
@@ -136,7 +125,6 @@ func foldClosure(cls []rune, ascii bool) []rune {
 	return normalizePairs(out)
 }
 
-// pairsOf views a flat [lo, hi, lo, hi, …] slice as pairs.
 func pairsOf(cls []rune) [][2]rune {
 	out := make([][2]rune, len(cls)/2)
 	for i := range out {
@@ -145,8 +133,6 @@ func pairsOf(cls []rune) [][2]rune {
 	return out
 }
 
-// normalizePairs sorts flat range pairs and merges the ones that overlap
-// or touch.
 func normalizePairs(cls []rune) []rune {
 	ps := pairsOf(cls)
 	slices.SortFunc(ps, func(a, b [2]rune) int { return int(a[0] - b[0]) })
@@ -163,7 +149,6 @@ func normalizePairs(cls []rune) []rune {
 	return out
 }
 
-// complementPairs returns the code points (surrogates aside) outside cls.
 func complementPairs(cls []rune) []rune {
 	var out []rune
 	next := rune(0)
@@ -179,7 +164,6 @@ func complementPairs(cls []rune) []rune {
 	return out
 }
 
-// classSyntax spells flat range pairs as an RE2 class.
 func classSyntax(cls []rune) string {
 	if len(cls) == 0 {
 		return `[^\x{0}-\x{10FFFF}]` // matches nothing
@@ -187,7 +171,6 @@ func classSyntax(cls []rune) string {
 	return "[" + pairsSyntax(cls) + "]"
 }
 
-// pairsSyntax spells flat range pairs as the body of an RE2 class.
 func pairsSyntax(cls []rune) string {
 	var b strings.Builder
 	for i := 0; i < len(cls); i += 2 {
@@ -196,8 +179,8 @@ func pairsSyntax(cls []rune) string {
 	return b.String()
 }
 
-// foldLiteral spells a literal character the way it matches under
-// IGNORECASE: itself if it has one case, else the class of its cases.
+// foldLiteral spells a literal as itself if it has one case, else as the
+// class of its cases.
 func foldLiteral(r rune, ascii bool) string {
 	cs := pyAllCases(r, ascii)
 	if len(cs) == 1 {

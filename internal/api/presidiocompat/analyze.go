@@ -19,9 +19,8 @@ import (
 	"github.com/anonde-io/anonde/internal/metrics"
 )
 
-// analyzeRequest is Presidio's AnalyzeRequest. Unknown keys are ignored,
-// as Presidio's server ignores them (its own API example sends "trace",
-// which no Presidio version reads).
+// analyzeRequest is Presidio's AnalyzeRequest. Unknown keys are ignored, as
+// Presidio's server does (its own API example sends "trace").
 type analyzeRequest struct {
 	Text                  json.RawMessage   `json:"text"`
 	Language              *string           `json:"language"`
@@ -36,10 +35,9 @@ type analyzeRequest struct {
 	RegexFlags            *int              `json:"regex_flags"`
 }
 
-// resultJSON is one analyzer result. Keys are in alphabetical order, as
-// Presidio's server serialises them (json.dumps with sort_keys).
-// recognition_metadata is an anonde addition: Presidio's server strips it
-// from REST responses.
+// resultJSON is one analyzer result, keys alphabetical as Presidio serialises
+// them. recognition_metadata is an anonde addition that Presidio's server
+// strips from REST responses.
 type resultJSON struct {
 	AnalysisExplanation *explanationJSON  `json:"analysis_explanation"`
 	End                 int               `json:"end"`
@@ -49,9 +47,8 @@ type resultJSON struct {
 	Start               int               `json:"start"`
 }
 
-// explanationJSON is Presidio's AnalysisExplanation. For anonde's own
-// recognizers only the recognizer, the scores and a request-context word
-// are filled; pattern details are reported for ad-hoc recognizers only.
+// explanationJSON is Presidio's AnalysisExplanation; pattern details are
+// filled for ad-hoc recognizers only.
 type explanationJSON struct {
 	Recognizer              string  `json:"recognizer"`
 	PatternName             *string `json:"pattern_name"`
@@ -65,8 +62,6 @@ type explanationJSON struct {
 	RegexFlags              *int    `json:"regex_flags"`
 }
 
-// analyzePlan is a validated, compiled analyze request, shared by every
-// text of a batch.
 type analyzePlan struct {
 	language       string
 	want           map[string]bool     // upper-cased entity names + aliases; nil = all
@@ -80,7 +75,6 @@ type analyzePlan struct {
 	correlationID  string
 }
 
-// finding is one result on its way to the response, in byte offsets.
 type finding struct {
 	res           analyzer.RecognizerResult
 	display       string // recognizer name reported to the caller
@@ -136,8 +130,8 @@ func (s *server) handleAnalyze(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if r.Context().Err() != nil {
-				// The client has gone (or the server is stopping): not a
-				// failure worth logging, and never an empty "clean" 200.
+				// Client gone or server stopping: not worth logging, and never an empty
+				// "clean" 200.
 				writeError(w, http.StatusServiceUnavailable, "the request was cancelled before the analysis finished")
 				return
 			}
@@ -157,7 +151,6 @@ func (s *server) handleAnalyze(w http.ResponseWriter, r *http.Request) {
 	status = "ok"
 }
 
-// parseTexts accepts text as one string or an array of strings (a batch).
 func parseTexts(raw json.RawMessage) ([]string, bool, *apiError) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
@@ -183,7 +176,6 @@ func parseTexts(raw json.RawMessage) ([]string, bool, *apiError) {
 	return []string{text}, false, nil
 }
 
-// buildPlan validates every request field once per request.
 func (s *server) buildPlan(req *analyzeRequest) (*analyzePlan, *apiError) {
 	if req.Language == nil || strings.TrimSpace(*req.Language) == "" {
 		return nil, newAPIError(http.StatusBadRequest, "No language provided")
@@ -206,8 +198,7 @@ func (s *server) buildPlan(req *analyzeRequest) (*analyzePlan, *apiError) {
 	}
 	p.context = ctxWords
 	if req.RegexFlags != nil {
-		// Validate even when no regex allow list uses them, so a bad
-		// value is never accepted silently.
+		// Validate even when unused, so a bad value is never accepted silently.
 		if err := validateRegexFlags(*req.RegexFlags); err != nil {
 			return nil, newAPIError(http.StatusBadRequest, "regex_flags: "+err.Error())
 		}
@@ -240,27 +231,23 @@ func (s *server) buildPlan(req *analyzeRequest) (*analyzePlan, *apiError) {
 	return p, nil
 }
 
-// adHocRecognizerName is the internal RecognizerName of an ad-hoc
-// recognizer's findings during conflict resolution. A caller-chosen name
-// never reaches analyzer.RemoveConflicts: a name such as
-// "GLiNERRecognizer" would otherwise claim the NER preference.
+// adHocRecognizerName is the internal RecognizerName of ad-hoc findings. A
+// caller-chosen name such as "GLiNERRecognizer" must never reach
+// analyzer.RemoveConflicts, where it would claim the NER preference.
 func adHocRecognizerName(i int) string {
 	return fmt.Sprintf("presidiocompat.adhoc.%d", i)
 }
 
-// analyzeText runs the live engine and the request's ad-hoc recognizers
-// on one text and returns Presidio-shaped results in code-point offsets.
+// analyzeText runs the engine and the ad-hoc recognizers on one text and
+// returns Presidio-shaped results in code-point offsets.
 //
-// The engine applies the exact allow list, the score threshold and its
-// own conflict resolution, in that order, so dropping a finding never
-// takes text it had displaced with it. Two filters can only run after the
-// engine: the request's entities (a recognizer may return types it was
-// not asked for) and a regex allow list. When either drops one of the
-// engine's findings, that finding may have won a conflict and taken an
-// overlapping one with it, so the engine is asked again for its
-// unresolved findings, and every one that passes the filters is kept.
-// Ad-hoc findings pass their own threshold and allow list, then
-// everything merges without losing coverage (mergeFindings).
+// The engine applies the allow list, the score threshold and conflict
+// resolution in that order, so dropping a finding never takes text it had
+// displaced. The entity filter and a regex allow list can only run after the
+// engine; when either drops an engine finding, that finding may have won a
+// conflict, so the engine is asked again for its unresolved findings and
+// every one passing the filters is kept. Ad-hoc findings pass their own
+// threshold and allow list, then everything merges (mergeFindings).
 func (s *server) analyzeText(ctx context.Context, text string, p *analyzePlan, span metrics.RequestSpan, budget *matchBudget, found *int) ([]resultJSON, error) {
 	cfg := analyzer.AnalysisConfig{
 		Language:        p.language,
@@ -349,10 +336,9 @@ func (s *server) analyzeText(ctx context.Context, text string, p *analyzePlan, s
 	return out, nil
 }
 
-// engineFindings runs the engine and appends to have its findings that
-// pass the request's entity filter and regex allow list, skipping exact
-// duplicates of what have already holds. dropped reports whether a
-// filter removed one.
+// engineFindings runs the engine and appends the findings that pass the
+// entity filter and regex allow list, skipping duplicates of have. dropped
+// reports whether a filter removed one.
 func (s *server) engineFindings(ctx context.Context, text string, cfg analyzer.AnalysisConfig, p *analyzePlan, span metrics.RequestSpan, budget *matchBudget, have []finding) (out []finding, dropped bool, err error) {
 	start := time.Now()
 	results, err := s.deps.Analyzer.Analyze(ctx, text, cfg)
@@ -393,18 +379,14 @@ func (s *server) engineFindings(ctx context.Context, text string, cfg analyzer.A
 	return out, dropped, nil
 }
 
-// mergeFindings resolves overlapping findings with anonde's conflict
-// rules, then gives back every stretch of text an input finding covered
-// that no surviving finding covers. analyzer.RemoveConflicts drops a
-// partly overlapping loser whole; on its own that would leave the part
-// of the loser outside the winner in the clear. Each uncovered stretch
-// goes to the strongest loser that covers it (highest score, then
-// longest, then leftmost) and is returned as a finding of that loser
-// (its type, score and recognizer), trimmed of surrounding white space.
+// mergeFindings resolves overlaps with anonde's conflict rules, then gives
+// back each stretch an input covered that no survivor covers, since
+// RemoveConflicts drops a partly overlapping loser whole and would leave its
+// remainder in the clear. A stretch goes to the strongest loser covering it
+// (score, then length, then leftmost), trimmed of edge white space.
 //
-// Invariant: the bytes covered by the output are a superset of the bytes
-// covered by the input (white space at the edges of a give-back aside).
-// It runs in O(n log n) and checks the request's budget as it goes.
+// Invariant: output coverage is a superset of input coverage (edge white
+// space aside). O(n log n); checks the request's budget.
 func mergeFindings(text string, in []finding, b *matchBudget, cb func(winner, loser analyzer.RecognizerResult)) ([]finding, error) {
 	if len(in) == 0 {
 		return nil, nil
@@ -418,8 +400,8 @@ func mergeFindings(text string, in []finding, b *matchBudget, cb func(winner, lo
 		return nil, err
 	}
 
-	// Match survivors back to their findings, by identity; equal results
-	// are interchangeable.
+	// Match survivors to their findings by identity (equal results are
+	// interchangeable).
 	byKey := make(map[analyzer.RecognizerResult][]int, len(in))
 	for i, f := range in {
 		byKey[f.res] = append(byKey[f.res], i)
@@ -439,7 +421,6 @@ func mergeFindings(text string, in []finding, b *matchBudget, cb func(winner, lo
 	}
 	covered = unionSpans(covered)
 
-	// Losers, strongest first; rank is the index in this order.
 	var losers []int
 	for i := range in {
 		if !used[i] {
@@ -470,9 +451,8 @@ func mergeFindings(text string, in []finding, b *matchBudget, cb func(winner, lo
 	return out, nil
 }
 
-// backfill sweeps the text once: between consecutive span boundaries,
-// a stretch no survivor covers goes to the strongest loser over it, and
-// consecutive stretches of one loser join into one piece.
+// backfill sweeps the text once: a stretch no survivor covers goes to the
+// strongest loser over it, and consecutive stretches of one loser join.
 func backfill(text string, in []finding, losers []int, covered [][2]int, b *matchBudget) ([]finding, error) {
 	if len(losers) == 0 {
 		return nil, nil
@@ -543,7 +523,6 @@ func backfill(text string, in []finding, losers []int, covered [][2]int, b *matc
 	return out, nil
 }
 
-// rankHeap is a min-heap of loser ranks (strongest first).
 type rankHeap []int
 
 func (h rankHeap) Len() int           { return len(h) }
@@ -557,7 +536,6 @@ func (h *rankHeap) Pop() any {
 	return x
 }
 
-// unionSpans sorts spans and merges the ones that overlap or touch.
 func unionSpans(spans [][2]int) [][2]int {
 	sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
 	out := spans[:0]
@@ -573,7 +551,6 @@ func unionSpans(spans [][2]int) [][2]int {
 	return out
 }
 
-// trimSpaceSpan narrows a span by the Unicode white space at its edges.
 func trimSpaceSpan(text string, s [2]int) [2]int {
 	for s[0] < s[1] {
 		r, size := utf8.DecodeRuneInString(text[s[0]:s[1]])
@@ -592,8 +569,8 @@ func trimSpaceSpan(text string, s [2]int) [2]int {
 	return s
 }
 
-// conflictKind labels a finding for anonde_conflicts_resolved_total, as
-// the engine does: "ner" for model-backed recognizers, else "pattern".
+// conflictKind labels a finding for anonde_conflicts_resolved_total: "ner"
+// for model-backed recognizers, else "pattern".
 func conflictKind(recognizer string) string {
 	if isModelBackedName(recognizer) {
 		return "ner"
@@ -601,30 +578,24 @@ func conflictKind(recognizer string) string {
 	return "pattern"
 }
 
-// applyRequestContext honours the request's context words for anonde's
-// own findings, with Presidio's rule: a finding is boosted when one of
-// its recognizer's context keywords is a substring of a request context
-// word. The boost is the engine's own (+0.35, capped at 1.0), applied at
-// most once: a finding the engine already boosted from its text window
-// is left alone. The engine applied the score threshold before this, so
-// request context raises the scores of findings above the threshold; it
-// cannot bring back one below it (the engine has already resolved
-// conflicts without it).
+// applyRequestContext boosts anonde's findings with the request's context
+// words, by Presidio's rule: a recognizer context keyword that is a
+// substring of a context word. The engine's boost (+0.35, cap 1.0) applies
+// at most once; a finding it already boosted from its text window is left
+// alone. The engine applied the threshold first, so context cannot revive a
+// below-threshold finding.
 func (s *server) applyRequestContext(text string, findings []finding, p *analyzePlan) {
 	if len(p.context) == 0 || len(findings) == 0 {
 		return
 	}
 	keywords := analyzer.CollectContextKeywords(s.engineCandidates(p))
 	enh := analyzer.DefaultContextEnhancement()
-	// One pass of the engine's own window check over every finding: a
-	// finding it would boost has its keyword in the text window, so the
-	// engine boosted it already.
+	// The engine's window check: a finding it would boost was boosted already.
 	probe := make([]analyzer.RecognizerResult, len(findings))
 	for i, f := range findings {
 		probe[i] = f.res
 	}
 	analyzer.EnhanceWithContext(text, probe, keywords, enh)
-	// The supportive word depends only on the entity type.
 	words := map[string]string{}
 	for i := range findings {
 		f := &findings[i]
@@ -652,9 +623,9 @@ func (s *server) applyRequestContext(text string, findings []finding, p *analyze
 	}
 }
 
-// engineCandidates mirrors the engine's recognizer selection for a
-// request (language, NER switch, entity filter), so context keywords are
-// collected from the same recognizers the engine ran.
+// engineCandidates mirrors the engine's recognizer selection (language, NER
+// switch, entity filter), so context keywords come from the recognizers it
+// ran.
 func (s *server) engineCandidates(p *analyzePlan) []analyzer.EntityRecognizer {
 	recs := s.recognizersFor(p.language)
 	if p.want == nil {
@@ -672,7 +643,6 @@ func (s *server) engineCandidates(p *analyzePlan) []analyzer.EntityRecognizer {
 	return out
 }
 
-// explanation is the minimal analysis_explanation for a finding.
 func (f finding) explanation() *explanationJSON {
 	e := &explanationJSON{
 		Recognizer:              f.display,

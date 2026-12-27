@@ -16,30 +16,23 @@ import (
 	"unicode/utf8"
 )
 
-// Request-supplied regexes (ad-hoc patterns, deny lists, the regex allow
-// list) are written for Python's `regex` module, which Presidio uses.
-// They run here on Go's regexp/syntax programs with a small matcher of
-// our own (pyRegex.find), so that the parts of Python's semantics RE2
-// would silently change are kept:
+// Request-supplied regexes (ad-hoc patterns, deny lists, regex allow list)
+// are written for Python's `regex` module. They run on Go's regexp/syntax
+// programs with a small matcher (pyRegex.find) that keeps the Python
+// semantics RE2 would silently change:
 //
-//   - \w \W \d \D \s \S are Unicode classes (ASCII ones under the ASCII
-//     flag), where RE2's are always ASCII;
-//   - \b and \B are Unicode word boundaries, where RE2's are ASCII;
-//   - {,n} means {0,n}, where RE2 reads it as literal text;
-//   - \Z is the end of the text, \uXXXX and \UXXXXXXXX are code points;
-//   - case-insensitive matching follows Python's case pairs (pyfold.go),
-//     not RE2's: the Turkish dotted and dotless i, a few Greek letters,
-//     and ASCII-only folding under the ASCII flag.
+//   - \w \W \d \D \s \S and \b \B are Unicode (ASCII under the ASCII flag);
+//   - {,n} means {0,n}; \Z is the end of text; \uXXXX and \UXXXXXXXX are
+//     code points;
+//   - case-insensitive matching follows Python's case pairs (pyfold.go).
 //
-// Syntax with no RE2 equivalent (lookarounds, backreferences, atomic
-// groups, possessive quantifiers, VERBOSE, POSIX classes, \Q…\E) is
-// refused with 400, never dropped. The matcher checks the request's
-// context and time budget as it goes, so a slow regex cannot outlive the
-// request.
+// Syntax with no RE2 equivalent (lookarounds, backreferences, atomic groups,
+// possessive quantifiers, VERBOSE, POSIX classes, \Q…\E) is refused with
+// 400, never dropped. The matcher checks the request's context and time
+// budget as it goes.
 
-// Python regex flag bits as Presidio passes them (Presidio compiles with
-// the third-party `regex` module, whose ASCII bit is 128, not the stdlib
-// re's 256).
+// Python regex flag bits as Presidio passes them; the `regex` module's ASCII
+// bit is 128, not the stdlib re's 256.
 const (
 	pyIgnoreCase = 2
 	pyMultiline  = 8
@@ -48,8 +41,7 @@ const (
 	pyASCII      = 128  // ASCII-only \w \d \s \b and case folding
 	pyVersion0   = 8192 // the `regex` module's default behaviour; no-op
 
-	// defaultRegexFlags is Presidio's default for ad-hoc patterns, deny
-	// lists and allow-list regexes: DOTALL | MULTILINE | IGNORECASE.
+	// defaultRegexFlags is Presidio's default: DOTALL | MULTILINE | IGNORECASE.
 	defaultRegexFlags = pyDotAll | pyMultiline | pyIgnoreCase
 )
 
@@ -66,9 +58,8 @@ func validateRegexFlags(flags int) error {
 	return nil
 }
 
-// flagPrefix is the RE2 inline flag group for a validated flag set.
-// IGNORECASE is not among them: the translator spells case folding out
-// itself (pyfold.go).
+// flagPrefix is the RE2 inline flag group for a validated flag set;
+// IGNORECASE is left out because the translator folds case itself.
 func flagPrefix(flags int) string {
 	var b strings.Builder
 	if flags&pyMultiline != 0 {
@@ -83,11 +74,9 @@ func flagPrefix(flags int) string {
 	return "(?" + b.String() + ")"
 }
 
-// Python's character classes, as unicode range tables. Python's \w is
-// Alphabetic + Mark + Decimal_Number + Connector_Punctuation +
-// Join_Control (UTS #18); Alphabetic is the letters, Nl and
-// Other_Alphabetic. \s is White_Space, \d is Nd. Checked rune by rune
-// against the `regex` module (see TestPyClasses_MatchPython).
+// Python's character classes as range tables: \w is Alphabetic + Mark + Nd +
+// Pc + Join_Control (UTS #18), \s is White_Space, \d is Nd. Checked against
+// `regex` by TestPyClasses_MatchPython.
 var (
 	pyWordTables = []*unicode.RangeTable{
 		unicode.L, unicode.M, unicode.Nd, unicode.Nl, unicode.Pc,
@@ -98,7 +87,6 @@ var (
 	asciiSpace = &unicode.RangeTable{R16: []unicode.Range16{{'\t', '\r', 1}, {' ', ' ', 1}}, LatinOffset: 2}
 )
 
-// isPyWord reports whether r is a Python word character (\w).
 func isPyWord(r rune, ascii bool) bool {
 	if r < 0 {
 		return false
@@ -109,8 +97,6 @@ func isPyWord(r rune, ascii bool) bool {
 	return unicode.In(r, pyWordTables...)
 }
 
-// pyClassSet is the class body (without brackets) of one Python class
-// and of its complement, in RE2 syntax.
 type pyClassSet struct{ pos, neg string }
 
 var (
@@ -118,15 +104,13 @@ var (
 	pyClasses   map[string]pyClassSet // key: "w", "d", "s", "aw", "ad", "as"
 )
 
-// classBodies builds the RE2 class bodies once. The positive forms are
-// compact (\p{L} and friends plus a few explicit ranges); the
-// complements are explicit range lists, because RE2 cannot complement a
-// union inside a class.
+// classBodies builds the RE2 class bodies once. Complements are explicit
+// range lists because RE2 cannot complement a union inside a class.
 func classBodies() map[string]pyClassSet {
 	pyClassOnce.Do(func() {
 		word := func(r rune) bool { return isPyWord(r, false) }
-		// Word characters outside the five categories: Join_Control and
-		// the Other_Alphabetic symbols (circled letters, …).
+		// Word characters outside those categories: Join_Control and the
+		// Other_Alphabetic symbols.
 		var extra strings.Builder
 		for _, rg := range runeRanges(func(r rune) bool {
 			return word(r) && !unicode.In(r, unicode.L, unicode.M, unicode.Nd, unicode.Nl, unicode.Pc)
@@ -145,7 +129,6 @@ func classBodies() map[string]pyClassSet {
 	return pyClasses
 }
 
-// runeRanges returns the maximal ranges of valid code points satisfying in.
 func runeRanges(in func(rune) bool) [][2]rune {
 	var out [][2]rune
 	for r := rune(0); r <= unicode.MaxRune; r++ {
@@ -179,20 +162,19 @@ func rangesSyntax(rs [][2]rune) string {
 	return b.String()
 }
 
-// maxTranslatedBytes caps the RE2 text a request regex expands to
-// (\W inside a set expands to a long range list).
+// maxTranslatedBytes caps the RE2 text a request regex expands to (\W in a
+// set is a long range list).
 const maxTranslatedBytes = 1 << 20
 
-// translatePython rewrites a Python `regex` pattern into RE2 syntax with
-// the same meaning, or explains why it cannot. The result is meant to be
-// compiled without RE2's case folding: under IGNORECASE every literal and
-// set comes out as an explicit class of the cases Python matches.
+// translatePython rewrites a Python `regex` pattern into RE2 with the same
+// meaning, or explains why it cannot. Compile the result without RE2's case
+// folding: under IGNORECASE every literal and set is an explicit class.
 func translatePython(expr string, flags int) (string, error) {
 	return translate(expr, flags, false)
 }
 
-// translate is translatePython; narrowDollar spells Python's $ without
-// MULTILINE as the end of the text (see compileAllowRegex).
+// translate is translatePython; narrowDollar makes $ without MULTILINE match
+// only at the end of text (see compileAllowRegex).
 func translate(expr string, flags int, narrowDollar bool) (string, error) {
 	if !utf8.ValidString(expr) {
 		return "", errors.New("regex is not valid UTF-8")
@@ -210,8 +192,8 @@ func translate(expr string, flags int, narrowDollar bool) (string, error) {
 	return t.b.String(), nil
 }
 
-// flagState is the part of the inline flags the translator acts on. As
-// in RE2, an inline flag group lasts to the end of the enclosing group.
+// flagState is the inline flags the translator acts on; as in RE2 a flag
+// group lasts to the end of its enclosing group.
 type flagState struct{ fold, multi bool }
 
 type translator struct {
@@ -225,9 +207,8 @@ type translator struct {
 	inClass, classOpen bool
 	classStart         int  // offset of the open set's "[" in b
 	afterClass         bool // the last set item was a class escape
-	// The open set's items: class escapes (\w, \p{…}) and everything
-	// else; whether one is a case category (\p{Lu}, \p{Ll}, \p{Lt}); and
-	// how its one class escape matches on its own (closeClass).
+	// The open set's items: class escapes and others; whether one is a case
+	// category; how its one class escape matches alone (closeClass).
 	classEscapes, classOthers int
 	classCaseCat              bool
 	standalone                string
@@ -241,10 +222,9 @@ func (t *translator) classKey(c byte) string {
 	return k
 }
 
-// closeClass ends the open set. Under IGNORECASE the set is replaced by
-// the explicit class Python matches: a character matches the set when one
-// of its cases is in it, a negated set when none is. See caseProperty for
-// the Unicode properties.
+// closeClass ends the open set. Under IGNORECASE it becomes the explicit
+// class Python matches: a character matches when one of its cases is in the
+// set (a negated set: when none is).
 func (t *translator) closeClass() error {
 	single := t.classEscapes == 1 && t.classOthers == 0
 	caseCat := t.classCaseCat
@@ -264,8 +244,8 @@ func (t *translator) closeClass() error {
 	}
 	var cls []rune
 	if neg && single {
-		// [^\p{Greek}] matches what \P{Greek} does on its own, the wider
-		// of Python's two readings.
+		// [^\p{Greek}] matches what \P{Greek} does alone, the wider of Python's two
+		// readings.
 		var err error
 		if cls, err = parseClass("[" + t.standalone + "]"); err != nil {
 			return err
@@ -289,7 +269,6 @@ func (t *translator) closeClass() error {
 	return nil
 }
 
-// errCaseCategory refuses a negated case category under IGNORECASE.
 var errCaseCategory = errors.New(`under IGNORECASE, \P{Lu}, \P{Ll}, \P{Lt} and negated sets holding \p{Lu}, \p{Ll} or \p{Lt} are not supported: Python's regex module matches them differently depending on the pattern around them`)
 
 var (
@@ -297,7 +276,6 @@ var (
 	cased     []rune
 )
 
-// casedLetters is Lu + Ll + Lt as flat range pairs.
 func casedLetters() []rune {
 	casedOnce.Do(func() {
 		cased, _ = parseClass(`[\p{Lu}\p{Ll}\p{Lt}]`)
@@ -305,15 +283,12 @@ func casedLetters() []rune {
 	return cased
 }
 
-// caseProperty writes a Unicode property under IGNORECASE. Python's
-// `regex` module reads one two ways, depending on the pattern around it:
-// on its own, \p{Greek} is the script and \p{Lu} any cased letter; inside
-// a set, or merged into one by its optimiser (a|\p{Lu}, x*?\p{Lu}), a
-// character matches when one of its cases has the property. anonde takes
-// the union of the two, a superset of either: at most a few more
-// characters (µ for \p{Greek}, ΐ for \p{Lu}). For the negated case
-// categories the two readings are far apart (\P{Ll} alone matches no
-// cased letter, in a set nearly every one), so they are refused.
+// caseProperty writes a Unicode property under IGNORECASE. `regex` reads one
+// two ways depending on context: alone, \p{Greek} is the script and \p{Lu}
+// any cased letter; in a set (or merged into one by its optimiser) a
+// character matches when one of its cases has the property. anonde takes the
+// union, a superset of either. Negated case categories differ too much
+// between the readings and are refused.
 func (t *translator) caseProperty(raw, name string, negated bool) error {
 	caseCat := name == "Lu" || name == "Ll" || name == "Lt"
 	if negated && caseCat {
@@ -336,8 +311,8 @@ func (t *translator) caseProperty(raw, name string, negated bool) error {
 	return nil
 }
 
-// classItem writes a class escape: inSet inside a set, outside as given.
-// standalone is how the escape matches on its own under IGNORECASE.
+// classItem writes a class escape: inSet inside a set, outside as given;
+// standalone is how it matches alone under IGNORECASE.
 func (t *translator) classItem(inSet, outside, standalone string) {
 	if !t.inClass {
 		t.b.WriteString(outside)
@@ -350,7 +325,6 @@ func (t *translator) classItem(inSet, outside, standalone string) {
 	t.b.WriteString(inSet)
 }
 
-// parseClass returns the code points of an RE2 class as flat range pairs.
 func parseClass(set string) ([]rune, error) {
 	re, err := syntax.Parse(set, syntax.Perl)
 	if err != nil {
@@ -369,8 +343,7 @@ func parseClass(set string) ([]rune, error) {
 	return nil, fmt.Errorf("unexpected set %s", set)
 }
 
-// literal writes a literal character outside a set; text is how the
-// pattern spelled it.
+// literal writes a literal outside a set; text is how the pattern spelled it.
 func (t *translator) literal(r rune, text string) {
 	if t.cur.fold {
 		if cs := pyAllCases(r, t.ascii); len(cs) > 1 {
@@ -381,8 +354,6 @@ func (t *translator) literal(r rune, text string) {
 	t.b.WriteString(text)
 }
 
-// copyBraced copies expr[i:] through the next "}" and returns the index
-// after it.
 func (t *translator) copyBraced(i int) (int, error) {
 	j := strings.IndexByte(t.expr[i:], '}')
 	if j < 0 {
@@ -422,9 +393,8 @@ func (t *translator) run() error {
 				i++
 				continue
 			case c == ']' || c == '[' || c == '-' && t.afterClass:
-				// A "]" first in a set and a "[" anywhere in it are literal
-				// in Python's default (VERSION0) syntax, and so is a "-"
-				// after a class escape ([\w-z]).
+				// A "]" first in a set, a "[" anywhere in it and a "-" after a class escape
+				// are literal in Python's default (VERSION0) syntax.
 				t.b.WriteString(`\` + string(c))
 				t.classOpen, t.afterClass = false, false
 				t.classOthers++
@@ -454,11 +424,10 @@ func (t *translator) run() error {
 			}
 		case '$':
 			if !t.cur.multi {
-				// Python's $ without MULTILINE matches at the end and before
-				// a final newline. RE2 has no lookahead to say "final", so
-				// for detection match before any newline (wider), and for
-				// the allow list only at the end (narrower): either way a
-				// finding is never let through that Python would catch.
+				// Python's $ without MULTILINE also matches before a final newline. RE2
+				// cannot say "final", so detection matches before any newline (wider) and
+				// the allow list only at the end (narrower): a finding Python would catch is
+				// never let through.
 				if t.narrowDollar {
 					t.b.WriteString(`\z`)
 				} else {
@@ -489,8 +458,6 @@ func (t *translator) run() error {
 	return nil
 }
 
-// escape translates the escape sequence at expr[i] and returns the index
-// after it.
 func (t *translator) escape(i int) (int, error) {
 	expr := t.expr
 	if i+1 >= len(expr) {
@@ -503,8 +470,7 @@ func (t *translator) escape(i int) (int, error) {
 	}
 	switch n {
 	case 'w', 'd', 's':
-		// Python's classes are closed under its case pairs, so folding
-		// leaves them as they are.
+		// Closed under Python's case pairs, so folding leaves them as they are.
 		cls := t.classes[t.classKey(n)]
 		t.classItem(cls.pos, "["+cls.pos+"]", cls.pos)
 		return i + 2, nil
@@ -576,8 +542,8 @@ func (t *translator) escape(i int) (int, error) {
 			return 0, errors.New(`\p needs a property name`)
 		}
 		if t.ascii {
-			// Python then limits most properties to ASCII, but not all
-			// of them under IGNORECASE; refuse rather than guess.
+			// Python limits most properties to ASCII, but not all under IGNORECASE;
+			// refuse rather than guess.
 			return 0, errors.New(`\p{…} and \P{…} are not supported with the ASCII flag`)
 		}
 		name := strings.Trim(expr[i+2:end], "{}")
@@ -599,9 +565,7 @@ func (t *translator) escape(i int) (int, error) {
 	case 'Q', 'E', 'C', 'X', 'K', 'G', 'R', 'N', 'L', 'l':
 		return 0, fmt.Errorf(`\%c is not supported`, n)
 	}
-	// Everything else (\. \t \- …) means the same in both engines, or RE2
-	// refuses it at compile time. An escaped punctuation character is the
-	// character itself.
+	// Everything else means the same in both engines, or RE2 refuses it.
 	r, size := utf8.DecodeRuneInString(expr[i+1:])
 	text := expr[i : i+1+size]
 	if !t.inClass && r < utf8.RuneSelf && !isAlnum(byte(r)) {
@@ -612,8 +576,8 @@ func (t *translator) escape(i int) (int, error) {
 	return i + 1 + size, nil
 }
 
-// escapedLiteral writes a character given by code point (\x41, \u0130):
-// inside a set as itself (closeClass folds the set), outside as a literal.
+// escapedLiteral writes a \x41 / \u0130 character: itself inside a set
+// (closeClass folds the set), a literal outside.
 func (t *translator) escapedLiteral(r rune, text string) {
 	if t.inClass {
 		t.b.WriteString(text)
@@ -622,10 +586,9 @@ func (t *translator) escapedLiteral(r rune, text string) {
 	t.literal(r, text)
 }
 
-// group translates the header of a group at expr[i] ("(", "(?:", "(?P<n>",
-// "(?i)", "(?i:", …), refusing the kinds RE2 cannot run, and returns the
-// index after the header. IGNORECASE never reaches RE2: the translator
-// tracks it and folds by itself; MULTILINE and DOTALL pass through.
+// group translates a group header at expr[i], refusing kinds RE2 cannot run,
+// and returns the index after it. IGNORECASE never reaches RE2; the
+// translator tracks and folds it.
 func (t *translator) group(i int) (int, error) {
 	expr := t.expr
 	if i+1 >= len(expr) || expr[i+1] != '?' {
@@ -645,7 +608,6 @@ func (t *translator) group(i int) (int, error) {
 	case strings.HasPrefix(rest, "("), strings.HasPrefix(rest, "|"), strings.HasPrefix(rest, "#"):
 		return 0, errors.New("conditionals, branch resets and comments are not supported")
 	case strings.HasPrefix(rest, "P<"), strings.HasPrefix(rest, "<"):
-		// Named group: copy the name untouched.
 		j := strings.IndexByte(rest, '>')
 		if j < 0 {
 			return 0, errors.New("unterminated group name")
@@ -724,21 +686,19 @@ func isDigits(s string) bool {
 	return s != ""
 }
 
-// pyRegex is a compiled request regex.
 type pyRegex struct {
 	prog  *syntax.Prog
 	ascii bool
 	m     *matcher // search's matcher, made on first use
 }
 
-// maxProgInsts caps the size of a compiled request regex. The matcher's
-// work per text position grows with it; counted repetition makes a
-// short pattern a large program ((?:a?){1000} is thousands of
-// instructions).
+// maxProgInsts caps a compiled request regex: matcher work per position
+// grows with program size, and counted repetition makes short patterns large
+// ((?:a?){1000}).
 const maxProgInsts = 100_000
 
-// compilePy compiles RE2 syntax (already translated, or built by anonde
-// with case folding spelled out) under Python flags.
+// compilePy compiles translated RE2 syntax (or anonde-built, with folding
+// spelled out) under Python flags.
 func compilePy(re2 string, flags int) (*pyRegex, error) {
 	tree, err := syntax.Parse(flagPrefix(flags)+re2, syntax.Perl)
 	if err != nil {
@@ -754,15 +714,13 @@ func compilePy(re2 string, flags int) (*pyRegex, error) {
 	return &pyRegex{prog: prog, ascii: flags&pyASCII != 0}, nil
 }
 
-// compileRequestRegex validates, translates and compiles a request regex
-// written for Python's `regex` module.
+// compileRequestRegex validates, translates and compiles a Python regex.
 func compileRequestRegex(expr string, flags int, where string, maxLen int) (*pyRegex, *apiError) {
 	return compileRegex(expr, flags, where, maxLen, false)
 }
 
-// compileAllowRegex is compileRequestRegex for the regex allow list,
-// where matching more would redact less: $ without MULTILINE matches only
-// at the end of the finding's text, never before a newline inside it.
+// compileAllowRegex is compileRequestRegex for the allow list, where matching
+// more redacts less: $ without MULTILINE matches only at the end of text.
 func compileAllowRegex(expr string, flags int, where string, maxLen int) (*pyRegex, *apiError) {
 	return compileRegex(expr, flags, where, maxLen, true)
 }
@@ -786,23 +744,18 @@ func compileRegex(expr string, flags int, where string, maxLen int, narrowDollar
 		where, err))
 }
 
-// matchBudget bounds the work request regexes may do for one request:
-// the request's context (a client that hangs up stops the matching) and
-// a deadline. Work is counted in units (matcher threads stepped and
-// added, findings merged) across every call, and checked against both
-// every budgetUnits units, so no single regex call, however many there
-// are, can outlast the budget by more than a few milliseconds.
+// matchBudget bounds request-regex work: the request's context and a
+// deadline, checked every budgetUnits units of work (threads stepped,
+// findings merged) across all calls, so no regex call can overrun by more
+// than a few milliseconds.
 type matchBudget struct {
 	ctx      context.Context
 	deadline time.Time
 	work     int // units spent since the last check
 }
 
-// budgetUnits is how much work runs between two checks.
 const budgetUnits = 1 << 16
 
-// spend records n units of work and checks the budget when enough has
-// accumulated.
 func (b *matchBudget) spend(n int) error {
 	if b == nil {
 		return nil
@@ -815,7 +768,6 @@ func (b *matchBudget) spend(n int) error {
 	return b.check()
 }
 
-// errRegexBudget is returned when request regexes run past the deadline.
 var errRegexBudget = errors.New("regex matching exceeded its time budget")
 
 func (b *matchBudget) check() error {
@@ -834,8 +786,8 @@ func (b *matchBudget) check() error {
 	return nil
 }
 
-// vmEntry is one thread of the matcher: a program counter and the capture
-// slots for the whole match (0, 1) and group 1 (2, 3).
+// vmEntry is one matcher thread: a pc and capture slots for the match (0, 1)
+// and group 1 (2, 3).
 type vmEntry struct {
 	pc  uint32
 	cap [4]int
@@ -855,9 +807,8 @@ func (q *vmQueue) has(pc uint32) bool {
 	return int(j) < len(q.dense) && q.dense[j].pc == pc
 }
 
-// matcher runs one pyRegex. It is a Pike VM in leftmost-first mode (the
-// order Python's backtracking engine prefers alternatives in), as Go's
-// own regexp NFA, with Python's word boundaries for \b and \B.
+// matcher runs one pyRegex: a leftmost-first Pike VM (Python's alternative
+// order) with Python's word boundaries for \b and \B.
 type matcher struct {
 	re        *pyRegex
 	q0, q1    *vmQueue
@@ -871,8 +822,6 @@ func (re *pyRegex) matcher() *matcher {
 	return &matcher{re: re, q0: newVMQueue(n), q1: newVMQueue(n), noEmptyAt: -1}
 }
 
-// emptyFlags is the set of zero-width assertions true between before and
-// after (-1 at the edges of the text).
 func (m *matcher) emptyFlags(before, after rune) syntax.EmptyOp {
 	var f syntax.EmptyOp
 	if before < 0 {
@@ -922,7 +871,6 @@ func (m *matcher) add(q *vmQueue, pc uint32, pos int, cap [4]int, flag syntax.Em
 	}
 }
 
-// step advances every thread of clist over rune r at pos.
 func (m *matcher) step(clist, nlist *vmQueue, pos, nextPos int, r rune, nextFlag syntax.EmptyOp) {
 	for j := 0; j < len(clist.dense); j++ {
 		e := &clist.dense[j]
@@ -954,9 +902,9 @@ func (m *matcher) step(clist, nlist *vmQueue, pos, nextPos int, r rune, nextFlag
 	}
 }
 
-// find returns the leftmost-first match starting at or after from, with
-// the text before from as context for ^ and \b. caps holds the match
-// (0, 1) and group 1 (2, 3; -1 when the group did not take part).
+// find returns the leftmost-first match at or after from, with the text
+// before from as context for ^ and \b. caps holds the match (0, 1) and
+// group 1 (2, 3; -1 when absent).
 func (m *matcher) find(text string, from int, b *matchBudget) (caps [4]int, ok bool, err error) {
 	clist, nlist := m.q0, m.q1
 	clist.dense, nlist.dense = clist.dense[:0], nlist.dense[:0]
@@ -978,8 +926,6 @@ func (m *matcher) find(text string, from int, b *matchBudget) (caps [4]int, ok b
 		if !m.matched {
 			m.add(clist, uint32(m.re.prog.Start), pos, [4]int{pos, -1, -1, -1}, flag)
 		}
-		// The threads stepped now and added by the step are this
-		// position's work.
 		if err := b.spend(1 + 2*len(clist.dense)); err != nil {
 			return caps, false, err
 		}
@@ -1000,8 +946,7 @@ func (m *matcher) find(text string, from int, b *matchBudget) (caps [4]int, ok b
 	return m.matchCap, m.matched, nil
 }
 
-// decodeAt returns the rune at byte offset i and its width; -1 and 0 at
-// the end of the text.
+// decodeAt returns the rune at byte i and its width; -1 and 0 at the end.
 func decodeAt(text string, i int) (rune, int) {
 	if i >= len(text) {
 		return -1, 0
@@ -1009,8 +954,8 @@ func decodeAt(text string, i int) (rune, int) {
 	return utf8.DecodeRuneInString(text[i:])
 }
 
-// findAll returns every match of re in text as Python's finditer reports
-// them, skipping empty matches (Presidio drops them).
+// findAll returns every match as Python's finditer, skipping empty matches
+// (Presidio drops them).
 func (re *pyRegex) findAll(text string, b *matchBudget) ([][2]int, error) {
 	m := re.matcher()
 	var out [][2]int
@@ -1030,8 +975,7 @@ func (re *pyRegex) findAll(text string, b *matchBudget) ([][2]int, error) {
 			m.noEmptyAt = -1
 			continue
 		}
-		// Empty match: search again from here, but not for another
-		// empty match at this position.
+		// Empty match: search again from here, but not for another empty match here.
 		if m.noEmptyAt == end {
 			_, size := decodeAt(text, end)
 			if size == 0 {
@@ -1046,9 +990,8 @@ func (re *pyRegex) findAll(text string, b *matchBudget) ([][2]int, error) {
 	return out, nil
 }
 
-// search reports whether re matches anywhere in text (Python's search).
-// It reuses one matcher across calls: a pyRegex belongs to one request,
-// whose texts are analysed one after the other.
+// search reports whether re matches anywhere in text. It reuses one matcher:
+// a pyRegex belongs to one request, whose texts run one after the other.
 func (re *pyRegex) search(text string, b *matchBudget) (bool, error) {
 	if re.m == nil {
 		re.m = re.matcher()

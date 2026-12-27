@@ -6,33 +6,24 @@ import (
 	"strings"
 )
 
-// allowList is the request's allow_list. A finding whose matched text is
-// allowed is dropped from the response.
+// allowList is the request's allow_list: findings whose text matches are
+// dropped.
 type allowList struct {
-	// exactTerms go to the engine's own allow list (AnalysisConfig.
-	// AllowList), which runs before the engine resolves conflicts and
-	// matches after the engine's text normalisation.
+	// exactTerms feed the engine's own allow list (AnalysisConfig.AllowList),
+	// which runs before conflict resolution.
 	exactTerms []string
-	// exact is the same list keyed as the engine compares it (trimmed,
-	// lower-cased), for ad-hoc findings, which the engine never sees.
+	// exact is exactTerms keyed as the engine compares them (trimmed,
+	// lower-cased), for ad-hoc findings the engine never sees.
 	exact map[string]bool
-	// re is the allow_list_match "regex" matcher: a search anywhere in the
-	// finding's original text.
+	// re is the "regex" matcher, searched anywhere in the finding's text.
 	re *pyRegex
 }
 
-// parseAllowList compiles allow_list under allow_list_match and
-// regex_flags:
-//
-//   - "exact" (the default): the finding's text, trimmed, must equal an
-//     entry case-insensitively (anonde's allow-list rule; Presidio's is
-//     case-sensitive).
-//   - "regex": the entries are joined with "|" into one regex, compiled
-//     with regex_flags (default DOTALL|MULTILINE|IGNORECASE), and a
-//     finding is allowed when the regex matches anywhere in its text
-//     (Python's re.search). Empty entries are dropped first.
-//
-// Returns nil when nothing can be allowed.
+// parseAllowList compiles allow_list under allow_list_match and regex_flags.
+// "exact" (default): trimmed text equals an entry case-insensitively
+// (Presidio's is case-sensitive). "regex": entries are joined with "|" and
+// searched anywhere in the text (re.search), default flags
+// DOTALL|MULTILINE|IGNORECASE. Returns nil when nothing can be allowed.
 func parseAllowList(terms []string, match *string, flags *int, src *sourceBudget) (*allowList, *apiError) {
 	mode := "exact"
 	if match != nil {
@@ -79,11 +70,8 @@ func parseAllowList(terms []string, match *string, flags *int, src *sourceBudget
 	return &allowList{re: re}, nil
 }
 
-// isRegex reports whether the list is matched by regex, after the engine
-// has run.
 func (a *allowList) isRegex() bool { return a != nil && a.re != nil }
 
-// engineTerms is what the engine's own allow list receives.
 func (a *allowList) engineTerms() []string {
 	if a == nil {
 		return nil
@@ -91,7 +79,6 @@ func (a *allowList) engineTerms() []string {
 	return a.exactTerms
 }
 
-// allows reports whether a finding with this text is allowed.
 func (a *allowList) allows(surface string, b *matchBudget) (bool, error) {
 	if a == nil {
 		return false, nil

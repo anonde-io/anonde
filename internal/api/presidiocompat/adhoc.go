@@ -14,10 +14,7 @@ import (
 	"unicode/utf8"
 )
 
-// Caps on request-supplied matchers. Matching cost grows with the text
-// times the size of the regexes, so the regex source is capped per
-// request, every matcher checks the request's time budget as it runs, and
-// ad-hoc findings are capped. A request over a cap is refused, never
+// Caps on request-supplied matchers; a request over a cap is refused, never
 // answered with a truncated result.
 const (
 	maxAdHocRecognizers = 50
@@ -27,21 +24,15 @@ const (
 	maxTermBytes        = 512
 	maxContextWords     = 200
 	maxContextWordBytes = 100
-	// maxRegexSourceBytes caps, per request, the bytes of every ad-hoc
-	// pattern, deny-list term and regex allow-list term together.
+	// maxRegexSourceBytes caps the regex source bytes of one request.
 	maxRegexSourceBytes = 64 << 10
-	// maxAdHocFindings caps the ad-hoc matches of one request.
-	maxAdHocFindings = 50000
-	// regexTimeBudget caps the time one request spends in request-supplied
-	// regexes and context words.
+	maxAdHocFindings    = 50000
+	// regexTimeBudget caps time spent in request-supplied regexes.
 	regexTimeBudget = 30 * time.Second
 )
 
-// errTooManyFindings is returned when ad-hoc recognizers match more than
-// maxAdHocFindings times.
 var errTooManyFindings = fmt.Errorf("ad-hoc recognizers matched more than %d times", maxAdHocFindings)
 
-// sourceBudget counts the regex source bytes a request has used.
 type sourceBudget struct{ used int }
 
 func (b *sourceBudget) take(n int, where string) *apiError {
@@ -53,9 +44,8 @@ func (b *sourceBudget) take(n int, where string) *apiError {
 	return nil
 }
 
-// adHocJSON is one entry of ad_hoc_recognizers, the fields Presidio's
-// PatternRecognizer accepts. Unknown keys are rejected (Presidio raises a
-// TypeError for them too).
+// adHocJSON is one ad_hoc_recognizers entry; unknown keys are rejected, as
+// Presidio does.
 type adHocJSON struct {
 	Name              *string           `json:"name"`
 	SupportedLanguage *string           `json:"supported_language"`
@@ -77,7 +67,6 @@ type patternJSON struct {
 	Score *float64 `json:"score"`
 }
 
-// adHocPattern is one compiled pattern of an ad-hoc recognizer.
 type adHocPattern struct {
 	name  string
 	regex string // as sent, for the decision process
@@ -94,12 +83,11 @@ type adHocRecognizer struct {
 	flags    int
 	patterns []adHocPattern
 	context  []string // lower-cased
-	// reqHit is the index in context of the first word found in the
-	// request's context words, or -1; set by buildPlan.
+	// reqHit is the index in context of the first word in the request's
+	// context words, or -1.
 	reqHit int
 }
 
-// parseAdHoc validates and compiles the request's ad-hoc recognizers.
 func parseAdHoc(raws []json.RawMessage, src *sourceBudget) ([]*adHocRecognizer, *apiError) {
 	if len(raws) > maxAdHocRecognizers {
 		return nil, newAPIError(http.StatusBadRequest, fmt.Sprintf("ad_hoc_recognizers: at most %d recognizers per request", maxAdHocRecognizers))
@@ -189,7 +177,6 @@ func parseAdHoc(raws []json.RawMessage, src *sourceBudget) ([]*adHocRecognizer, 
 	return out, nil
 }
 
-// parseContextWords validates context words and lower-cases them.
 func parseContextWords(words []string, where string) ([]string, *apiError) {
 	if len(words) > maxContextWords {
 		return nil, newAPIError(http.StatusBadRequest, fmt.Sprintf("%s: at most %d words", where, maxContextWords))
@@ -206,7 +193,6 @@ func parseContextWords(words []string, where string) ([]string, *apiError) {
 	return out, nil
 }
 
-// decodeStrict decodes one sub-object, rejecting unknown keys.
 func decodeStrict(raw json.RawMessage, dst any) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -216,20 +202,11 @@ func decodeStrict(raw json.RawMessage, dst any) error {
 	return nil
 }
 
-// compileDenyList builds the matcher for a deny list. Presidio turns a
-// deny list into the regex
-//
-//	(?:^|(?<=\W))(term1|term2|…)(?:(?=\W)|$)
-//
-// There are no lookarounds here, so the right boundary is matched as a
-// consumed non-word character (or end of text) and the left boundary is
-// checked in code (see denyListMatches). Word characters are Python's
-// (Unicode, or ASCII under the ASCII flag), and alternation keeps
-// Python's leftmost-first order. Matching runs on the original string,
-// so offsets are byte offsets of the caller's text by construction: no
-// case-folded copy whose byte length could differ (ẞ, İ, K) is ever
-// indexed.
-//
+// compileDenyList builds the matcher for Presidio's deny-list regex
+// (?:^|(?<=\W))(t1|t2)(?:(?=\W)|$). There are no lookarounds, so the right
+// boundary is a consumed non-word character and the left one is checked in
+// code (denyListMatches). Matching runs on the original string, so offsets
+// are caller byte offsets (no case-folded copy: ẞ, İ, K change length).
 // Returns nil when every term is empty.
 func compileDenyList(terms []string, flags int, where string, src *sourceBudget) (*adHocPattern, *apiError) {
 	if len(terms) > maxListTerms {
@@ -250,8 +227,7 @@ func compileDenyList(terms []string, flags int, where string, src *sourceBudget)
 			return nil, aerr
 		}
 		if t == "" {
-			// An empty alternative only ever matches the empty string,
-			// which Presidio skips.
+			// An empty alternative matches only "", which Presidio skips.
 			continue
 		}
 		quoted = append(quoted, quoteDenyTerm(t, flags))
@@ -271,9 +247,8 @@ func compileDenyList(terms []string, flags int, where string, src *sourceBudget)
 	return &adHocPattern{name: "deny_list", regex: strings.Join(terms, "|"), re: re, deny: true}, nil
 }
 
-// quoteDenyTerm escapes a deny-list term; under IGNORECASE each
-// character becomes the class of its cases as Python pairs them
-// (foldLiteral).
+// quoteDenyTerm escapes a term; under IGNORECASE each character becomes its
+// Python case class (foldLiteral).
 func quoteDenyTerm(term string, flags int) string {
 	if flags&pyIgnoreCase == 0 {
 		return regexp.QuoteMeta(term)
@@ -285,9 +260,8 @@ func quoteDenyTerm(term string, flags int) string {
 	return b.String()
 }
 
-// denyListMatches returns the byte spans of every deny-list match in
-// text, non-overlapping, left to right, as Presidio's finditer reports
-// them.
+// denyListMatches returns non-overlapping byte spans, left to right, as
+// Presidio's finditer.
 func denyListMatches(re *pyRegex, text string, b *matchBudget) ([][2]int, error) {
 	m := re.matcher()
 	var out [][2]int
@@ -304,8 +278,7 @@ func denyListMatches(re *pyRegex, text string, b *matchBudget) ([][2]int, error)
 		if start > 0 {
 			prev, _ := utf8.DecodeLastRuneInString(text[:start])
 			if isPyWord(prev, re.ascii) {
-				// Left boundary fails here; a match may still start on
-				// the next character.
+				// Left boundary fails; a match may still start at the next character.
 				_, size := decodeAt(text, start)
 				if size == 0 {
 					break
@@ -317,9 +290,8 @@ func denyListMatches(re *pyRegex, text string, b *matchBudget) ([][2]int, error)
 		if end > start {
 			out = append(out, [2]int{start, end})
 		}
-		// Resume after the term, not after the consumed boundary
-		// character: Presidio's lookahead does not consume it, so a term
-		// may start right after it ("a,b").
+		// Resume after the term: Presidio's lookahead does not consume the boundary
+		// character, so a term may start right after it ("a,b").
 		if end <= pos {
 			_, size := decodeAt(text, pos)
 			if size == 0 {
@@ -332,8 +304,6 @@ func denyListMatches(re *pyRegex, text string, b *matchBudget) ([][2]int, error)
 	return out, nil
 }
 
-// adHocMatch is one ad-hoc finding in byte offsets, with what the
-// decision process reports about it.
 type adHocMatch struct {
 	start, end    int
 	score         float64
@@ -342,8 +312,8 @@ type adHocMatch struct {
 	contextWord   string
 }
 
-// textTokens is the word tokenisation of one text, computed on first use
-// and shared by every ad-hoc recognizer of the request.
+// textTokens is the word tokenisation of one text, computed lazily and
+// shared by all ad-hoc recognizers.
 type textTokens struct {
 	text   string
 	starts []int32
@@ -376,7 +346,6 @@ func (t *textTokens) build() {
 	}
 }
 
-// word returns token i lower-cased.
 func (t *textTokens) word(i int) string {
 	if w, ok := t.lower[i]; ok {
 		return w
@@ -386,11 +355,9 @@ func (t *textTokens) word(i int) string {
 	return w
 }
 
-// window returns the indexes of the token a match starting at byte start
-// begins in (or the first token after it) and of up to n tokens before
-// it, as Presidio's window does: the entity's own token is included so a
-// context word glued to the match still counts. Tokens stand in for
-// spaCy's: no lemmatisation and no stop-word filtering.
+// window returns the token a match at byte start begins in (or the next)
+// and up to n before it, as Presidio does. Tokens stand in for spaCy's: no
+// lemmatisation or stop-word filtering.
 func (t *textTokens) window(start, n int) []int {
 	t.build()
 	if len(t.starts) == 0 {
@@ -407,9 +374,8 @@ func (t *textTokens) window(start, n int) []int {
 	return out
 }
 
-// analyze runs every pattern of the recognizer over text and applies
-// Presidio's context enhancement. found counts ad-hoc matches across the
-// request, for maxAdHocFindings.
+// analyze runs every pattern over text with Presidio's context enhancement;
+// found counts ad-hoc matches for maxAdHocFindings.
 func (rec *adHocRecognizer) analyze(text string, toks *textTokens, b *matchBudget, found *int) ([]adHocMatch, error) {
 	var out []adHocMatch
 	for _, p := range rec.patterns {
@@ -436,11 +402,9 @@ func (rec *adHocRecognizer) analyze(text string, toks *textTokens, b *matchBudge
 	if len(rec.context) == 0 || len(out) == 0 {
 		return out, nil
 	}
-	// hits caches, per token, the index of the first recognizer context
-	// word it contains (-1 for none), so each token is scanned once.
+	// hits caches the first context word index per token (-1 for none).
 	hits := map[int]int{}
 	for i := range out {
-		// Each match looks at up to contextPrefixCount+1 words.
 		if err := b.spend(contextPrefixCount + 1); err != nil {
 			return nil, err
 		}
@@ -463,8 +427,8 @@ func (rec *adHocRecognizer) analyze(text string, toks *textTokens, b *matchBudge
 	return out, nil
 }
 
-// firstContained returns the index of the first of words that is a
-// substring of w (Presidio's default "substring" matching), or -1.
+// firstContained returns the index of the first word that is a substring of
+// w (Presidio's default matching), or -1.
 func firstContained(words []string, w string) int {
 	for i, c := range words {
 		if strings.Contains(w, c) {
@@ -474,8 +438,6 @@ func firstContained(words []string, w string) int {
 	return -1
 }
 
-// firstInAny returns the index of the first of words that is a substring
-// of any of ws, or -1.
 func firstInAny(words, ws []string) int {
 	for i, c := range words {
 		for _, w := range ws {
@@ -494,16 +456,15 @@ const (
 	contextPrefixCount      = 5
 )
 
-// boostedScore applies Presidio's context boost: +0.35, at least 0.4, at
-// most 1.0.
+// boostedScore applies Presidio's context boost: +0.35, min 0.4, max 1.0.
 func boostedScore(score float64) float64 {
 	score += contextSimilarityFactor
 	score = math.Max(score, minScoreWithContext)
 	return math.Min(score, 1.0)
 }
 
-// budgetError maps a matching error to the client-facing error, or nil
-// for errors that are not the request's fault.
+// budgetError maps a matching error to a client error, or nil when it is
+// not the request's fault.
 func budgetError(err error) *apiError {
 	switch {
 	case errors.Is(err, errRegexBudget):
