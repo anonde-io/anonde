@@ -2,47 +2,28 @@ package recognizers
 
 import "regexp"
 
-// NewCAPostalCodeRecognizer detects Canadian postal codes. It emits the
-// shared POSTAL_CODE type, not Presidio's CA_POSTAL_CODE (PLAN §2.3: the
-// Presidio-compat layer keeps the alias).
+// NewCAPostalCodeRecognizer detects Canadian postal codes as the shared
+// POSTAL_CODE type (Presidio names it CA_POSTAL_CODE).
 //
-// Format source: Canada Post, Addressing Guidelines, "Postal codes"
-// (canadapost-postescanada.ca/cpc/en/support/articles/addressing-guidelines/postal-codes.page):
-// six characters "ANA NAN", letters and digits alternating, a space after
-// the third character. The first character names one of 18 geographic areas;
-// its table lists only A B C E G H J K L M N P R S T V X Y, so the first
-// letter is restricted to that set. The page does not restrict the other two
-// letters, so any A-Z is accepted there (Presidio also excludes D F I O Q U;
-// under the context gate the wider set costs no precision and cannot miss a
-// real code). The province and territory symbols are Canada Post's
-// two-letter symbols (AB BC MB NB NL NS NT NU ON PE QC SK YT).
+// Format: Canada Post Addressing Guidelines, "ANA NAN"; the first letter is
+// limited to its area table (A B C E G H J K L M N P R S T V X Y). Other
+// letters accept any A-Z (Presidio also excludes D F I O Q U).
 //
-// Gated: a format-only surface (PLAN §2.3). Two things open the gate:
-//
-//   - an upper-case province or territory symbol directly before the code,
-//     the way every Canadian address line ends ("Toronto ON M5V 3L9"). That
-//     anchor (intlaCAProvinceBefore) needs no keyword;
-//   - a keyword nearby: "postal code", "code postal", a province name, ...
-//
-// The span is the code alone. The code is also accepted without its space
-// ("M5V3L9"), and in lower case under a keyword when written with its space
-// ("k1a 0b1"); a lower-case run without the space is too often a hex hash.
+// Gated: opens on an upper-case province symbol right before the code
+// ("Toronto ON M5V 3L9") or a nearby keyword. Lower case needs the space,
+// since a lower-case run without it is too often a hex hash.
 func NewCAPostalCodeRecognizer() *intlaRecognizer {
 	const code = `\b[ABCEGHJ-NPRSTVXY]\d[A-Z] ?\d[A-Z]\d\b`
 	return &intlaRecognizer{
 		name:   "CAPostalCodeRecognizer",
 		entity: "POSTAL_CODE",
 		patterns: []intlaPattern{
-			// Upper-case code right after a province symbol: the
-			// address-line anchor, checked in code (intlaCAProvinceBefore).
 			{
 				re:           regexp.MustCompile(code),
 				score:        intlaCAPostalAnchoredScore,
 				contextScore: intlaCAPostalAnchoredScore,
 				require:      intlaCAProvinceBefore,
 			},
-			// Code alone: needs a keyword. Upper case with or without the
-			// space, any case only with it.
 			{
 				re:           regexp.MustCompile(code),
 				contextScore: intlaCAPostalKeywordScore,
@@ -63,14 +44,11 @@ func NewCAPostalCodeRecognizer() *intlaRecognizer {
 			"labrador", "prince edward island", "île-du-prince-édouard",
 			"yukon", "northwest territories", "territoires du nord-ouest", "nunavut",
 		},
-		// German "PLZ" and Italian "CAP" (codice di avviamento postale)
-		// count only in capitals: "cap" is an English word.
+		// Capitals only: "cap" is an English word.
 		acronyms:  []string{"PLZ", "CAP", "C.A.P."},
 		normalize: intlaAlnumUpper,
 		validate: func(s string) bool {
-			// Re-check the shape after the case-insensitive regex: first
-			// letter from Canada Post's area table, then digit/letter
-			// alternation.
+			// Re-check the shape after the case-insensitive regex.
 			if len(s) != 6 {
 				return false
 			}
@@ -90,9 +68,8 @@ var intlaCAProvinces = map[string]bool{
 	"NU": true, "ON": true, "PE": true, "QC": true, "SK": true, "YT": true,
 }
 
-// intlaCAProvinceBefore reports whether the code at [s,e) directly follows
-// an upper-case province symbol, an optional comma and one or two spaces
-// ("Toronto ON M5V 3L9", "Montréal, QC, H2X 1Y4").
+// intlaCAProvinceBefore reports whether the code at [s,e) follows an
+// upper-case province symbol ("Toronto ON M5V 3L9", "Montréal, QC, H2X 1Y4").
 func intlaCAProvinceBefore(text string, s, _ int, _ string) bool {
 	i, spaces := s, 0
 	for i > 0 && text[i-1] == ' ' && spaces < 2 {
@@ -111,13 +88,8 @@ func intlaCAProvinceBefore(text string, s, _ int, _ string) bool {
 	return intlaCAProvinces[text[i-2:i]]
 }
 
-// CA postal code scores, before the engine's context boost: POSTAL_CODE is
-// a shared type, so other recognizers' POSTAL_CODE keywords ("zip",
-// "address", "street", ... from USZipRecognizer under "en") can add 0.35.
-// A wider finding a code could sit inside is guarded structurally instead:
-// matches in e-mail addresses and URLs are dropped (intlaIsolated, Analyze).
-// No street-address pattern's span includes the code, so address findings
-// do not overlap it.
+// CA postal scores, before the engine's context boost. POSTAL_CODE is shared,
+// so other recognizers' keywords (USZipRecognizer's "zip") add up to 0.35.
 const (
 	intlaCAPostalAnchoredScore = 0.7
 	intlaCAPostalKeywordScore  = 0.6

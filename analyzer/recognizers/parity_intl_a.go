@@ -10,37 +10,22 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// Owner: lane L7 (international set A) of the Presidio-parity work. Lane L7 edits this
-// function's body and its own new files only. New package-level
-// identifiers that are not constructors carry the "intla" prefix, because
-// package recognizers is shared by five lanes.
-
-// ParityIntlA returns the recognizers lane L7 adds to the default engine.
-// anonde.go's patternRecognizers() appends its output, so every engine
-// constructor (patterns-only and the -tags ner variants) picks them up
-// without another edit to anonde.go.
+// ParityIntlA returns the CA, ES, IN, SE, TH and TR recognizers added for
+// Presidio parity. anonde.go's patternRecognizers() appends them, so every
+// engine constructor picks them up.
 //
-// Gating policy (PLAN §2.3 / §1.9), per recognizer:
+// Gating policy:
 //
-//   - A surface runs context-free only when its format AND checksum come
-//     from a reachable issuing-authority source AND the checksum is strong
-//     for that surface: today only the separator-written Swedish
-//     personnummer (Skatteverket SKV 704, Luhn + birth-date check), and only
-//     when the request language is Swedish (date-stamped references share
-//     the shape; see se_personnummer.go). A Canadian postal code right
-//     after a province symbol ("ON M5V 3L9") is also accepted without a
-//     keyword: the symbol is the context.
-//   - Every other surface needs a context keyword near the match (an
-//     intlaPattern with score 0). That covers format-only recognizers (CA
-//     postal code, TR plate, ES passport), weak checksums on bare digit runs
-//     (CA SIN and SE organisationsnummer: Luhn passes 1 in 10), and
-//     checksums whose algorithm no issuing authority publishes in a form we
-//     could reach (TR national ID, TH TNIN, IN GSTIN). Lifting the gate on
-//     the latter is a one-field change once a source is accepted.
+//   - Context-free only when format and checksum come from a reachable
+//     issuing-authority source and the checksum is strong: the
+//     separator-written Swedish personnummer under language "sv", and a
+//     Canadian postal code right after a province symbol.
+//   - Every other surface needs a keyword nearby: format-only ones (CA postal
+//     code, TR plate, ES passport), weak checksums (CA SIN, SE
+//     organisationsnummer: Luhn passes 1 in 10) and unpublished algorithms
+//     (TR national ID, TH TNIN, IN GSTIN).
 //
-// All of them run for every language ("*"): the gate, not the request
-// language, is what keeps them precise (the one language-scoped rule is the
-// Swedish context-free surface above).
+// All run for every language ("*"); the gate keeps them precise.
 func ParityIntlA() []analyzer.EntityRecognizer {
 	return []analyzer.EntityRecognizer{
 		NewCASINRecognizer(),
@@ -76,29 +61,21 @@ type intlaPattern struct {
 	// contextScore is the final score of a validated match with a context
 	// keyword nearby.
 	contextScore float64
-	// require, when set, keeps a match of this pattern only if it returns
-	// true: a check on the match's surroundings (a structural anchor, or the
-	// absence of a longer token it belongs to) that is cheaper or clearer in
-	// code than in the regex. language is the request language. Optional.
+	// require, when set, drops a match unless it returns true: a check on the
+	// surroundings that is clearer in code than in the regex.
 	require func(text string, start, end int, language string) bool
 }
 
-// intlaRecognizer is the lane-L7 recognizer shape. It differs from
-// validatedRecognizer (regional.go) in three ways this lane needs:
+// intlaRecognizer is the shape of the ParityIntlA recognizers. Unlike
+// validatedRecognizer (regional.go):
 //
-//   - the context gate is per surface, so one recognizer can run a
-//     separator-written form context-free and keep the bare digit run gated;
-//   - keywords come in a case-insensitive list (matched as word prefixes, so
-//     inflected forms like "personnumret" or "pasaportes" count) and a
-//     case-sensitive acronym list (whole words), so "SIN" and "NAS" open the
-//     gate but the Spanish "sin" and Portuguese "nas" do not;
-//   - it deliberately does NOT implement analyzer.ContextProvider, so this
-//     lane's keywords never boost other recognizers' findings of a shared
-//     type, and no L7-only entity type has keywords the engine-level boost
-//     could apply: those scores are final. The one exception is the shared
-//     POSTAL_CODE type (CA postal codes): other recognizers' POSTAL_CODE
-//     keywords (USZipRecognizer's "zip", "address", ...) do boost it, up to
-//     +0.35.
+//   - the context gate is per surface, so a separator-written form can run
+//     context-free while the bare digit run stays gated;
+//   - keywords are case-insensitive word prefixes and acronyms case-sensitive
+//     whole words, so "SIN" opens the gate but the Spanish "sin" does not;
+//   - it does NOT implement analyzer.ContextProvider, so scores are final. The
+//     exception is the shared POSTAL_CODE type, which other recognizers'
+//     keywords (USZipRecognizer's "zip") boost by up to 0.35.
 type intlaRecognizer struct {
 	name     string
 	entity   string
@@ -125,16 +102,13 @@ func (r *intlaRecognizer) Analyze(_ context.Context, text string, entities []str
 	type span struct{ s, e int }
 	best := map[span]float64{}
 	var order []span
-	// A match inside a URL is dropped so the wider URL finding stands, but
-	// only when that finding can exist: if the request leaves URL out, the
-	// ID is the only redaction left.
+	// Drop matches inside a URL so the wider URL finding stands, unless the
+	// request excludes URL: then the ID is the only redaction left.
 	yieldURL := intlaWants(entities, "URL")
 	var urls [][]int
 	urlsDone := false
-	// Gated surfaces cannot match unless a keyword or acronym occurs
-	// somewhere in the text, so check that once and skip their regex scan
-	// otherwise. Most text carries none of a recognizer's keywords, and the
-	// scan is the expensive part.
+	// Skip the regex scan of gated surfaces when no keyword occurs anywhere
+	// in the text; the scan is the expensive part.
 	keywordChecked, keywordAnywhere := false, false
 	for _, p := range r.patterns {
 		free := p.score > 0 && (len(p.freeIn) == 0 || intlaContains(p.freeIn, language))
@@ -172,15 +146,14 @@ func (r *intlaRecognizer) Analyze(_ context.Context, text string, entities []str
 			score := p.contextScore
 			if !r.hasContextNear(text, s, e) {
 				if !free {
-					continue // gated surface, no keyword nearby
+					continue
 				}
 				score = p.score
 			}
 			if score > intlaYieldScore && intlaAfterDialPrefix(text, s) {
 				// Behind "+46 " or "0046 " the digits are a phone number's
-				// tail: score below every phone recognizer so a phone
-				// finding that starts at the prefix keeps its span. With no
-				// phone finding the match still redacts the digits.
+				// tail: score below phone recognizers so their span wins, but
+				// still redact when no phone finding exists.
 				score = intlaYieldScore
 			}
 			key := span{s, e}
@@ -209,9 +182,9 @@ func (r *intlaRecognizer) Analyze(_ context.Context, text string, entities []str
 	return out, nil
 }
 
-// anyKeywordIn reports whether any keyword or acronym occurs anywhere in
-// text, ignoring word boundaries. It is a superset of hasContextNear over
-// every possible window, so a false answer proves no gated match can pass.
+// anyKeywordIn reports whether any keyword or acronym occurs anywhere in text.
+// It is a superset of hasContextNear's windows, so false proves no gated match
+// can pass.
 func (r *intlaRecognizer) anyKeywordIn(text string) bool {
 	for _, ac := range r.acronyms {
 		if strings.Contains(text, ac) {
@@ -234,12 +207,10 @@ func (r *intlaRecognizer) anyKeywordIn(text string) bool {
 // intlaContextWindow runes of [s,e). The match itself is excluded so an ID
 // can never confirm itself.
 func (r *intlaRecognizer) hasContextNear(text string, s, e int) bool {
-	// A window edge that cuts an ASCII word in half would fake the word
-	// boundary keywords need ("caractéristiques" cut to "aractéristiques"
-	// reads as a word starting "arac"). Widen the edge to the end of that
-	// word, at most intlaWordTail bytes; if the word is longer still, drop
-	// the cut fragment instead. Only ASCII letters and digits count as word
-	// bytes for keyword boundaries, so only they need this.
+	// A window edge that cuts an ASCII word would fake the word boundary
+	// keywords need ("caractéristiques" cut to "aractéristiques" reads as
+	// "arac"). Widen the edge to the word's end (at most intlaWordTail
+	// bytes), or drop the fragment if the word is longer.
 	lo := intlaBackRunes(text, s, intlaContextWindow)
 	for n := 0; lo > 0 && intlaIsWordByte(text[lo-1]); n++ {
 		if n == intlaWordTail {
@@ -297,11 +268,8 @@ func intlaIsWordByte(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
 }
 
-// intlaHasWordPrefix reports whether needle occurs in hay with a word
-// boundary on its left (ASCII letters/digits count as word bytes). No right
-// boundary is required, so a keyword also matches its inflected or plural
-// forms ("passport" in "passports", "personnummer" in "personnumret" is
-// listed separately because the stem differs).
+// intlaHasWordPrefix reports whether needle occurs in hay with a word boundary
+// on its left only, so keywords also match inflected and plural forms.
 func intlaHasWordPrefix(hay, needle string) bool {
 	for i := 0; i+len(needle) <= len(hay); {
 		j := strings.Index(hay[i:], needle)
@@ -335,23 +303,15 @@ func intlaHasWord(hay, needle string) bool {
 	return false
 }
 
-// intlaIsolated rejects a span that is really a fragment of a longer token:
+// intlaIsolated rejects a span that is a fragment of a longer token:
 //
-//   - an ASCII letter, digit or underscore touching either edge, or an "@"
-//     on either side (part of an e-mail address);
-//   - a separator that joins it to more digits ("123-456-789-0",
-//     "1234567890.5"), or a hyphen that joins it to a word in front
-//     ("INV-231205-0004", "backup-20231205-0830");
-//   - a space-grouped, letter-free match with another digit group right
-//     next to it ("030 612 345 678": not a 3-3-3 SIN).
+//   - an ASCII letter, digit, underscore or "@" touching either edge;
+//   - a separator joining it to more digits ("123-456-789-0") or a hyphen
+//     joining it to a word in front ("INV-231205-0004");
+//   - a space-grouped, letter-free match next to another digit group.
 //
-// Analyze also drops a match inside a URL (intlaURLSpans) and scores a match
-// behind a dialling prefix below the phone recognizers
-// (intlaAfterDialPrefix). Without these a fixed-length ID regex
-// happily matches inside longer tokens, and a fragment that outscores the
-// wider finding (phone 0.75, URL 0.6) would replace it in conflict
-// resolution and shrink the redaction. Every check here looks at a bounded
-// number of bytes around the match, so the cost stays linear in the text.
+// Otherwise a fixed-length regex matches inside longer tokens, and a fragment
+// that outscores the wider finding would shrink the redaction.
 func intlaIsolated(text string, s, e int) bool {
 	if s > 0 {
 		b := text[s-1]
@@ -399,9 +359,8 @@ func intlaDigitGroups(m string) bool {
 	return true
 }
 
-// intlaURLSpans returns the spans URLRecognizer reports in text, using its
-// own regex (urlRE, url.go), so a match is dropped exactly where the URL
-// finding exists. The regex runs only when the text can contain a URL.
+// intlaURLSpans returns the spans URLRecognizer reports (its urlRE), so a
+// match is dropped exactly where the URL finding exists.
 func intlaURLSpans(text string) [][]int {
 	if !strings.Contains(text, "://") && !intlaHasFoldWWW(text) {
 		return nil
@@ -442,8 +401,7 @@ func intlaContains(list []string, s string) bool {
 }
 
 // intlaYieldScore is the score of a match behind a dialling prefix: below
-// every phone recognizer (PhoneRecognizer 0.75, DE 0.75-0.85, RO 0.80), above
-// the 0.3 server threshold.
+// every phone recognizer (0.75-0.85), above the 0.3 server threshold.
 const intlaYieldScore = 0.5
 
 // intlaAfterDialPrefix reports whether text[:s] ends in an international

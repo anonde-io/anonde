@@ -10,8 +10,7 @@ func TestTRNationalIDRecognizer(t *testing.T) {
 	rec := recognizers.NewTRNationalIDRecognizer()
 	id := intlaTestTCKN("234567891") // synthetic
 	id2 := intlaTestTCKN("987654321")
-	// Break only the tenth digit, keep the eleventh consistent with it: the
-	// first check must catch it on its own.
+	// Only the tenth digit is wrong.
 	bad10 := id[:9] + string('0'+(id[9]-'0'+1)%10) + id[10:]
 	intlaTestRun(t, rec, []intlaTestCase{
 		{"T.C. Kimlik No", "T.C. Kimlik No: " + id, id},

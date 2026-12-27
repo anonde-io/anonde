@@ -36,9 +36,8 @@ func TestTRLicensePlateRecognizer(t *testing.T) {
 	})
 }
 
-// TestTRLicensePlateRecognizer_IndianTailOnlyUnderEnglish checks the
-// Indian-registration guard only applies where INVehicleRegistrationRecognizer
-// runs ("en"): elsewhere no wider finding exists, so the TR match stands.
+// TestTRLicensePlateRecognizer_IndianTailOnlyUnderEnglish pins the Indian-tail
+// guard to language "en".
 func TestTRLicensePlateRecognizer_IndianTailOnlyUnderEnglish(t *testing.T) {
 	rec := recognizers.NewTRLicensePlateRecognizer()
 	text := "PLAKA NO 34 AB 1234"
@@ -56,8 +55,8 @@ func TestTRLicensePlateRecognizer_IndianTailOnlyUnderEnglish(t *testing.T) {
 	}
 }
 
-// TestTRLicensePlateRecognizer_TurkishProse checks prices, units and dates
-// in Turkish text that opens the gate ("araç", "trafik") are not plates.
+// TestTRLicensePlateRecognizer_TurkishProse pins prices, units and dates as
+// non-plates in Turkish text that opens the gate.
 func TestTRLicensePlateRecognizer_TurkishProse(t *testing.T) {
 	rec := recognizers.NewTRLicensePlateRecognizer()
 	intlaTestRunIn(t, rec, "tr", []intlaTestCase{

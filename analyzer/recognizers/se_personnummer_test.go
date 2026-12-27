@@ -23,8 +23,7 @@ func TestSEPersonnummerRecognizer(t *testing.T) {
 		{"gated: bare ten digits, no keyword", "Ring " + d, ""},
 		{"joined to a word by a hyphen", "Faktura INV-" + sep, ""},
 	})
-	// Under any other language every surface needs a keyword: date-stamped
-	// references pass the date check by construction.
+	// Outside Swedish every surface needs a keyword.
 	intlaTestRunIn(t, rec, "en", []intlaTestCase{
 		{"separated, with keyword", "Swedish personal identity number " + sep, sep},
 		{"gated: separated, no keyword", "Customer " + sep + " paid", ""},
@@ -58,9 +57,7 @@ func TestSEPersonnummerRecognizer(t *testing.T) {
 	if got := intlaTestScore(t, rec, "personnummer "+sep); got != 0.9 {
 		t.Errorf("en score with keyword %v, want 0.9", got)
 	}
-	// Behind a dialling prefix the digits are a phone number's tail: the
-	// match stays (it may be the only redaction) but scores below every phone
-	// recognizer, so a phone finding from the prefix keeps its span.
+	// Behind a dialling prefix the match scores below every phone recognizer.
 	for _, text := range []string{"personnummer +46 " + sep, "personnummer 0046 " + sep, "personnummer +46 19" + sep} {
 		if got := intlaTestScore(t, rec, text); got != 0.5 {
 			t.Errorf("%q: score %v, want 0.5", text, got)

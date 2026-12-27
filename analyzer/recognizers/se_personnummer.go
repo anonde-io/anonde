@@ -2,53 +2,31 @@ package recognizers
 
 import "regexp"
 
-// NewSEPersonnummerRecognizer detects the Swedish personal identity number
-// (personnummer) and coordination number (samordningsnummer), both emitted
-// as SE_PERSONNUMMER.
+// NewSEPersonnummerRecognizer detects the Swedish personnummer and
+// samordningsnummer, both emitted as SE_PERSONNUMMER.
 //
-// Format source: Skatteverket, "Personnummer", SKV 704 edition 8, and
-// folkbokföringslagen (1991:481) 18 §. The number is the birth date as six
-// digits (YYMMDD), a three-digit birth number, and a check digit. A hyphen
-// separates date and birth number, replaced by a plus sign in the year the
-// holder turns 100. The check digit is computed over the nine digits by
-// multiplying alternately by 2 and 1 (starting with 2), adding the digits of
-// the products, and subtracting the units digit of the sum from 10 (a
-// remainder of 10 gives 0); SKV 704's worked example is 640823-323 → 4. That
-// is the Luhn algorithm over the ten digits (luhn in credit_card.go). A
-// samordningsnummer is built the same way with 60 added to the birth day
-// (SKV 704; Skatteverket, "Samordningsnummer"). The twelve-digit form adds
-// the century in front (YYYYMMDD-NNNC).
+// Format: Skatteverket SKV 704. YYMMDD, a hyphen (plus sign from age 100), a
+// three-digit birth number and a Luhn check digit over the ten digits; a
+// samordningsnummer adds 60 to the birth day. The twelve-digit form prefixes
+// the century. Validation also requires a real calendar date.
 //
-// Validation: Luhn over the last ten digits, plus a real calendar date
-// (month 1-12, day within the month, Feb 29 only in a leap year when the
-// century is written; day 61-91 for a samordningsnummer).
-//
-// Gating, per surface:
-//   - written with its separator (YYMMDD-NNNC, YYMMDD+NNNC, YYYYMMDD-NNNC):
-//     context-free when the request language is Swedish ("sv", as Presidio
-//     scopes its recognizer), gated otherwise. Date-stamped references and
-//     timestamps ("Order 231205-0004", "20231205-0830") pass the date check
-//     by construction, so only Luhn filters them: one in ten would be
-//     flagged in text that is not Swedish. A hyphen joining the number to a
-//     word in front ("INV-231205-0004") always rejects it (intlaIsolated).
-//   - bare ten or twelve digits: gated. Swedish mobile numbers (07x...) are
-//     ten digits whose leading pairs often read as a valid date, and Luhn
-//     passes one in ten of them.
+// Gating: the separator-written form is context-free only under language "sv"
+// (as Presidio scopes it); elsewhere date-stamped references ("Order
+// 231205-0004") pass the date check and need a keyword. Bare digit runs are
+// always gated: Swedish mobile numbers often read as a valid date.
 func NewSEPersonnummerRecognizer() *intlaRecognizer {
 	return &intlaRecognizer{
 		name:   "SEPersonnummerRecognizer",
 		entity: "SE_PERSONNUMMER",
 		patterns: []intlaPattern{
-			// Separated: YYYYMMDD-NNNC or YYMMDD[-+]NNNC. The twelve-digit
-			// alternative comes first so leftmost-first matching takes the
-			// whole number.
+			// The twelve-digit alternative comes first so leftmost-first
+			// matching takes the whole number.
 			{
 				re:           regexp.MustCompile(`\b(?:(?:18|19|20)\d{6}-|\d{6}[-+])\d{4}\b`),
 				score:        intlaSEPnrSeparatedScore,
 				freeIn:       []string{"sv"},
 				contextScore: intlaSEPnrContextScore,
 			},
-			// Bare twelve or ten digits: gated.
 			{re: regexp.MustCompile(`\b(?:(?:18|19|20)\d{10}|\d{10})\b`), contextScore: intlaSEPnrContextScore},
 		},
 		keywords: []string{
@@ -57,17 +35,15 @@ func NewSEPersonnummerRecognizer() *intlaRecognizer {
 			"födelsenummer", "personal identity number", "swedish id",
 			"swedish personal", "personal number",
 		},
-		// Not "PNR": in capitals it is also the Indian Railways ten-digit
-		// booking number and the airline passenger record.
+		// Not "PNR": in capitals it is also a railway booking number.
 		acronyms:  []string{"Pnr", "pnr"},
 		normalize: intlaDigits,
 		validate:  intlaValidSEPersonnummer,
 	}
 }
 
-// SE_PERSONNUMMER scores (final, see intlaRecognizer). The context-free
-// separated form sits below PhoneRecognizer's 0.75 so a wider phone finding
-// that happens to contain the shape is never displaced by it.
+// SE_PERSONNUMMER scores (final, see intlaRecognizer). The context-free form
+// stays below PhoneRecognizer's 0.75 so it never displaces a wider phone finding.
 const (
 	intlaSEPnrSeparatedScore = 0.6
 	intlaSEPnrContextScore   = 0.9
@@ -94,10 +70,7 @@ func intlaValidSEPersonnummer(d string) bool {
 		day -= 60 // samordningsnummer
 	}
 	if !centuryKnown {
-		// Without the century, 19YY and 20YY are leap years together
-		// (YY divisible by 4) except YY = 00, where 2000 was and 1900 was
-		// not; reading the year as 20YY accepts Feb 29 in exactly those
-		// years, erring towards accepting 000229.
+		// Century unknown: 20YY differs from 19YY only for 000229, which is accepted.
 		year = 2000 + yy
 	}
 	if !intlaValidDate(year, month, day) {
