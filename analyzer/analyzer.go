@@ -6,6 +6,7 @@ import (
 	"log"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -116,9 +117,10 @@ type AnalysisConfig struct {
 	DisableNER bool
 
 	// AllowList drops findings whose matched substring (case-insensitive,
-	// trimmed) equals any value here. Use to suppress known false positives
-	// like fixture emails.
+	// trimmed) equals any value here, and the findings inside those. Use to
+	// suppress known false positives like fixture emails.
 	AllowList []string
+	allow     *allowTerms // AllowList prepared by PrepareAllowList
 	// DenyList forces DENY_LIST findings (score 1.0) for the given strings
 	// even if no recognizer fired. Matching is case-insensitive and by
 	// substring; overlapping or touching hits merge. A term also on AllowList
@@ -267,10 +269,14 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 	// map back normalized -> cleanText -> original. List entries are
 	// normalized too (normalizeTerms); the shadow pass uses them as given.
 	norm := identityNormalization(cleanText)
-	denyList, allowList := cfg.DenyList, cfg.AllowList
+	allow := cfg.allow
+	if allow == nil {
+		allow = newAllowTerms(cfg.AllowList)
+	}
+	denyList, allowList, allowSet := cfg.DenyList, allow.raw, allow.rawSet
 	if !cfg.DisableTextNormalization {
 		norm = normalizeText(cleanText)
-		denyList, allowList = normalizeTerms(denyList), normalizeTerms(allowList)
+		denyList, allowList, allowSet = normalizeTerms(denyList), allow.normalized, allow.normalizedSet
 	}
 	text = norm.text
 
@@ -515,7 +521,7 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 	conflictCB := func(winner, loser RecognizerResult) {
 		rec.ConflictResolved(conflictKind(winner), conflictKind(loser))
 	}
-	all = refineFindings(text, all, candidates, cfg, denyList, allowList, conflictCB)
+	all = refineFindings(text, all, candidates, cfg, denyList, allowList, allowSet, conflictCB)
 
 	// 9a. Normalized text -> cleanText.
 	all = norm.findingsToSource(all)
@@ -527,7 +533,7 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 	// cannot evict an NER span unrestored.
 	if norm.changed {
 		srcAll = append(srcAll, norm.findingsToSource(nerAll)...)
-		shadow := refineFindings(cleanText, srcAll, candidates, cfg, cfg.DenyList, cfg.AllowList, nil)
+		shadow := refineFindings(cleanText, srcAll, candidates, cfg, cfg.DenyList, allow.raw, allow.rawSet, nil)
 		all = backfillFindings(cleanText, all, shadow, cfg.RemoveConflicts)
 	}
 
@@ -546,7 +552,7 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 }
 
 // refineFindings applies pipeline steps 5 to 8 to findings on text.
-func refineFindings(text string, all []RecognizerResult, candidates []EntityRecognizer, cfg AnalysisConfig, denyList, allowList []string, conflictCB func(winner, loser RecognizerResult)) []RecognizerResult {
+func refineFindings(text string, all []RecognizerResult, candidates []EntityRecognizer, cfg AnalysisConfig, denyList, allowList []string, allowSet map[string]struct{}, conflictCB func(winner, loser RecognizerResult)) []RecognizerResult {
 	// 5. Context-keyword score enhancement.
 	if !cfg.DisableContextEnhancement && len(all) > 0 {
 		ctxCfg := cfg.ContextEnhancement
@@ -559,8 +565,8 @@ func refineFindings(text string, all []RecognizerResult, candidates []EntityReco
 
 	// 6. AllowList, then DenyList. The deny scan skips terms that are also
 	// allowed, so a term on both lists is not redacted.
-	if len(allowList) > 0 {
-		all = applyAllowList(text, all, allowList)
+	if len(allowSet) > 0 && len(all) > 0 {
+		all = applyAllowList(text, all, allowSet)
 	}
 	if len(denyList) > 0 {
 		all = append(all, scanDenyList(text, denyList, allowList)...)
@@ -758,26 +764,54 @@ func (m lowerMap) offset(x int, past bool) int {
 	return src + (x - dst)
 }
 
-// applyAllowList drops findings whose matched substring (trimmed,
-// case-insensitive) equals any allowlisted value.
-func applyAllowList(text string, results []RecognizerResult, allow []string) []RecognizerResult {
-	if len(results) == 0 {
-		return results
-	}
-	allowed := make(map[string]struct{}, len(allow))
+// PrepareAllowList normalizes AllowList once, for a config reused across many
+// Analyze calls (one per JSON value or log line). Call it again after
+// changing AllowList.
+func (c *AnalysisConfig) PrepareAllowList() {
+	c.allow = newAllowTerms(c.AllowList)
+}
+
+// allowTerms is AllowList as given (the shadow pass) and normalized like the
+// text (normalizeTerms), each with its trimmed, lower-cased set.
+type allowTerms struct {
+	raw, normalized       []string
+	rawSet, normalizedSet map[string]struct{}
+}
+
+func newAllowTerms(list []string) *allowTerms {
+	t := &allowTerms{raw: list, normalized: normalizeTerms(list), rawSet: normalizeAllowList(list)}
+	t.normalizedSet = normalizeAllowList(t.normalized)
+	return t
+}
+
+func normalizeAllowList(allow []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(allow))
 	for _, a := range allow {
-		allowed[strings.ToLower(strings.TrimSpace(a))] = struct{}{}
+		set[strings.ToLower(strings.TrimSpace(a))] = struct{}{}
 	}
-	out := results[:0]
+	return set
+}
+
+// applyAllowList drops findings whose matched substring (trimmed,
+// case-insensitive) is allowed, and every finding inside one of those: the
+// text is declared safe, so a phone number inside an allowed IBAN is too.
+func applyAllowList(text string, results []RecognizerResult, allowed map[string]struct{}) []RecognizerResult {
+	valid := results[:0]
+	var safe []RecognizerResult
 	for _, r := range results {
 		if r.Start < 0 || r.End > len(text) || r.Start > r.End {
 			continue
 		}
-		match := strings.ToLower(strings.TrimSpace(text[r.Start:r.End]))
-		if _, skip := allowed[match]; skip {
-			continue
+		valid = append(valid, r)
+		if _, ok := allowed[strings.ToLower(strings.TrimSpace(text[r.Start:r.End]))]; ok {
+			safe = append(safe, r)
 		}
-		out = append(out, r)
+	}
+	out := valid[:0]
+	for _, r := range valid {
+		if !slices.ContainsFunc(safe, r.ContainedIn) {
+			out = append(out, r)
+		}
 	}
 	return out
 }

@@ -296,8 +296,13 @@ type jsonLeafWalker struct {
 	dec *json.Decoder
 	fn  func(value string, base int) (string, error)
 	// all, when set, receives every string leaf at parse time, including values a later duplicate key shadows.
-	all *[]pendingLeaf
+	all   *[]pendingLeaf
+	depth int
 }
+
+// maxJSONDepth caps nesting, as encoding/json does: parseValue recurses per
+// level, and a deep enough document would overflow the stack.
+const maxJSONDepth = 10000
 
 // VisitAllJSONStringLeaves calls fn for every string value in source order with the
 // byte offset of its quoted text, including values a later duplicate key shadows.
@@ -355,6 +360,12 @@ func (w *jsonLeafWalker) parseValue() (any, error) {
 	}
 	switch t := tok.(type) {
 	case json.Delim:
+		if t == '{' || t == '[' {
+			if w.depth++; w.depth > maxJSONDepth {
+				return nil, wrapJSONParse(fmt.Errorf("nesting deeper than %d levels", maxJSONDepth))
+			}
+			defer func() { w.depth-- }()
+		}
 		switch t {
 		case '{':
 			obj := &pendingObj{vals: map[string]any{}}
@@ -537,7 +548,7 @@ func TransformLines(content string, forceJSON bool, jsonFn, textFn func(string) 
 					processed, err = textFn(cleaned)
 				}
 			} else if forceJSON {
-				return "", fmt.Errorf("ndjson line does not start with { or [: %q", trimmed)
+				return "", fmt.Errorf("ndjson line at byte %d does not start with { or [", i) // the line may hold PII
 			} else {
 				processed, err = textFn(cleaned)
 			}
@@ -607,7 +618,7 @@ func TransformLinesAt(content string, forceJSON bool, jsonFn, textFn func(line s
 					processed, err = textFn(cleaned, lineStart)
 				}
 			} else if forceJSON {
-				return "", fmt.Errorf("ndjson line does not start with { or [: %q", trimmed)
+				return "", fmt.Errorf("ndjson line at byte %d does not start with { or [", lineStart) // the line may hold PII
 			} else {
 				processed, err = textFn(cleaned, lineStart)
 			}

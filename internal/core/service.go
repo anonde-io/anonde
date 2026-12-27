@@ -352,7 +352,7 @@ func (s *Service) Synthesize(ctx context.Context, req SynthesizeRequest) (_ *Syn
 		Consistent:     req.Consistent,
 		DocumentScoped: req.DocScoped,
 	}
-	anonCfg := anonymizer.AnonymizerConfig{Operators: anonymizer.OperatorMap{"*": syn}}
+	anonCfg := anonymizer.AnonymizerConfig{Operators: anonymizer.OperatorMap{"*": syn}, AllowList: allowSet(req.AllowList)}
 	detectOnly := newDetectOnlyPolicy(req.Entities, req.DenyList, req.AllowList)
 	allFindings := make([]analyzer.RecognizerResult, 0, 8)
 
@@ -497,6 +497,8 @@ func (s *Service) Ingest(ctx context.Context, req IngestRequest) (_ *IngestRespo
 	}, analyzableContent)
 	detectOnly := newDetectOnlyPolicy(req.Entities, req.DenyList, req.AllowList)
 
+	allow := allowSet(req.AllowList)
+
 	// anonymizeText anonymizes one input segment. base is the byte offset of
 	// that segment within the submitted document, used to translate the
 	// analyzer's segment-local finding offsets into the document-relative
@@ -534,8 +536,8 @@ func (s *Service) Ingest(ctx context.Context, req IngestRequest) (_ *IngestRespo
 		// BEFORE the merge so a kept UUID is never folded into a redacted
 		// neighbour; anonymizable returns a fresh slice because the merge
 		// reorders its argument in place.
-		toAnonymize := anonymizer.MergeAdjacentSameType(detectOnly.anonymizable(input, localFindings), input)
-		localFindings = anonymizer.MergeAdjacentSameType(localFindings, input)
+		toAnonymize := dropAllowed(input, anonymizer.MergeAdjacentSameType(detectOnly.anonymizable(input, localFindings), input), allow)
+		localFindings = dropAllowed(input, anonymizer.MergeAdjacentSameType(localFindings, input), allow)
 
 		cfg := anonymizer.AnonymizerConfig{Operators: anonymizer.OperatorMap{}}
 		entityOperators := map[string]*tokenOperator{}

@@ -257,7 +257,7 @@ func (p *pdfRedactorImpl) redactText(ctx context.Context, raw []byte, req Redact
 	if err != nil {
 		return nil, RedactStats{}, fmt.Errorf("text mode: analyze: %w", err)
 	}
-	findings = anonymizer.MergeAdjacentSameType(findings, extracted)
+	findings = dropAllowed(extracted, anonymizer.MergeAdjacentSameType(findings, extracted), allowSet(cfg.AllowList))
 
 	op, err := buildTextModeOperator(req.Operator, req.MaskChar)
 	if err != nil {

@@ -243,8 +243,8 @@ message AnalyzerOptions {
   // disable_ner = true → skip NER recognizers (pattern-only path).
   bool disable_ner = 5;
   // allow_list drops findings whose matched text, trimmed, equals one of these values
-  // (case-insensitive), e.g. known false positives. Applied after deny_list, so a term in both
-  // is NOT redacted. At most 256 entries of at most 256 bytes each; over either limit is
+  // (case-insensitive), and the findings inside them, e.g. known false positives. Applied after
+  // deny_list, so a term in both is NOT redacted. At most 256 entries of at most 256 bytes each; over either limit is
   // InvalidArgument (HTTP 400).
   repeated string allow_list = 6;
   // deny_list forces a finding for every occurrence of each value, even where no recognizer fires:
