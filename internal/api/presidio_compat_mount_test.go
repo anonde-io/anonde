@@ -14,7 +14,6 @@ import (
 	"github.com/anonde-io/anonde/internal/api/presidiocompat"
 )
 
-// presidioRoutes is the Presidio REST surface as a client addresses it.
 var presidioRoutes = []struct{ method, path string }{
 	{http.MethodPost, "/presidio/analyze"},
 	{http.MethodGet, "/presidio/recognizers"},
@@ -26,8 +25,6 @@ var presidioRoutes = []struct{ method, path string }{
 	{http.MethodGet, "/presidio/deanonymizers"},
 }
 
-// TestPresidioCompat_MountStripsPrefix checks every Presidio route reaches
-// the compat handler with the /presidio prefix stripped.
 func TestPresidioCompat_MountStripsPrefix(t *testing.T) {
 	srv := NewHTTPServer(newTestService())
 	var seen []string
@@ -57,10 +54,6 @@ func TestPresidioCompat_MountStripsPrefix(t *testing.T) {
 	}
 }
 
-// TestPresidioCompat_RoutesServedByCompatPackage checks, through the real
-// Routes() stack and the real presidiocompat.New, that every Presidio
-// route is routed (not 404 / 405). It asserts nothing about the answer
-// itself, which belongs to the compat package.
 func TestPresidioCompat_RoutesServedByCompatPackage(t *testing.T) {
 	srv := NewHTTPServer(newTestService())
 	ts := httptest.NewServer(srv.Routes())
@@ -83,8 +76,6 @@ func TestPresidioCompat_RoutesServedByCompatPackage(t *testing.T) {
 	}
 }
 
-// TestPresidioCompat_ExistingRoutesUnaffected checks the mount does not
-// shadow the routes that were there before it.
 func TestPresidioCompat_ExistingRoutesUnaffected(t *testing.T) {
 	srv := NewHTTPServer(newTestService())
 	ts := httptest.NewServer(srv.Routes())
@@ -111,9 +102,6 @@ func TestPresidioCompat_ExistingRoutesUnaffected(t *testing.T) {
 	}
 }
 
-// TestPresidioCompat_DepsReachHandler proves what SetPresidioCompat is given
-// arrives at the handler, and that the server fills Ready and RequestID
-// from itself.
 func TestPresidioCompat_DepsReachHandler(t *testing.T) {
 	engine := anonde.DefaultAnalyzerEngine()
 	srv := NewHTTPServer(newTestService())
@@ -178,8 +166,6 @@ func TestPresidioCompat_DepsReachHandler(t *testing.T) {
 	}
 }
 
-// TestPresidioCompat_CallerReadyAndRequestIDWin checks the server only fills
-// Ready and RequestID when the caller left them nil.
 func TestPresidioCompat_CallerReadyAndRequestIDWin(t *testing.T) {
 	srv := NewHTTPServer(newTestService())
 	srv.SetPresidioCompat(presidiocompat.Deps{
@@ -200,9 +186,6 @@ func TestPresidioCompat_CallerReadyAndRequestIDWin(t *testing.T) {
 	}
 }
 
-// TestPresidioCompat_UnwiredServerHasNilAnalyzer: an embedder that never
-// calls SetPresidioCompat still gets the mount, with a nil Analyzer the
-// handlers must refuse to run on.
 func TestPresidioCompat_UnwiredServerHasNilAnalyzer(t *testing.T) {
 	srv := NewHTTPServer(newTestService())
 	var got presidiocompat.Deps
@@ -223,9 +206,6 @@ func TestPresidioCompat_UnwiredServerHasNilAnalyzer(t *testing.T) {
 	}
 }
 
-// TestPresidioCompat_BodyCap proves /presidio/ sits behind the same
-// request-body cap as /v1/: a handler reading an oversized body gets
-// *http.MaxBytesError.
 func TestPresidioCompat_BodyCap(t *testing.T) {
 	srv := NewHTTPServer(newTestService())
 	srv.SetMaxRequestBytes(64)
@@ -255,9 +235,6 @@ func TestPresidioCompat_BodyCap(t *testing.T) {
 	}
 }
 
-// TestPresidioCompat_HealthNotAudited: /presidio/health is a probe target
-// like /healthz, so it stays out of the audit log; other compat routes
-// are audited.
 func TestPresidioCompat_HealthNotAudited(t *testing.T) {
 	buf := installCapturingLogger(t)
 	srv := NewHTTPServer(newTestService())
@@ -289,5 +266,4 @@ func TestPresidioCompat_HealthNotAudited(t *testing.T) {
 	}
 }
 
-// Compile-time check: the live engine satisfies the compat Analyzer.
 var _ presidiocompat.Analyzer = (*analyzer.AnalyzerEngine)(nil)

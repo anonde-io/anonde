@@ -17,12 +17,9 @@ import (
 	"github.com/anonde-io/anonde/internal/store"
 )
 
-// TestPresidioCompatDeps_LiveEngine checks the compat surface is wired to
-// the booted engine and the native API's defaults.
 func TestPresidioCompatDeps_LiveEngine(t *testing.T) {
 	engine := anonde.DefaultAnalyzerEngine()
-	// A real Recorder (a pointer), so the identity check below cannot pass
-	// by two zero-size no-op values comparing equal.
+	// Real Recorder: two zero-size no-ops would compare equal.
 	rec := metrics.New(prometheus.NewRegistry())
 	d := presidioCompatDeps(engine, rec, "patterns")
 
@@ -49,8 +46,6 @@ func TestPresidioCompatDeps_LiveEngine(t *testing.T) {
 	}
 }
 
-// TestPresidioCompatDeps_RecognizersReadAtCallTime: a registry swapped in
-// after wiring is the one the compat surface reads.
 func TestPresidioCompatDeps_RecognizersReadAtCallTime(t *testing.T) {
 	engine := anonde.DefaultAnalyzerEngine()
 	d := presidioCompatDeps(engine, metrics.NewNoop(), "patterns")
@@ -61,9 +56,6 @@ func TestPresidioCompatDeps_RecognizersReadAtCallTime(t *testing.T) {
 	}
 }
 
-// TestPresidioCompat_InsideConcurrencyBudget composes the handler the way
-// main() does and checks /presidio/ is rejected once the budget is full,
-// like every other route.
 func TestPresidioCompat_InsideConcurrencyBudget(t *testing.T) {
 	engine := anonde.DefaultAnalyzerEngine()
 	svc := core.NewService(engine, anonde.DefaultAnonymizerEngine(),
@@ -75,7 +67,7 @@ func TestPresidioCompat_InsideConcurrencyBudget(t *testing.T) {
 	ts := httptest.NewServer(limiter.wrap(httpAPI.Routes()))
 	defer ts.Close()
 
-	limiter.sem <- struct{}{} // occupy the only slot
+	limiter.sem <- struct{}{}
 	resp, err := http.Get(ts.URL + "/presidio/health")
 	if err != nil {
 		t.Fatal(err)
@@ -85,7 +77,7 @@ func TestPresidioCompat_InsideConcurrencyBudget(t *testing.T) {
 		t.Fatalf("status with budget full = %d, want 429", resp.StatusCode)
 	}
 
-	<-limiter.sem // free it
+	<-limiter.sem
 	resp, err = http.Get(ts.URL + "/presidio/health")
 	if err != nil {
 		t.Fatal(err)
