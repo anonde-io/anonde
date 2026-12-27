@@ -243,18 +243,10 @@ const adHocRecognizerPrefix = "presidiocompat.adhoc."
 // analyzeText runs the engine and the ad-hoc recognizers on one text and
 // returns Presidio-shaped results in code-point offsets.
 //
-// The engine applies the allow list, the score threshold and conflict
-// resolution in that order, so dropping a finding never takes text it had
-// displaced. The entity filter and a regex allow list can only run after the
-// engine; when either drops an engine finding, that finding may have won a
-// conflict, so the engine is asked again for its unresolved findings and
-// every one passing the filters is kept. Ad-hoc findings pass their own
-// threshold and allow list, then everything merges (mergeFindings).
-//
-// Metrics: engine calls record no findings (engineView); each returned
-// finding is recorded once (recordFindings), and conflicts once: the first
-// call's count only if its resolution stands, else mergeFindings resolves
-// them again.
+// The entity filter and a regex allow list can only run after the engine, and
+// a finding they drop may have won a conflict, so the engine is asked again
+// for its unresolved findings. Metrics: engine calls record no findings
+// (engineView); each returned finding and conflict is recorded once.
 func (s *server) analyzeText(ctx context.Context, text string, p *analyzePlan, span metrics.RequestSpan, budget *matchBudget, found *int) ([]resultJSON, error) {
 	cfg := analyzer.AnalysisConfig{
 		Language:                 p.language,
@@ -450,14 +442,11 @@ func (c *conflictLog) replay(rec metrics.Recorder) {
 	}
 }
 
-// mergeFindings resolves overlaps with the engine's conflict resolution
-// (analyzer.RemoveConflictsWithCallback), but a loser is not dropped whole:
-// each stretch of it that no survivor covers comes back as a finding of that
-// loser, going to the one the engine would pick when several cover it (a UUID
-// or coordinate pair last). Only-white-space stretches are dropped and edge
-// white space holding a line break is trimmed. Each output is matched back
-// to its input, so display name, explanation and ad-hoc pattern are that
-// input's.
+// mergeFindings resolves overlaps with the engine's conflict resolution, but
+// each stretch of a loser that no survivor covers comes back as a finding of
+// that loser (the engine's pick when several cover it), so a partly
+// overlapping loser is not left in the clear. White-space-only stretches are
+// dropped and edge white space holding a line break is trimmed.
 //
 // Invariant: output coverage is a superset of input coverage, except white
 // space in leftover stretches. O(n log n); checks the request's budget.

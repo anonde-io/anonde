@@ -16,20 +16,12 @@ import (
 	"unicode/utf8"
 )
 
-// Request-supplied regexes (ad-hoc patterns, deny lists, regex allow list)
-// are written for Python's `regex` module. They run on Go's regexp/syntax
-// programs with a small matcher (pyRegex.find) that keeps the Python
-// semantics RE2 would silently change:
-//
-//   - \w \W \d \D \s \S and \b \B are Unicode (ASCII under the ASCII flag);
-//   - {,n} means {0,n}; \Z is the end of text; \uXXXX and \UXXXXXXXX are
-//     code points;
-//   - case-insensitive matching follows Python's case pairs (pyfold.go).
-//
+// Request-supplied regexes are written for Python's `regex` module but run on
+// Go's regexp/syntax programs through pyRegex.find, which keeps the Python
+// semantics RE2 would change: Unicode \w \d \s \b (ASCII under the ASCII
+// flag), {,n} as {0,n}, \Z, \u/\U escapes and Python case pairs (pyfold.go).
 // Syntax with no RE2 equivalent (lookarounds, backreferences, atomic groups,
-// possessive quantifiers, VERBOSE, POSIX classes, \Q…\E) is refused with
-// 400, never dropped. The matcher checks the request's context and time
-// budget as it goes.
+// possessive quantifiers, VERBOSE, POSIX classes, \Q..\E) is refused with 400.
 
 // Python regex flag bits as Presidio passes them; the `regex` module's ASCII
 // bit is 128, not the stdlib re's 256.
