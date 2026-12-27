@@ -19,8 +19,8 @@
   "paths": {
     "/v1/analyses": {
       "post": {
-        "summary": "AnalyzeContent runs detection only: it returns the PII findings for\nthe submitted content and anonymizes nothing. It never reads or writes\nthe vault or the anonymization store and never mints tokens, so it\nneeds no tenant_id. The analyzer runs exactly as it does for\nCreateAnonymization (same segmenting, sanitising, deny_list merge and\nadjacent same-type merge), so both endpoints detect the same spans.\nOne exception: in JSON, AnalyzeContent also reports string values that\na later duplicate key shadows. CreateAnonymization drops those values\nfrom its output (JSON keeps the last one), but they are still in the\nsubmitted content. Object keys are not analyzed, as in\nCreateAnonymization.",
-        "description": "Offsets are byte offsets into the submitted content and, unlike the\ngeneral caveat on Finding, they are EXACT: they are mapped back\nthrough JSON string escapes, ANSI escape sequences, UTF-8 repair and\nthe per-line split. A span that starts or ends inside an escape is\nwidened to cover the whole escape, so slicing the submitted content\nby [start, end) always covers the detected text.\n\nREST: POST /v1/analyses",
+        "summary": "AnalyzeContent runs detection only and returns the findings without anonymizing. It never\ntouches the vault or the store and mints no tokens, so it needs no tenant_id. It detects the\nsame spans as CreateAnonymization, except that in JSON it also reports string values a later\nduplicate key shadows (they are still in the submitted content).",
+        "description": "Offsets are EXACT byte offsets into the submitted content, mapped back through JSON escapes,\nANSI sequences, UTF-8 repair and the per-line split; a span inside an escape is widened to\ncover the whole escape.\n\nREST: POST /v1/analyses",
         "operationId": "Service_AnalyzeContent",
         "responses": {
           "200": {
@@ -53,7 +53,7 @@
     },
     "/v1/anonymizations": {
       "post": {
-        "summary": "CreateAnonymization analyzes content, mints a token for each\ndetected entity, persists the (token → cleartext) map in the\nvault, and stores the anonymization keyed by (tenant_id, id).\nUUIDs are reported in findings but left as they are, with no\ntoken, unless the request's entities list names UUID or a\ndeny_list term lies inside that UUID.",
+        "summary": "CreateAnonymization analyzes content, mints a token for each\ndetected entity, persists the (token → cleartext) map in the\nvault, and stores the anonymization keyed by (tenant_id, id).\nUUIDs are reported but not tokenized, unless entities names UUID\nor a deny_list term lies inside one.",
         "description": "REST: POST /v1/anonymizations   (tenant_id + optional id in body)",
         "operationId": "Service_CreateAnonymization",
         "responses": {
@@ -204,7 +204,7 @@
           },
           {
             "name": "allowList",
-            "description": "allow_list / deny_list: same semantics and limits as\nAnalyzerOptions.allow_list / deny_list, applied to the text the PDF\npipeline extracts (OCR words in visual mode). Over REST pass them as\nrepeated query parameters: ?allow_list=ACME%20GmbH\u0026allow_list=...\nProxies and load balancers often log query strings, and deny terms\nare often the very names to hide: when they are sensitive, call\nAnonymizePDF over Connect or gRPC, where the lists travel in the\nrequest body. They add to any server-side default list; they never\nreplace it.",
+            "description": "allow_list / deny_list: same semantics and limits as AnalyzerOptions, applied to the text the\nPDF pipeline extracts (OCR words in visual mode). Over REST pass them as repeated query\nparameters: ?allow_list=ACME%20GmbH\u0026allow_list=... Query strings are often logged, so for\nsensitive terms use Connect or gRPC, where lists travel in the body. They add to any\nserver-side default list.",
             "in": "query",
             "required": false,
             "type": "array",
@@ -387,7 +387,7 @@
     },
     "/v1/entities": {
       "get": {
-        "summary": "ListEntities lists the entity types the running server can detect,\nwith the recognizers that emit each one. It is read from the live\nrecognizer registry on every call (never a hard-coded list), so it\nreflects the build (patterns-only vs NER) and any recognizer added\nor removed at runtime.",
+        "summary": "ListEntities lists the entity types the running server can detect and the recognizers that\nemit each, read from the live recognizer registry on every call, so it reflects the build\n(patterns-only vs NER) and runtime changes.",
         "description": "REST: GET /v1/entities?language={language}",
         "operationId": "Service_ListEntities",
         "responses": {
@@ -407,7 +407,7 @@
         "parameters": [
           {
             "name": "language",
-            "description": "Only list recognizers that run for this language (exact match, as\nAnalyzerOptions.language is matched) plus the language-agnostic\nones. Empty = every recognizer.",
+            "description": "Only recognizers that run for this language (exact match) plus language-agnostic ones.\nEmpty = every recognizer.",
             "in": "query",
             "required": false,
             "type": "string"
@@ -588,7 +588,7 @@
         },
         "contentFormat": {
           "type": "string",
-          "description": "text | json | ndjson | logs | auto. Empty = text. pdf is rejected\nwith InvalidArgument: use POST /v1/anonymizations/pdf for PDFs."
+          "description": "text | json | ndjson | logs | auto. Empty = text. pdf is rejected with InvalidArgument: use\nPOST /v1/anonymizations/pdf."
         },
         "options": {
           "$ref": "#/definitions/v1AnalyzerOptions"
@@ -608,7 +608,7 @@
         },
         "language": {
           "type": "string",
-          "description": "language the analyzer ran with: options.language if set, else the\nauto-detected language, else the server default."
+          "description": "language the analyzer ran with: options.language, else auto-detected, else the server default."
         },
         "contentFormat": {
           "type": "string",
@@ -647,14 +647,14 @@
           "items": {
             "type": "string"
           },
-          "description": "allow_list drops any finding whose matched text, trimmed of\nsurrounding whitespace, equals one of these values\n(case-insensitive). Use it for known false positives such as a\nfixture e-mail or the company's own name. It is applied after\ndeny_list, so a term listed in both is NOT redacted.\nAt most 256 entries, each at most 256 bytes; a list or entry over\neither limit is rejected with InvalidArgument (HTTP 400)."
+          "description": "allow_list drops findings whose matched text, trimmed, equals one of these values\n(case-insensitive), e.g. known false positives. Applied after deny_list, so a term in both\nis NOT redacted. At most 256 entries of at most 256 bytes each; over either limit is\nInvalidArgument (HTTP 400)."
         },
         "denyList": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "deny_list forces a finding for every occurrence of each value, even\nwhere no recognizer fires. Matching is case-insensitive and by\nsubstring (no word boundary: \"ann\" also hits \"Hannover\", so use\ndistinctive terms), overlapping occurrences included, and sees\nthrough ANSI escape sequences. Blank and duplicate entries are\nignored. A match is reported as entity_type DENY_LIST, score 1.0,\nrecognizer DenyListScanner, unless it lies inside another finding,\nwhich then stays as detected; a match that partly overlaps other\nfindings is merged with them into one DENY_LIST span covering all of\nthem. Adding a term therefore never redacts less. Same limits as\nallow_list, plus at most 100000 deny_list findings per request:\noverlapping matches of one term are one finding, matches that only\ntouch are separate ones. More is rejected with InvalidArgument\n(HTTP 400). In logs and ndjson content a term is matched within one\nline (or, on a JSON line, within one decoded string value), so a term\nholding a line break matches there only inside a JSON string that\nholds one (written \\n)."
+          "description": "deny_list forces a finding for every occurrence of each value, even where no recognizer fires.\nMatching is case-insensitive substring (no word boundary: \"ann\" hits \"Hannover\"), overlaps\nincluded, and sees through ANSI escapes. Blank and duplicate entries are ignored. A match is\nreported as DENY_LIST, score 1.0, recognizer DenyListScanner, unless it lies inside another\nfinding, which stays as detected; a match partly overlapping findings is merged with them\ninto one DENY_LIST span. Adding a term never redacts less. Same limits as allow_list, plus at\nmost 100000 findings per request (overlapping matches of one term are one finding; touching\nones are separate), else InvalidArgument (HTTP 400). In logs and ndjson a term matches within\none line (on a JSON line, one decoded string value)."
         }
       },
       "description": "AnalyzerOptions are optional overrides for the analyzer pipeline.\nEmpty values fall back to service defaults."

@@ -59,9 +59,8 @@ func TestVisitAllJSONStringLeaves_CallbackErrorStopsWalk(t *testing.T) {
 	}
 }
 
-// TestJSONParseError_TypedAndMessageUnchanged: every JSON transform
-// reports invalid input as a JSONParseError carrying the existing
-// "parse json content: " message, and a callback error as itself.
+// TestJSONParseError_TypedAndMessageUnchanged: invalid input yields a JSONParseError with the
+// existing message; a callback error is returned as itself.
 func TestJSONParseError_TypedAndMessageUnchanged(t *testing.T) {
 	t.Parallel()
 	id := func(s string) (string, error) { return s, nil }
@@ -82,9 +81,8 @@ func TestJSONParseError_TypedAndMessageUnchanged(t *testing.T) {
 	}
 }
 
-// TestTransformLines_FallbackOnlyOnParseError: logs mode re-runs a line
-// as text only when it is not valid JSON, and ndjson prefixes only parse
-// errors. A callback error from a valid JSON line propagates unchanged.
+// TestTransformLines_FallbackOnlyOnParseError: logs falls back to text, and ndjson prefixes,
+// only on parse errors; callback errors propagate.
 func TestTransformLines_FallbackOnlyOnParseError(t *testing.T) {
 	t.Parallel()
 	boom := errors.New("boom")
@@ -114,7 +112,6 @@ func TestTransformLines_FallbackOnlyOnParseError(t *testing.T) {
 		}
 	}
 
-	// Parse errors keep their existing behavior.
 	for _, run := range []func() (string, error){
 		func() (string, error) { return TransformLines("{not json\n", false, parsing, text) },
 		func() (string, error) { return TransformLinesAt("{not json\n", false, parsingAt, textAt) },

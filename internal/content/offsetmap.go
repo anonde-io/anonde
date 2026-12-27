@@ -9,28 +9,20 @@ import (
 	"unicode/utf8"
 )
 
-// OffsetMap translates byte offsets in a derived string (ANSI-stripped,
-// UTF-8-repaired, JSON-unescaped or lower-cased text) back to the string
-// it was derived from. Bytes outside every edit were copied 1:1. A span
-// that starts or ends inside an edit (for example inside the two bytes
-// "\n" decoded from the source escape `\n`) is widened to cover the
-// whole source of that edit, so a mapped span never covers less of the
-// source than the derived span covered of the derived text.
-//
-// A nil *OffsetMap is the identity.
+// OffsetMap maps byte offsets in a derived string (ANSI-stripped, UTF-8-repaired, JSON-unescaped or
+// lower-cased) back to its source. A span that starts or ends inside an edit is widened to the
+// edit's whole source, so a mapped span never covers less. A nil *OffsetMap is the identity.
 type OffsetMap struct {
 	// base is the source offset of derived byte 0 when no edit precedes it.
 	base  int
 	edits []offsetEdit
 }
 
-// offsetEdit records that derived bytes [dst, dst+dstLen) came from source
-// bytes [src, src+srcLen). dstLen == 0 is a removal (an escape sequence).
-// Edits are appended in source order, so dst is non-decreasing.
+// offsetEdit records that derived bytes [dst, dst+dstLen) came from source bytes
+// [src, src+srcLen); dstLen == 0 is a removal. Edits are appended in source order.
 type offsetEdit struct{ dst, dstLen, src, srcLen int }
 
-// ShiftMap returns the map for a substring that starts at byte k of its
-// source: derived offset x is source offset k+x.
+// ShiftMap returns the map for a substring starting at byte k of its source.
 func ShiftMap(k int) *OffsetMap { return &OffsetMap{base: k} }
 
 func (m *OffsetMap) add(dst, dstLen, src, srcLen int) {
@@ -151,16 +143,13 @@ func SanitizeUTF8Mapped(s string) (string, *OffsetMap) {
 	return b.String(), m
 }
 
-// errJSONString reports a malformed JSON string literal. Callers only feed
-// literals encoding/json has already accepted, so seeing it means the map
-// and the decoder disagree.
+// errJSONString reports a malformed literal; input was already accepted by encoding/json,
+// so it signals a map/decoder mismatch.
 var errJSONString = errors.New("malformed JSON string literal")
 
-// DecodeJSONStringMapped decodes the JSON string literal whose content
-// starts at src[start] (the byte after the opening quote) and returns the
-// decoded value plus the map from decoded offsets to offsets in src. It
-// decodes exactly as encoding/json does: invalid UTF-8 bytes and unpaired
-// surrogate escapes become U+FFFD.
+// DecodeJSONStringMapped decodes the JSON string literal whose content starts at src[start]
+// and returns the value plus the map from decoded offsets to src. Like encoding/json,
+// invalid UTF-8 bytes and unpaired surrogate escapes become U+FFFD.
 func DecodeJSONStringMapped(src string, start int) (string, *OffsetMap, error) {
 	var b strings.Builder
 	m := &OffsetMap{base: start}
@@ -285,11 +274,8 @@ func lowerMapped(s string) (string, *OffsetMap) {
 	return b.String(), m
 }
 
-// hasLowerCaseLengthShift reports whether strings.ToLower(s) would move
-// any byte offset: some rune (or invalid byte, which strings.ToLower
-// turns into the 3-byte U+FFFD) lower-cases to a different UTF-8 length.
-// It mirrors strings.ToLower, which maps every rune through
-// unicode.ToLower once the string is not pure ASCII.
+// hasLowerCaseLengthShift reports whether strings.ToLower(s) moves any byte offset: a rune (or
+// invalid byte, which becomes 3-byte U+FFFD) whose lower case has a different UTF-8 length.
 func hasLowerCaseLengthShift(s string) bool {
 	for i := 0; i < len(s); {
 		if s[i] < utf8.RuneSelf {
