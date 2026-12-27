@@ -58,8 +58,8 @@ func TestNormalizeText_Cases(t *testing.T) {
 		{"ZWJ before folding symbol", "a\u200D\uFF20b", "a@b"},
 		{"ZWJ after folding symbol", "a\uFF20\u200Db", "a@b"},
 		{"ZWJ between ASCII and space", "1 \u200D2", "1 2"},
-		// Edge positions: joiner with a missing neighbour is kept, but a
-		// removed character next to it still goes.
+		// Edges: a joiner with a missing neighbour is kept; an adjacent removed
+		// character still goes.
 		{"joiner at start", "\u200D1\u200B", "\u200D1"},
 		{"joiner at end", "1\u200D", "1\u200D"},
 	}
@@ -77,8 +77,7 @@ func TestNormalizeText_Cases(t *testing.T) {
 	}
 }
 
-// TestNormalizeText_Unchanged covers text the normalizer must leave alone,
-// byte for byte and without allocating a mapping.
+// TestNormalizeText_Unchanged covers text the normalizer must leave alone.
 func TestNormalizeText_Unchanged(t *testing.T) {
 	cases := map[string]string{
 		"ascii":                  "Patient Herr Müller, Tel 030-1234567",
@@ -117,14 +116,12 @@ func TestNormalizeText_InvalidUTF8NextToInvisible(t *testing.T) {
 	checkAlignment(t, in, got)
 }
 
-// refLeadSymbols are the full-width symbols that fold before a letter or
-// digit (spelled out here, independent of isLeadSymbol).
+// refLeadSymbols spells out isLeadSymbol independently.
 const refLeadSymbols = "＋（）－．／＃＠＿："
 
-// refNormalize is an independent, quadratic reference for normalizeText. It
-// works on a rune slice and looks up each character's neighbours directly,
-// instead of the single-pass cluster walk in normalize.go, and returns the
-// normalized text plus the source byte range of every normalized byte.
+// refNormalize is a quadratic reference for normalizeText that looks up
+// neighbours directly instead of walking clusters. It returns the normalized
+// text and the source byte range of every normalized byte.
 func refNormalize(src string) (text string, starts, ends []int) {
 	type rr struct {
 		r         rune
@@ -141,10 +138,7 @@ func refNormalize(src string) (text string, starts, ends []int) {
 	alnum := func(k int) bool {
 		return rs[k].class == ncFullAlnum || rs[k].r < 0x80 && isASCIIAlnum(rs[k].r)
 	}
-	// symbolFolds: walk out of the run of full-width symbols (and the
-	// invisibles between them) to the visible character on each side; a
-	// lead symbol also folds when the next visible character is alnum, and
-	// "）" when the previous one is.
+	// symbolFolds: walk out of the symbol run to the visible neighbours.
 	symbolFolds := func(k int) bool {
 		l := k - 1
 		for l >= 0 && (!visible(l) || rs[l].class == ncFullSymbol) {
@@ -215,8 +209,8 @@ func refNormalize(src string) (text string, starts, ends []int) {
 	return b.String(), starts, ends
 }
 
-// checkAlignment verifies normalizeText(src) against refNormalize, byte by
-// byte, plus the structural invariants the mapping relies on.
+// checkAlignment verifies normalizeText(src) against refNormalize and the
+// mapping invariants.
 func checkAlignment(t *testing.T, src string, got normalizedText) {
 	t.Helper()
 	wantText, starts, ends := refNormalize(src)
@@ -244,7 +238,6 @@ func checkAlignment(t *testing.T, src string, got normalizedText) {
 			t.Fatalf("byte %d: ranges overlap or decrease", j)
 		}
 	}
-	// Runs tile the normalized text in order.
 	next := 0
 	for _, r := range got.runs {
 		if r.norm != next || r.n <= 0 || (r.width != 1 && r.width != 3) {
@@ -258,8 +251,7 @@ func checkAlignment(t *testing.T, src string, got normalizedText) {
 }
 
 // TestNormalizeText_Differential compares normalizeText with refNormalize on
-// random strings drawn from the characters that matter, then checks the
-// span mappings on every rune-aligned span.
+// random strings, then checks span mappings.
 func TestNormalizeText_Differential(t *testing.T) {
 	alphabet := []string{
 		"a", "Z", "4", "@", ".", " ", "-", "é", "中", "ب", "क्", "👩",
@@ -281,8 +273,7 @@ func TestNormalizeText_Differential(t *testing.T) {
 	}
 }
 
-// FuzzNormalizeText runs the same checks on fuzzer input. Seeds run as part
-// of go test.
+// FuzzNormalizeText runs the same checks on fuzzer input.
 func FuzzNormalizeText(f *testing.F) {
 	for _, s := range []string{
 		"jane\u200B@example.com", "jane\uFF20example.com", "4000\u200D0012\u200D3456",
@@ -302,8 +293,7 @@ func FuzzNormalizeText(f *testing.F) {
 	})
 }
 
-// checkSpanMapping checks toSource on every rune-aligned span of the
-// normalized text.
+// checkSpanMapping checks toSource on every rune-aligned span.
 func checkSpanMapping(t *testing.T, src string, got normalizedText) {
 	t.Helper()
 	var bounds []int // rune boundaries of the normalized text
@@ -311,8 +301,8 @@ func checkSpanMapping(t *testing.T, src string, got normalizedText) {
 		bounds = append(bounds, i)
 	}
 	bounds = append(bounds, len(got.text))
-	// Rune boundaries of the source as the decoder sees them (for invalid
-	// UTF-8 every stray byte is its own rune, so RuneStart is not enough).
+	// Source rune boundaries as the decoder sees them: invalid bytes are
+	// their own runes, so RuneStart is not enough.
 	srcBound := map[int]bool{len(src): true}
 	for i := range src {
 		srcBound[i] = true
@@ -325,8 +315,7 @@ func checkSpanMapping(t *testing.T, src string, got normalizedText) {
 			if !ok {
 				t.Fatalf("toSource(%d,%d) not ok for %+q", s, e, src)
 			}
-			// UTF-8 boundaries in the source (the normalized span is rune
-			// aligned, so no widening should be needed).
+			// Source UTF-8 boundaries; no widening should be needed.
 			if !srcBound[os] || !srcBound[oe] {
 				t.Fatalf("toSource(%d,%d) = [%d,%d) not on rune boundaries of %+q", s, e, os, oe, src)
 			}
@@ -339,9 +328,8 @@ func checkSpanMapping(t *testing.T, src string, got normalizedText) {
 			if got.srcStart(s) != os || got.srcEnd(e-1) != oe {
 				t.Fatalf("toSource(%d,%d) = [%d,%d), want [%d,%d)", s, e, os, oe, got.srcStart(s), got.srcEnd(e-1))
 			}
-			// The source span is exactly the surface of the normalized span:
-			// every source byte in it either produced a normalized byte in
-			// [s,e) or belongs to a character normalization removed.
+			// Every source byte in the span produced a byte in [s,e) or was
+			// removed.
 			for p := os; p < oe; p++ {
 				produced := false
 				for j := s; j < e; j++ {
@@ -501,9 +489,8 @@ func TestCoveredIntervals(t *testing.T) {
 	}
 }
 
-// benchText builds roughly n bytes of mixed EN/DE prose with PII. dirty
-// sprinkles zero-width spaces, a ZWJ-joined card and full-width e-mails, so
-// the slow path (mapping + second pattern pass) is exercised.
+// benchText builds about n bytes of EN/DE prose with PII; dirty adds
+// invisibles, a ZWJ-joined card and full-width e-mails (the slow path).
 func benchText(n int, dirty bool) string {
 	clean := "Patient Herr Müller, geboren 14.03.1962, Hauptstr. 8, 10115 Berlin, Tel 030-12345678. " +
 		"Please contact jane.roe@example.com about invoice 4711 before Friday; the account is DE12 3456 7898 7654 3210 00. " +
@@ -538,8 +525,8 @@ func BenchmarkNormalizeText(b *testing.B) {
 	}
 }
 
-// normFake is a scripted recognizer for engine-level normalization tests. It
-// records every text it is called with; fn decides the outcome per text.
+// normFake is a scripted recognizer that records the texts it sees; fn decides
+// the outcome per text.
 type normFake struct {
 	name string
 	fn   func(text string) ([]RecognizerResult, error)
@@ -661,8 +648,7 @@ func TestEngineNormalization_SourcePassFailureKeepsNormalizedFindings(t *testing
 }
 
 func TestEngineNormalization_NormalizedPassFailureKeepsSourceFindings(t *testing.T) {
-	// Without normalization the recognizer would have run on the source text
-	// and found "IBAN"; an error on the normalized text must not lose it.
+	// An error on the normalized text must not lose the un-normalized "IBAN".
 	text := "IBAN\u200BDE12"
 	pat := &normFake{name: "FakePatternRecognizer"}
 	pat.fn = func(s string) ([]RecognizerResult, error) {
@@ -679,8 +665,7 @@ func TestEngineNormalization_NormalizedPassFailureKeepsSourceFindings(t *testing
 }
 
 func TestEngineNormalization_BadRecognizerOffsets(t *testing.T) {
-	// "Ａ" folds to "A"; a recognizer reporting a span that ends past the
-	// normalized text is clamped, never dropped.
+	// A span ending past the normalized text is clamped, not dropped.
 	text := "x \uFF21\u200B\uFF22"
 	pat := &normFake{name: "FakePatternRecognizer", fn: func(s string) ([]RecognizerResult, error) {
 		if s == text {
@@ -694,9 +679,8 @@ func TestEngineNormalization_BadRecognizerOffsets(t *testing.T) {
 	}
 }
 
-// spanFinder returns a recognizer function that reports entity over the
-// stretch from the first occurrence of from to the end of the first later
-// occurrence of to, in whatever text it is given.
+// spanFinder reports entity from the first occurrence of from to the end of
+// the next occurrence of to, in whatever text it is given.
 func spanFinder(name, entity, from, to string, score float64) func(string) ([]RecognizerResult, error) {
 	return func(text string) ([]RecognizerResult, error) {
 		i := strings.Index(text, from)
@@ -712,10 +696,8 @@ func spanFinder(name, entity, from, to string, score float64) func(string) ([]Re
 }
 
 func TestEngineNormalization_ShadowPassKeepsModelBackedCoverage(t *testing.T) {
-	// The model-backed recognizer finds the full name on either text. The
-	// pattern only matches "Koch" once the zero-width space is gone, and its
-	// higher score evicts the name span in conflict resolution; the shadow
-	// pass must put "Gabriele" back.
+	// The pattern matches "Koch" only after normalization and its higher score
+	// evicts the name span; the shadow pass must restore "Gabriele".
 	text := "Kunde: Gabriele K\u200Boch\nRechnung"
 	newRecs := func() []EntityRecognizer {
 		return []EntityRecognizer{
