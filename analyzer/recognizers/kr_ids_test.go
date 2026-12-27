@@ -8,8 +8,6 @@ import (
 // Synthetic Korean identifiers (helpers in za_ids_test.go).
 
 func TestIntlbKRBRN(t *testing.T) {
-	// 123456789?: 1*1+2*3+3*7+4*1+5*3+6*7+7*1+8*3 = 120, 9*5 = 45 adds 45+4,
-	// total 169, check (10-9)%10 = 1.
 	if !intlbKRBRNCheck("1234567891") || intlbKRBRNCheck("1234567890") {
 		t.Fatal("intlbKRBRNCheck: 1234567891 must pass and 1234567890 fail")
 	}
@@ -91,10 +89,7 @@ func TestIntlbKRPassportRecognizer(t *testing.T) {
 	intlbNone(t, r, "passport M482K90311") // too long
 }
 
-// TestIntlbKRContextWindow: the context gate counts characters, not bytes,
-// so a Korean label a short sentence away still gates (Hangul is three bytes
-// a character; a 48-byte window would see only 16 of them). The reach stays
-// bounded: a label more than 48 characters away does not gate.
+// TestIntlbKRContextWindow: the context window counts characters, not bytes (Hangul is 3 bytes).
 func TestIntlbKRContextWindow(t *testing.T) {
 	intlbWant(t, NewKRFRNRecognizer(), "외국인등록번호는 다음과 같습니다: 900101-5123467", "KR_FRN", "900101-5123467")
 	intlbWant(t, NewKRBRNRecognizer(), "사업자등록번호는 아래와 같이 기재되어 있습니다: 123-45-67891", "KR_BRN", "123-45-67891")

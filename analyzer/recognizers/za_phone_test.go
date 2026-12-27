@@ -6,8 +6,6 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// Synthetic South African numbers: shapes only, not taken from any directory.
-
 func TestIntlbZAPhoneRecognizer_Gaps(t *testing.T) {
 	r := NewZAPhoneRecognizer()
 	// International forms: context-free, 0.8.
@@ -44,16 +42,13 @@ func TestIntlbZAPhoneRecognizer_Gaps(t *testing.T) {
 		"+27 (0)82 555 12345 6", // too many digits after the area code
 	} {
 		for _, f := range intlbRun(t, r, neg) {
-			// A shorter valid prefix is allowed only if it does not end
-			// inside a digit run (the \b in the pattern).
+			// A shorter prefix match must not end inside a digit run.
 			t.Errorf("on %q: unexpected %+v %q", neg, f, neg[f.Start:f.End])
 		}
 	}
 }
 
-// TestIntlbZAPhoneRecognizer_NoSharedBoost pins that the ZA gate words are not
-// added to the engine-wide PHONE_NUMBER context boost, so existing phone
-// recognizers' scores do not change.
+// TestIntlbZAPhoneRecognizer_NoSharedBoost pins that ZA gate words stay out of the shared PHONE_NUMBER boost.
 func TestIntlbZAPhoneRecognizer_NoSharedBoost(t *testing.T) {
 	r := NewZAPhoneRecognizer()
 	cp, ok := r.(analyzer.ContextProvider)

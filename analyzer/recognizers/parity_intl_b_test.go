@@ -10,13 +10,9 @@ import (
 	"github.com/anonde-io/anonde/analyzer/recognizers"
 )
 
-// Engine-level tests for ParityIntlB (international set B): the recognizers from
-// ParityIntlB inside the real default engine, next to every existing
-// recognizer, with the server's defaults (threshold 0.3, conflicts removed).
-// They pin which finding wins on a shared surface. Every expected winner
-// below has a strictly higher score than every other finding on that span;
-// none depends on an exact tie (the engine's sort is unstable on ties). All
-// identifiers are synthetic.
+// Engine-level tests: ParityIntlB inside the default engine, pinning which
+// finding wins on a shared surface. Every winner outscores the other findings
+// on its span, because the engine's sort is unstable on ties.
 
 func intlbAnalyze(t *testing.T, eng *analyzer.AnalyzerEngine, lang, text string) []analyzer.RecognizerResult {
 	t.Helper()
@@ -48,7 +44,7 @@ func TestParityIntlB_EngineWinners(t *testing.T) {
 	cases := []struct {
 		lang, text, span, entity, why string
 	}{
-		// Each ParityIntlB entity, detected end to end.
+		// Each entity, detected end to end.
 		{"en", "사업자등록번호: 123-45-67891", "123-45-67891", "KR_BRN", ""},
 		{"en", "BRN 1234567891", "1234567891", "KR_BRN", ""},
 		{"en", "외국인등록번호 900101-5123467", "900101-5123467", "KR_FRN", ""},
@@ -106,10 +102,7 @@ func TestParityIntlB_EngineWinners(t *testing.T) {
 	}
 }
 
-// TestParityIntlB_ZAIDBareCovered: a bare Luhn-valid ZA ID is also a 1.0
-// CREDIT_CARD finding (credit_card.go scores any Luhn-valid 13-19 digit run
-// 1.0), so the two tie exactly and the label is not deterministic. Only the
-// coverage is asserted.
+// TestParityIntlB_ZAIDBareCovered: a bare ZA ID ties a 1.0 CREDIT_CARD finding, so only coverage is asserted.
 func TestParityIntlB_ZAIDBareCovered(t *testing.T) {
 	eng := anonde.DefaultAnalyzerEngine()
 	text := "id 9501010147088"
@@ -119,9 +112,7 @@ func TestParityIntlB_ZAIDBareCovered(t *testing.T) {
 	}
 }
 
-// intlbFPTexts are shapes the ParityIntlB recognizers must not claim: phone
-// numbers, dates, IBANs, order/invoice numbers, prices, UUIDs and other
-// countries' IDs, with no ParityIntlB context word nearby.
+// intlbFPTexts are shapes the recognizers must not claim, with no context word nearby.
 var intlbFPTexts = []string{
 	"Invoice 4123456784 total R 1 234.50",
 	"Order 123-45-67891 shipped on 2026-01-01",
@@ -149,10 +140,8 @@ var intlbFPTexts = []string{
 	"Bir musteri 123456789012 numarasi ile geldi",
 }
 
-// intlbEmbeddedTexts put ParityIntlB context words next to phone numbers, URLs and
-// e-mail addresses whose digits a ParityIntlB pattern can match in part. The base
-// engine reports each whole; a narrower ParityIntlB finding must not evict it
-// (TestParityIntlB_NoLostCoverage), and no ParityIntlB ID type may be reported.
+// intlbEmbeddedTexts put context words next to phone numbers, URLs and e-mails whose digits a
+// pattern could match in part. No ID type may be reported, and no wider finding evicted.
 var intlbEmbeddedTexts = []string{
 	"Okafor Ltd, TIN 12345678-0001, +234 803 123 4567",
 	"TIN hotline 917 123 456 7890 open",
@@ -179,9 +168,7 @@ var intlbEmbeddedTexts = []string{
 	"number plate CY 12345 Bellville",
 }
 
-// intlbPhoneTexts are real phone numbers from the ParityIntlB countries and
-// others. ZAPhoneRecognizer may claim them (as PHONE_NUMBER); no ParityIntlB
-// ID type may.
+// intlbPhoneTexts are phone numbers that no ID type may claim (ZAPhoneRecognizer may, as PHONE_NUMBER).
 var intlbPhoneTexts = []string{
 	"Call me on 082 555 12 34 tomorrow",
 	"NIN office line +234 803 123 4567",
@@ -220,9 +207,7 @@ func TestParityIntlB_EngineNegatives(t *testing.T) {
 	}
 }
 
-// TestParityIntlB_NoLostCoverage is the leak guard: on every ParityIntlB sample
-// and every FP shape, each byte the engine covered without the ParityIntlB
-// recognizers is still covered with them.
+// TestParityIntlB_NoLostCoverage: every byte the engine covers without these recognizers stays covered.
 func TestParityIntlB_NoLostCoverage(t *testing.T) {
 	full := anonde.DefaultAnalyzerEngine()
 	base := anonde.DefaultAnalyzerEngine()
