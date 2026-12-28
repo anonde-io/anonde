@@ -33,6 +33,8 @@ const (
 type deIDsContext struct {
 	words []string
 	stems []string
+	// except holds phrases around a keyword that do not count ("pass auf").
+	except []string
 }
 
 // all returns every keyword, for analyzer.ContextProvider.
@@ -108,6 +110,9 @@ func deIDsKeywordRank(lower string, s, e int, c deIDsContext) int {
 			if whole && (!deIDsWordEdge(lower, a-1) || !deIDsWordEdge(lower, b)) {
 				continue
 			}
+			if deIDsExcepted(lower, a, kw, c.except) {
+				continue
+			}
 			consider(a, b)
 		}
 	}
@@ -118,6 +123,18 @@ func deIDsKeywordRank(lower string, s, e int, c deIDsContext) int {
 		scan(st, false)
 	}
 	return best
+}
+
+// deIDsExcepted reports whether keyword kw at a of lower is part of one of the
+// except phrases.
+func deIDsExcepted(lower string, a int, kw string, except []string) bool {
+	for _, ex := range except {
+		k := strings.Index(ex, kw)
+		if k >= 0 && a-k >= 0 && strings.HasPrefix(lower[a-k:], ex) {
+			return true
+		}
+	}
+	return false
 }
 
 // deIDsWordEdge reports whether position i of lower is outside the text or
@@ -235,33 +252,69 @@ func deIDsJoins(sep, beyond rune) bool {
 	return false
 }
 
+// deIDsSpaceBefore returns i moved back over spaces and tabs, the white space
+// PhoneRecognizer accepts in a number.
+func deIDsSpaceBefore(text string, i int) int {
+	for i > 0 && (text[i-1] == ' ' || text[i-1] == '\t') {
+		i--
+	}
+	return i
+}
+
 // deIDsAfterDigitGroup reports whether text[:s] ends in one to five digits
-// plus a space or tab: a phone area code ("030 123456601"), so a bare-digit
-// identifier there is probably the subscriber part.
+// plus spaces or tabs: a phone area code ("030 123456601"), so a bare-digit
+// identifier there is probably the subscriber part. A group at the start of a
+// line that does not start with 0 is a row counter, not an area code.
 func deIDsAfterDigitGroup(text string, s int) bool {
-	if s < 2 || (text[s-1] != ' ' && text[s-1] != '\t') {
+	end := deIDsSpaceBefore(text, s)
+	if end == s {
 		return false
 	}
-	end := s - 1
 	j := end
 	for j > 0 && isASCIIDigit(text[j-1]) {
 		j--
 	}
-	return end-j >= 1 && end-j <= 5
+	if end-j < 1 || end-j > 5 {
+		return false
+	}
+	if text[j] != '0' {
+		k := deIDsSpaceBefore(text, j)
+		if k == 0 || text[k-1] == '\n' || text[k-1] == '\r' {
+			return false
+		}
+	}
+	return true
+}
+
+// deIDsAfterDigitParens reports whether text[:i] ends in parentheses holding
+// digits, "+" and spaces only, as around an area code ("(040)", "(+49)").
+func deIDsAfterDigitParens(text string, i int) bool {
+	if i == 0 || text[i-1] != ')' {
+		return false
+	}
+	digits := 0
+	for j := i - 2; j >= 0; j-- {
+		switch c := text[j]; {
+		case c == '(':
+			return digits > 0
+		case isASCIIDigit(c):
+			digits++
+		case c != '+' && c != ' ':
+			return false
+		}
+	}
+	return false
 }
 
 // deIDsAfterPhonePrefix reports whether text[:s] ends like the start of a
-// phone number: an area-code digit group (deIDsAfterDigitGroup), or ")" or "+"
-// before spaces and tabs ("(040) 381234567", "+49 (40) …").
+// phone number: an area-code digit group (deIDsAfterDigitGroup), or digit
+// parentheses or "+" before spaces or tabs ("(040) 381234567", "+49 (40) …").
 func deIDsAfterPhonePrefix(text string, s int) bool {
 	if deIDsAfterDigitGroup(text, s) {
 		return true
 	}
-	i := s
-	for i > 0 && (text[i-1] == ' ' || text[i-1] == '\t') {
-		i--
-	}
-	return i > 0 && (text[i-1] == ')' || text[i-1] == '+')
+	i := deIDsSpaceBefore(text, s)
+	return deIDsAfterDigitParens(text, i) || (i > 0 && text[i-1] == '+')
 }
 
 // deIDsHasLetter / deIDsHasDigit report whether s holds an ASCII letter / digit.

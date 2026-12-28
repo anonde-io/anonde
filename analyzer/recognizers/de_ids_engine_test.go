@@ -130,6 +130,22 @@ func TestDEIDs_EngineKeepsEnclosingFindings(t *testing.T) {
 			[]string{"K-AB 123", "Jonas Weber", "K-AB 124"}},
 		{"plate after a first name", "de", "Kennzeichen von Erika M-AB 1234",
 			[]string{"Erika", "M-AB 1234"}},
+		{"plate after a closed-class word", "de", "Das Kennzeichen B-XY 98E wurde notiert.", []string{"B-XY 98E"}},
+		{"plate after a possessive", "de", "Ihr Fahrzeug B-XY 98E", []string{"B-XY 98E"}},
+		{"plate after a name in English", "en", "License plate of driver Erika Mustermann B-XY 98E", []string{"B-XY 98E"}},
+		{"plate after a name in French", "fr", "Plaque Kfz: Erika Mustermann B-XY 98E", []string{"B-XY 98E"}},
+		{"LANR after a parenthesised label", "de", "Lebenslange Arztnummer (LANR) 381624401", []string{"381624401"}},
+		{"BSNR after a parenthesised label", "de", "Betriebsstättennummer (BSNR) 721234567", []string{"721234567"}},
+		{"LANR after a parenthesised name", "de", "LANR (Dr. Weber) 381624401", []string{"381624401"}},
+		{"slash tax number after a parenthesised office", "de", "Steuernummer (FA München) 93/815/42177", []string{"93/815/42177"}},
+		{"spaced tax number after a parenthesised city", "de", "Steuernummer (Bremen) 97 123 01233", []string{"97 123 01233"}},
+		{"LANR after a row counter", "de", "Nr. LANR Name\n1 381624401 Dr. Weber", []string{"381624401"}},
+		{"LANR and BSNR joined by a slash", "de", "LANR/BSNR: 381624401/721234567", []string{"381624401", "721234567"}},
+		{"RVNR with non-breaking spaces", "de", "Rentenversicherungsnummer 65\u00a0170892\u00a0W\u00a0538", []string{"65\u00a0170892\u00a0W\u00a0538"}},
+		{"plate with non-breaking spaces", "de", "Kennzeichen: M\u00a0AB\u00a01234", []string{"M\u00a0AB\u00a01234"}},
+		{"VAT ID with narrow non-breaking spaces", "de", "USt-IdNr. DE\u202f271\u202f839\u202f468", []string{"DE\u202f271\u202f839\u202f468"}},
+		{"spaced tax number with non-breaking spaces", "de", "Steuernummer 97\u00a0123\u00a001233", []string{"97\u00a0123\u00a001233"}},
+		{"phone with a non-breaking space near a LANR label", "de", "LANR siehe unten. Tel. 030\u00a0381624401", []string{"381624401"}},
 		{"spaced phone near a tax-number label", "de", "Steuernummer: siehe Bescheid. Tel. +49 53 815 08158",
 			[]string{"+49 53 815 08158"}},
 		{"phone with parenthesised area code near a BSNR label", "de", "Praxis Dr. Weber, BSNR 721234567, (040) 381234567",
@@ -164,5 +180,33 @@ func TestDEIDs_EngineKeepsEnclosingFindings(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestDEIDs_PassportCuesInOtherSenses: "Mrz" (März), the verb "Pass" and
+// "boarding pass" are no passport cues.
+func TestDEIDs_PassportCuesInOtherSenses(t *testing.T) {
+	e := anonde.DefaultAnalyzerEngine()
+	for _, c := range []struct{ lang, text string }{
+		{"de", "Lieferung vom 15. Mrz: Artikel F1234567"},
+		{"de", "Gültig bis 15. Mrz. 2025, Seriennummer K3L4M5N6P"},
+		{"en", "Pass this coupon code CFG2H5J8K to the cashier."},
+		{"en", "Boarding pass: CFG2H5J8K"},
+		{"de", "Pass auf! Code CF7GH3K2M bitte eingeben."},
+	} {
+		for _, r := range deIDsEngineRun(t, e, c.lang, c.text) {
+			if r.EntityType == "DE_PASSPORT" || r.EntityType == "DE_ID_CARD" {
+				t.Errorf("%s %q: %s", c.lang, c.text, deIDsEngineKey(c.text, []analyzer.RecognizerResult{r}))
+			}
+		}
+	}
+	for _, text := range []string{"Pass: CF7GH3K2M", "Sein Pass CF7GH3K2M ist abgelaufen."} {
+		found := false
+		for _, r := range deIDsEngineRun(t, e, "de", text) {
+			found = found || r.EntityType == "DE_PASSPORT"
+		}
+		if !found {
+			t.Errorf("%q: no DE_PASSPORT", text)
+		}
 	}
 }

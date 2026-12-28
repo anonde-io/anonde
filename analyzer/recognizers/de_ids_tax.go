@@ -16,7 +16,7 @@ import (
 // consensus (python-stdnum, Presidio), not normative, so it only sets the score
 // and every match needs a context word.
 
-var deIDsVATRE = regexp.MustCompile(`DE[ .\-]?\d{3}[ .\-]?\d{3}[ .\-]?\d{3}`)
+var deIDsVATRE = regexp.MustCompile(`DE[ \x{00A0}\x{202F}.\-]?\d{3}[ \x{00A0}\x{202F}.\-]?\d{3}[ \x{00A0}\x{202F}.\-]?\d{3}`)
 
 var deIDsVATContext = deIDsContext{
 	words: []string{"vat", "vat id", "vat-id", "vat no", "vat number", "vat reg", "vat registration", "mwst", "rechnung", "invoice", "umsatzsteuer-identifikationsnummer", "ust-idnr", "ust-id-nr", "ustidnr", "umsatzsteuer-id"},
@@ -88,7 +88,7 @@ func NewDEVATIDRecognizer() *deIDsRecognizer {
 
 var (
 	deIDsTaxSlashRE   = regexp.MustCompile(`\d{2,5}(?:/\d{1,5}){1,3}`)
-	deIDsTaxSpacedRE  = regexp.MustCompile(`\d{2,3} \d{3} \d{5}`)
+	deIDsTaxSpacedRE  = regexp.MustCompile(`\d{2,3}[ \x{00A0}\x{202F}]\d{3}[ \x{00A0}\x{202F}]\d{5}`)
 	deIDsTaxFederalRE = regexp.MustCompile(`\d{12,13}`)
 )
 
@@ -139,15 +139,15 @@ func deIDsTaxSlashOK(s string) bool {
 // deIDsTaxSpacedFree reports whether text[s:e] stands apart from a phone
 // number: no digit, ")", "+" or "/" before it, no digit group after it.
 func deIDsTaxSpacedFree(text string, s, e int) bool {
-	i := s
-	for i > 0 && (text[i-1] == ' ' || text[i-1] == '\t') {
-		i--
-	}
+	i := deIDsSpaceBefore(text, s)
 	if i > 0 {
 		switch c := text[i-1]; {
-		case isASCIIDigit(c), c == ')', c == '+', c == '/':
+		case isASCIIDigit(c), c == '+', c == '/':
 			return false
 		}
+	}
+	if deIDsAfterDigitParens(text, i) {
+		return false
 	}
 	j := e
 	for j < len(text) && (text[j] == ' ' || text[j] == '\t') {

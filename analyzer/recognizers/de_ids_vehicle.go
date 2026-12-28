@@ -1,9 +1,12 @@
 package recognizers
 
 import (
+	"context"
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/anonde-io/anonde/analyzer"
 )
 
 // ---------------------------------------------------------------------------
@@ -14,10 +17,11 @@ import (
 // Seasonal, export and special plates are not covered. Context only, since the
 // shape also fits all-caps phrases ("BMW X 5").
 //
-// After a capitalised word DEAnomalyRecognizer reads "Erika Mustermann B-" as a
-// PERSON span, so the plate span starts after the hyphen there (deIDsKFZStart).
+// After a capitalised word DEAnomalyRecognizer may read "Erika Mustermann B-" as
+// a PERSON span; where it does, the plate span starts after the hyphen
+// (deIDsKFZStart).
 
-var deIDsKFZRE = regexp.MustCompile(`[A-ZÄÖÜ]{1,3}[ \-][A-Z]{1,2}[ \-][1-9][0-9]{0,3}[EH]?`)
+var deIDsKFZRE = regexp.MustCompile(`[A-ZÄÖÜ]{1,3}[ \x{00A0}\x{202F}\-][A-Z]{1,2}[ \x{00A0}\x{202F}\-][1-9][0-9]{0,3}[EH]?`)
 
 var deIDsKFZContext = deIDsContext{
 	words: []string{"kfz", "pkw", "lkw", "auto", "license plate", "licence plate", "number plate", "registration plate", "vehicle registration"},
@@ -28,10 +32,11 @@ var deIDsKFZContext = deIDsContext{
 // token shape of DEAnomalyRecognizer's name patterns.
 var deIDsKFZNameTokenRE = regexp.MustCompile(`[A-ZÄÖÜ][a-zäöüß-]{1,30}[ \t]+$`)
 
-// deIDsKFZStart returns where the plate starting at s should start: s, or just
-// after the hyphen of a one-letter district that preceding capitalised words
-// would pull into a PERSON span.
-func deIDsKFZStart(text string, s int) int {
+// deIDsKFZStart returns where the plate starting at s should start: just after
+// the hyphen of a one-letter district that a PERSON span of persons covers,
+// unless only context words precede it (that PERSON span loses to the plate),
+// else s.
+func deIDsKFZStart(text string, s int, persons []analyzer.RecognizerResult) int {
 	_, n := utf8.DecodeRuneInString(text[s:])
 	if s+n >= len(text) || text[s+n] != '-' {
 		return s
@@ -61,7 +66,12 @@ func deIDsKFZStart(text string, s int) int {
 	if tokens == 0 || allContext {
 		return s
 	}
-	return s + n + 1
+	for _, p := range persons {
+		if p.Start < s && p.End >= s+n+1 {
+			return s + n + 1
+		}
+	}
+	return s
 }
 
 // deIDsIsContextTerm reports whether lower-case word is one of c's words or
@@ -84,9 +94,11 @@ func deIDsFindKFZ(text string, q deIDsQuery) []deIDsSpan {
 	var out []deIDsSpan
 	var lower string
 	urls := deIDsURLs(text)
-	// The trim only serves a PERSON finding; without PERSON requested the
-	// plate keeps its full span.
-	trim := q.requests("PERSON")
+	// The trim only serves DEAnomalyRecognizer's PERSON finding, which runs on
+	// German requests that ask for PERSON; otherwise the plate keeps its span.
+	trim := q.requests("PERSON") && q.language == "de"
+	var persons []analyzer.RecognizerResult
+	personsDone := false
 	for _, m := range deIDsKFZRE.FindAllStringIndex(text, -1) {
 		if !deIDsIsolated(text, urls, m[0], m[1]) {
 			continue
@@ -97,7 +109,11 @@ func deIDsFindKFZ(text string, q deIDsQuery) []deIDsSpan {
 		if deIDsHasContext(lower, m[0], m[1], deIDsKFZContext) {
 			s := m[0]
 			if trim {
-				s = deIDsKFZStart(text, s)
+				if !personsDone {
+					persons, _ = NewDEAnomalyRecognizer().Analyze(context.Background(), text, nil, "de")
+					personsDone = true
+				}
+				s = deIDsKFZStart(text, s, persons)
 			}
 			out = append(out, deIDsSpan{s, m[1], deIDsScoreContext})
 		}

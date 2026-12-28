@@ -287,6 +287,8 @@ func TestDEIDs_Negatives(t *testing.T) {
 		"https://example.de/svnr?nr=65170892W538&name=Erika",
 		"https://cdn.example.de/scan#CF7GH3K2M0", "(www.example.de/?id=Q482073154)",
 		"Az. 10 Ls 296/22",
+		// a slash list counts only when every token is an ID
+		"381624401/22", "381624401/1234567", "2024/381624401/721234567",
 	}
 	for _, n := range negatives {
 		if got := deIDsAnalyzeAll(t, ctx+n); len(got) != 0 {

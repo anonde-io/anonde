@@ -29,20 +29,23 @@ var (
 		stems: []string{"ausweis", "identitätskarte"},
 	}
 	deIDsPassportContext = deIDsContext{
-		words: []string{"pass", "pass-nr", "passnr", "passport", "passport no", "passport number", "travel document", "mrz", "reisepassnummer"},
-		stems: []string{"reisepass", "passnummer", "passport"},
+		words:  []string{"pass", "pass-nr", "passnr", "passport", "passport no", "passport number", "travel document", "reisepassnummer"},
+		stems:  []string{"reisepass", "passnummer", "passport"},
+		except: []string{"pass auf", "boarding pass"},
 	}
 	// deIDsDocGateContext is what a document number without a valid check
 	// digit needs nearby.
 	deIDsDocGateContext = deIDsContext{
-		// Lower-case "pass" does not gate ("boarding pass"); the capitalised
-		// noun "Pass" does (deIDsDocGated), as do "pass:" and "Pass-Nr.".
+		// Lower-case "pass" does not gate ("boarding pass"), "pass:" and
+		// "Pass-Nr." do; the capitalised noun "Pass" gates in German requests
+		// (deIDsDocGated).
 		words: []string{"pass-nr", "passnr", "pass nr", "perso"},
 		stems: []string{
 			"pass:", "ausweis", "reisepass", "passnummer", "identitätskarte",
 			"dokumentennummer", "german passport", "german id",
 			"german identity", "german national id",
 		},
+		except: []string{"boarding pass:"},
 	}
 	deIDsKVNRContext = deIDsContext{
 		words: []string{"kvnr", "egk", "health insurance number", "insurance number"},
@@ -227,17 +230,33 @@ func deIDsScanDocuments(text, language string) []deIDsDocHit {
 		hits = append(hits, deIDsDocHit{deIDsSpan{s, e, deIDsScoreValidated}, deIDsKindPassport})
 	}
 
-	for _, m := range deIDsTokens(text, 8, 10) {
-		s, e := m[0], m[1]
+	toks := deIDsTokens(text, 8, 10)
+	for i := 0; i < len(toks); i++ {
+		// Tokens listed with slashes ("381624401/721234567") count when the
+		// list is isolated and every token is an ID on its own.
+		j := i
+		for j+1 < len(toks) && toks[j+1][0] == toks[j][1]+1 && text[toks[j][1]] == '/' {
+			j++
+		}
+		s, e := toks[i][0], toks[j][1]
 		if !deIDsIsolated(text, urls, s, e) {
+			i = j
 			continue
 		}
 		if lower == "" {
 			lower = deIDsLower(text)
 		}
-		if h, ok := deIDsClassifyDocument(text, lower, language, s, e); ok {
-			hits = append(hits, h)
+		var group []deIDsDocHit
+		for k := i; k <= j; k++ {
+			h, ok := deIDsClassifyDocument(text, lower, language, toks[k][0], toks[k][1])
+			if !ok {
+				group = nil
+				break
+			}
+			group = append(group, h)
 		}
+		hits = append(hits, group...)
+		i = j
 	}
 	return hits
 }
@@ -303,7 +322,7 @@ func deIDsClassifyDocument(text, lower, language string, s, e int) (deIDsDocHit,
 				return 0
 			}
 			r := deIDsMinRank(rankID, rankPass)
-			if r == deIDsNoRank && deIDsDocGated(text, lower, s, e) {
+			if r == deIDsNoRank && deIDsDocGated(text, lower, language, s, e) {
 				// Only a gate word is near: eligible, ranked last.
 				r = 2*deIDsContextWindow + 2
 			}
@@ -315,7 +334,7 @@ func deIDsClassifyDocument(text, lower, language string, s, e int) (deIDsDocHit,
 	// In a German-language request any document word opens the gate, since no
 	// English recognizer runs there. Elsewhere only German gate words do, so
 	// US_PASSPORT and IN_PASSPORT keep "passport number X12345678".
-	docGate := deIDsDocGated(text, lower, s, e) ||
+	docGate := deIDsDocGated(text, lower, language, s, e) ||
 		(deIDsGermanLanguage(language) && deIDsMinRank(rankID, rankPass) != deIDsNoRank)
 
 	best := -1
@@ -351,14 +370,17 @@ func deIDsGermanLanguage(language string) bool {
 }
 
 // deIDsDocGated reports whether text[s:e] has a gate word near: one of
-// deIDsDocGateContext, or the capitalised noun "Pass".
-func deIDsDocGated(text, lower string, s, e int) bool {
-	return deIDsHasContext(lower, s, e, deIDsDocGateContext) || deIDsCasedWordNear(text, s, e, "Pass")
+// deIDsDocGateContext or, in a German request, the capitalised noun "Pass"
+// (not the imperative "Pass auf"). In English "Pass" starts a sentence ("Pass
+// this on").
+func deIDsDocGated(text, lower, language string, s, e int) bool {
+	return deIDsHasContext(lower, s, e, deIDsDocGateContext) ||
+		(deIDsGermanLanguage(language) && deIDsCasedWordNear(text, s, e, "Pass", " auf"))
 }
 
 // deIDsCasedWordNear reports whether w occurs, case-sensitive and as a whole
-// word, within deIDsContextWindow bytes of text[s:e].
-func deIDsCasedWordNear(text string, s, e int, w string) bool {
+// word not followed by notBefore, within deIDsContextWindow bytes of text[s:e].
+func deIDsCasedWordNear(text string, s, e int, w, notBefore string) bool {
 	lo, hi := s-deIDsContextWindow, e+deIDsContextWindow
 	if lo < 0 {
 		lo = 0
@@ -380,7 +402,7 @@ func deIDsCasedWordNear(text string, s, e int, w string) bool {
 		}
 		a := from + i
 		b := a + len(w)
-		if (b <= s || a >= e) && edge(a-1) && edge(b) {
+		if (b <= s || a >= e) && edge(a-1) && edge(b) && !strings.HasPrefix(text[b:], notBefore) {
 			return true
 		}
 		from = a + 1

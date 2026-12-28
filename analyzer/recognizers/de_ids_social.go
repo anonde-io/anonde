@@ -7,7 +7,7 @@ import "regexp"
 //
 // Birth date is not validated: this accepts a superset of Presidio's matches.
 
-var deIDsRVNRRE = regexp.MustCompile(`(\d{2}) ?(\d{6}) ?([A-Z]) ?(\d{3})`)
+var deIDsRVNRRE = regexp.MustCompile(`(\d{2})[ \x{00A0}\x{202F}]?(\d{6})[ \x{00A0}\x{202F}]?([A-Z])[ \x{00A0}\x{202F}]?(\d{3})`)
 
 var deIDsRVNRContext = deIDsContext{
 	words: []string{"rvnr", "svnr", "sv-nr", "sv nr", "sv-nummer", "social security", "social insurance number", "pension insurance number", "rentenversicherungsnummer", "sozialversicherungsnummer"},

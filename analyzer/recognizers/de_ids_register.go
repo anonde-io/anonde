@@ -12,7 +12,7 @@ import (
 // One trailing " B" stays in the span (Berlin Ortskennzeichen); "HR B 123" is
 // not accepted since it also has the shape of a plate. Needs a context word.
 
-var deIDsHandelsregisterRE = regexp.MustCompile(`HR[AB][ \-]?(?:Nr\.?:? ?)?\d{1,6}`)
+var deIDsHandelsregisterRE = regexp.MustCompile(`HR[AB][ \x{00A0}\x{202F}\-]?(?:Nr\.?:?[ \x{00A0}\x{202F}]?)?\d{1,6}`)
 
 // deIDsHandelsregisterEnd extends the number at text[:e] over a trailing " B"
 // that is a token of its own, not the start of a word ("HRB 9876 Bonn").
