@@ -67,7 +67,7 @@ state.
 
 - Default build: pure Go, no NER, no CGO. Production-safe everywhere.
 - `-tags ner`: enables the in-process GLiNER recognizers
-  (GLiNERRecognizer + flat / stack / ensemble variants). Used by
+  (GLiNERRecognizer, the flat variant and their pools). Used by
   `Dockerfile.anonde-ner`.
 - For the GLiNER path, CGO is required AND libonnxruntime.so must be
   reachable at runtime via `ORT_SO_PATH` (set by the Dockerfile).
@@ -89,7 +89,7 @@ Day-to-day dev targets live in the top-level [`Makefile`](Makefile);
 - `make build-scan` — build `anonde-scan` to `bin/anonde-scan`
   (`CGO_ENABLED=0`).
 - `make helm-lint` — `helm lint` + `helm template` on the chart (defaults,
-  every `ci/*.yaml`, four must-fail value sets); prints SKIPPED and exits
+  every `ci/*.yaml`, eight must-fail value sets); prints SKIPPED and exits
   0 when `helm` is not installed.
 - `make run` / `make run-ner` — start the server on `:8081` locally.
 - `make docker-build` / `make docker-run` + `make smoke` — round-trip
@@ -125,7 +125,7 @@ uncovered stretches are kept, so coverage never shrinks) are in
   conflict never un-redacts text. The 127 pattern recognizers live in
   `analyzer/recognizers/` (country sets registered through the
   `parity_*.go` hooks); the `-tags ner` GLiNER recognizers are
-  `ner_gliner.go` / `ner_gliner_flat.go` (+ pool / ensemble variants) in
+  `ner_gliner.go` / `ner_gliner_flat.go` (+ pool variants) in
   the same directory.
 - [`config/`](config/) — public loader for the YAML recognizer config
   (`ANONDE_RECOGNIZERS_CONFIG`, [`docs/CONFIG.md`](docs/CONFIG.md)).

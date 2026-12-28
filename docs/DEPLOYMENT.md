@@ -5,7 +5,7 @@ anonde ships two Docker variants of the same `cmd/anonde` HTTP service. Pick per
 | File | What it ships | Image size (compressed) | When to use |
 |---|---|---:|---|
 | `Dockerfile.anonde` | Pure Go binary, no NER, no CGO | ~12 MB | patterns-only deployments; max throughput |
-| `Dockerfile.anonde-ner` | Same binary + libonnxruntime + baked GLiNER BASE model, plus tesseract, poppler and the signature model for the PDF endpoint | 1.19 GB | production: detects PERSON/ORG/etc. via GLiNER. Bench Σ ALL ≈ 12.9% leak rate across 30 corpora. |
+| `Dockerfile.anonde-ner` | Same binary + libonnxruntime + baked GLiNER BASE model, plus tesseract, poppler and the signature model for the PDF endpoint | 1.19 GB | production: detects PERSON/ORG/etc. via GLiNER. Misses 11.1% of gold PII spans across 29 gold-annotated corpora ([bench](../bench/REPORT_MATRIX.md)). |
 
 Image sizes are those of the published 0.2.0 linux/arm64 images
 (`ghcr.io/anonde-io/anonde:0.2.0` and `ghcr.io/anonde-io/anonde-ner:0.2.0`)
@@ -24,7 +24,7 @@ Two peer entry points; both build the same image you'd ship.
 | Compose | `docker compose --profile patterns up` | `docker compose --profile ner up` |
 | Raw docker | `docker build -f Dockerfile.anonde -t anonde:patterns . && docker run --rm -p 8081:8080 anonde:patterns` | see [`Dockerfile.anonde-ner`](../Dockerfile.anonde-ner) header |
 
-Compose profiles are mutually exclusive: only one runs per `docker compose up`. Both publish the API on `${ANONDE_PORT:-8081}`; the NER profile additionally exposes Prometheus on `${METRICS_PORT:-9090}`. No volumes; models are baked into the NER image; persist the vault with a bbolt path (see "Vault + request limits" below) if you need state across restarts.
+Compose profiles are mutually exclusive: only one runs per `docker compose up`. Both publish the API on `${ANONDE_PORT:-8081}`; the NER profile additionally exposes Prometheus on `${METRICS_PORT:-9090}`. Each profile mounts a named volume at `/var/lib/anonde`; models are baked into the NER image. To keep the vault across restarts, set `STORE_BACKEND=bbolt` (see "Vault + request limits" below).
 
 For Kubernetes, see [Kubernetes (Helm)](#kubernetes-helm).
 
@@ -174,6 +174,11 @@ same default for `--threshold`.
 | `ANONDE_VAULT_TTL` | `0` (no expiry) | token ↔ cleartext retention. `0` means entries never auto-expire — they live until you `DELETE` them or the process restarts (in-memory backend) / are evicted. Set e.g. `30m` to bound retention. |
 | `ANONDE_STORE_TTL` | `0` (no expiry) | anonymized-document retention. Same `0` = no auto-expiry semantics as above. |
 | `MAX_CONTENT_BYTES` | 10 MiB | request body cap. `0` turns the cap off, and then nothing bounds the memory one request can take. |
+| `ANONDE_ADDR` | `:8080` | listen address; `$VARS` in it are expanded. Wins over `PORT`. |
+| `PORT` | unset | listen on `:PORT` when `ANONDE_ADDR` is unset. |
+| `STORE_BACKEND` | `memory` | `memory`, or `bbolt` for a vault and store that survive restarts, at `$ANONDE_DATA_DIR/anonde.db` (else `anonde.db` in the working directory). Any other value stops the server. |
+| `ANONDE_VAULT_KEY` | unset | base64 of a 32-byte key. With `bbolt`, vault and store records are sealed with AES-256-GCM; unset, they are stored in plaintext and the server logs a warning. |
+| `ANONDE_VAULT_CACHE_SIZE` | `10000` | entries in the LRU cache in front of the `bbolt` vault; `0` turns it off. |
 
 ### Persistent data directory
 

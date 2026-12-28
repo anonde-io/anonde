@@ -49,7 +49,7 @@ was charged twice on <DATE_TIME_1> for $89.99, please refund.
 ## Why anonde
 
 - **Drop-in for any LLM workflow.** Same shape in, same shape out. Plug it between your app and OpenAI, Anthropic, Bedrock, Ollama, or your own model. They see only tokens.
-- **Wins on leak rate.** anonde-ner has the lowest leak rate on all 29 gold-annotated corpora the bench tracks across English, German, Spanish, French and Italian — covering clinical, legal, finance, structured PII, and adversarial / out-of-distribution text. ([full results](bench/REPORT_MATRIX.md))
+- **Wins on leak rate.** anonde-ner has the lowest leak rate on 28 of the 29 gold-annotated corpora the bench tracks, across English, German, Spanish, French and Italian, covering clinical, legal, finance, structured PII, and adversarial / out-of-distribution text. ([full results](bench/REPORT_MATRIX.md))
 - **Local-first.** Ships as a Go library or a Docker image you run yourself. No cloud calls. NER models are baked into the image, so there is no outbound HuggingFace traffic at request time.
 - **Multilingual.** Open-set NER (GLiNER) plus 127 region-aware pattern recognizers covering international IDs and a dozen-plus national jurisdictions.
 - **Speaks Presidio.** A Presidio-compatible REST API under `/presidio/` lets existing Presidio clients switch by changing a base URL. ([details](#drop-in-for-presidio-clients))
@@ -157,10 +157,11 @@ func main() {
 	})
 
 	anon := anonde.DefaultAnonymizerEngine()
-	out, _ := anon.Anonymize(text, results, anonymizer.AnonymizerConfig{
-		"*": &operators.Replace{}, // → <PERSON_1>, <EMAIL_ADDRESS_1>, <PHONE_NUMBER_1>, <CREDIT_CARD_1>
-	})
+	out, _ := anon.Anonymize(text, results, anonymizer.Config(anonymizer.OperatorMap{
+		"*": &operators.Replace{},
+	}))
 	fmt.Println(out.Text)
+	// Hi, I'm <PERSON> (<EMAIL_ADDRESS>, <PHONE_NUMBER>). Card <CREDIT_CARD>.
 }
 ```
 
@@ -268,9 +269,8 @@ that boost the score when they appear nearby. Add one three ways:
   `engine.Registry.Add(...)` at startup.
 
 Every path joins the parallel-dispatch pipeline and the conflict resolver
-handles overlap automatically. Worked examples (context boosts, both code paths),
-the 127-recognizer catalogue, and how to add a model-backed NER recognizer are
-in [docs/RECOGNIZERS.md](docs/RECOGNIZERS.md). NER preferences and the full
+handles overlap automatically. Worked examples (context boosts, both code paths)
+and the 127-recognizer catalogue are in [docs/RECOGNIZERS.md](docs/RECOGNIZERS.md). NER preferences and the full
 pipeline rules are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Built for
