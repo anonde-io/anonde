@@ -109,6 +109,11 @@ func normLeakCases() []normLeakCase {
 		{"full-width card joined by ZWJ", "Card: ", normJoinEvery(normFullWidth(normTestCard), 4, "\u200D"), " thanks", "CREDIT_CARD"},
 		{"card joined by ZWJ+ZWJ", "Card: ", normJoinEvery(normTestCard, 4, "\u200D\u200D"), " thanks", "CREDIT_CARD"},
 		{"IBAN with soft hyphen and word joiner", "IBAN: ", normJoinEvery(normTestIBAN, 6, "\u00AD\u2060"), " bitte", "IBAN_CODE"},
+		// No-break spaces between digit groups, which the international ID patterns
+		// accept only as plain spaces.
+		{"CA SIN split by no-break spaces", "SIN ", "046\u00A0454\u00A0286", " on file", "CA_SIN"},
+		{"ZA ID split by no-break spaces", "ID number ", "800101\u00A05009\u00A0087", " on file", "ZA_ID_NUMBER"},
+		{"TH TNIN split by narrow no-break spaces", "Thai ID ", "3\u202F1010\u202F01234\u202F56\u202F5", " on file", "TH_TNIN"},
 	}
 }
 

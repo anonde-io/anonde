@@ -62,6 +62,12 @@ func TestNormalizeText_Cases(t *testing.T) {
 		// character still goes.
 		{"joiner at start", "\u200D1\u200B", "\u200D1"},
 		{"joiner at end", "1\u200D", "1\u200D"},
+		// No-break spaces between digits read as spaces.
+		{"no-break spaces", "046\u00A0454\u202F286", "046 454 286"},
+		{"no-break space before a full-width digit", "1\u00A0\uFF11", "1 1"},
+		{"invisible next to a no-break space", "1\u200B\u00A0\u200D2", "1 \u200D2"},
+		{"no-break space after a title", "Dr.\u00A0med. 1\u00A0Mai", "Dr.\u00A0med. 1\u00A0Mai"},
+		{"two no-break spaces", "1\u00A0\u00A02", "1\u00A0\u00A02"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -164,6 +170,20 @@ func refNormalize(src string) (text string, starts, ends []int) {
 		}
 		return rs[k].r == '）' && p >= 0 && alnum(p)
 	}
+	digit := func(k int) bool {
+		return rs[k].r >= '0' && rs[k].r <= '9' || rs[k].r >= 0xFF10 && rs[k].r <= 0xFF19
+	}
+	spaceMaps := func(k int) bool {
+		l := k - 1
+		for l >= 0 && !visible(l) {
+			l--
+		}
+		r := k + 1
+		for r < len(rs) && !visible(r) {
+			r++
+		}
+		return l >= 0 && r < len(rs) && digit(l) && digit(r)
+	}
 	asciiAfter := func(k int) bool {
 		switch rs[k].class {
 		case ncFullAlnum:
@@ -194,6 +214,12 @@ func refNormalize(src string) (text string, starts, ends []int) {
 			b.WriteByte(byte(x.r - fullWidthOffset))
 			starts, ends = append(starts, x.pos), append(ends, x.pos+x.size)
 			continue
+		case ncSpace:
+			if spaceMaps(k) {
+				b.WriteByte(' ')
+				starts, ends = append(starts, x.pos), append(ends, x.pos+x.size)
+				continue
+			}
 		case ncFullSymbol:
 			if symbolFolds(k) {
 				b.WriteByte(byte(x.r - fullWidthOffset))
@@ -240,7 +266,7 @@ func checkAlignment(t *testing.T, src string, got normalizedText) {
 	}
 	next := 0
 	for _, r := range got.runs {
-		if r.norm != next || r.n <= 0 || (r.width != 1 && r.width != 3) {
+		if r.norm != next || r.n <= 0 || r.width < 1 || r.width > 3 {
 			t.Fatalf("bad run %+v (expected norm=%d)", r, next)
 		}
 		next += r.n
@@ -258,7 +284,7 @@ func TestNormalizeText_Differential(t *testing.T) {
 		"\u200B", "\u00AD", "\u2060", "\u2062", "\uFEFF", "\u200C", "\u200D",
 		"\uFF14", "\uFF41", "\uFF3A", "\uFF20", "\uFF0E", "\uFF0C", "\uFF5E", "\uFF01",
 		"\uFF0B", "\uFF08", "\uFF09", "\uFF0D", "\uFF0F", "\uFF03", "\uFF3F", "\uFF1A",
-		"\uFF71", "\u3000", "\x1b", "\xff",
+		"\uFF71", "\u3000", "\x1b", "\xff", "\u00A0", "\u202F",
 	}
 	rng := rand.New(rand.NewSource(20261221))
 	for iter := 0; iter < 6000; iter++ {

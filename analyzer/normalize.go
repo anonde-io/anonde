@@ -8,16 +8,20 @@ import (
 )
 
 // Text normalization: Analyze runs recognizers on a copy with zero-width
-// characters removed and full-width forms folded to ASCII, then maps findings
-// back to the caller's bytes. Deliberately narrow (no NFKC) so it is safe for
-// any language. U+200C/U+200D are removed only between ASCII neighbours.
+// characters removed, full-width forms folded to ASCII and the no-break spaces
+// U+00A0 and U+202F between digits read as spaces, then maps findings back to
+// the caller's bytes. Deliberately narrow (no NFKC) so it is safe for any
+// language. U+200C/U+200D are removed only between ASCII neighbours. A
+// no-break space elsewhere stays: NER reads only the normalized text, and
+// with a plain space it leaves the title of "Dr.\u00A0med. Name" out.
 //
 // Presidio deviations: it keeps U+200C/U+200D everywhere, and folds symbols
 // only between letters or digits (missing "＋" leads and "（０３０）").
 
 // normRun maps normalized bytes [norm, norm+n) to source bytes
 // [src, src+n*width): width 1 for copied bytes, 3 for folded full-width
-// characters. Source bytes between two runs were removed.
+// characters, 2 or 3 for a no-break space. Source bytes between two runs were
+// removed.
 type normRun struct {
 	norm, src, n, width int
 }
@@ -51,6 +55,7 @@ const (
 	ncJoiner                      // U+200C / U+200D: removed between ASCII neighbours
 	ncFullAlnum                   // full-width letter or digit: always folded
 	ncFullSymbol                  // other full-width ASCII form: folded conditionally
+	ncSpace                       // U+00A0 / U+202F: a space between digits
 )
 
 func classifyNormRune(r rune) normClass {
@@ -59,6 +64,8 @@ func classifyNormRune(r rune) normClass {
 		return ncRemove
 	case r == 0x200C, r == 0x200D:
 		return ncJoiner
+	case r == 0x00A0, r == 0x202F:
+		return ncSpace
 	case r >= fullWidthFirst && r <= fullWidthLast:
 		if isASCIIAlnum(r - fullWidthOffset) {
 			return ncFullAlnum
@@ -73,9 +80,9 @@ func isASCIIAlnum(r rune) bool {
 }
 
 // isNormLeadByte reports whether b can start a rune that normalization may
-// change: U+00AD starts with 0xC2, U+200B..U+2064 with 0xE2, U+FEFF and
-// U+FF01..U+FF5E with 0xEF. Continuation bytes are 0x80..0xBF, so the scan
-// never lands inside a rune.
+// change: U+00A0 and U+00AD start with 0xC2, U+200B..U+2064 and U+202F with
+// 0xE2, U+FEFF and U+FF01..U+FF5E with 0xEF. Continuation bytes are
+// 0x80..0xBF, so the scan never lands inside a rune.
 func isNormLeadByte(b byte) bool {
 	return b == 0xC2 || b == 0xE2 || b == 0xEF
 }
@@ -116,6 +123,13 @@ func normalizeText(src string) normalizedText {
 
 		if class == ncFullAlnum {
 			nb.fold(i, r)
+			i += size
+			continue
+		}
+		if class == ncSpace {
+			if spaceBetweenDigits(src, i, size) {
+				nb.space(i, size)
+			}
 			i += size
 			continue
 		}
@@ -213,6 +227,33 @@ func isASCIIAfterFold(r rune) bool {
 	return r < utf8.RuneSelf || classifyNormRune(r) == ncFullAlnum
 }
 
+// spaceBetweenDigits reports whether the no-break space src[i:i+size] has a
+// digit, ASCII or full-width, as its nearest visible neighbour on each side.
+func spaceBetweenDigits(src string, i, size int) bool {
+	prev, next := rune(-1), rune(-1)
+	for j := i; j > 0; {
+		r, n := utf8.DecodeLastRuneInString(src[:j])
+		if c := classifyNormRune(r); c != ncRemove && c != ncJoiner {
+			prev = r
+			break
+		}
+		j -= n
+	}
+	for j := i + size; j < len(src); {
+		r, n := utf8.DecodeRuneInString(src[j:])
+		if c := classifyNormRune(r); c != ncRemove && c != ncJoiner {
+			next = r
+			break
+		}
+		j += n
+	}
+	return isDigitAfterFold(prev) && isDigitAfterFold(next)
+}
+
+func isDigitAfterFold(r rune) bool {
+	return r >= '0' && r <= '9' || r >= 0xFF10 && r <= 0xFF19
+}
+
 // normBuilder accumulates the normalized text and runs. Edits arrive in source
 // order; unchanged source is copied lazily.
 type normBuilder struct {
@@ -248,6 +289,14 @@ func (b *normBuilder) copyTo(pos int) {
 		b.emit(b.flushed, pos-b.flushed, 1)
 	}
 	b.flushed = pos
+}
+
+// space replaces the no-break space of size bytes at srcPos with ' '.
+func (b *normBuilder) space(srcPos, size int) {
+	b.copyTo(srcPos)
+	b.out.WriteByte(' ')
+	b.emit(srcPos, 1, size)
+	b.flushed = srcPos + size
 }
 
 // fold replaces the full-width rune r at srcPos with its ASCII form.

@@ -23,9 +23,9 @@ covered by a finding:
 - **Patterns-only engine** (no NER), score threshold 0.3, each corpus
   in its own language, on 32 corpora (30,855 documents; 30 corpora with
   gold annotations, 223,422 gold spans): leaked spans fall from 126,674
-  to 123,593 and partly covered spans from 138,808 to 134,811. No gold
+  to 123,578 and partly covered spans from 138,808 to 134,787. No gold
   byte that was covered before is uncovered now, on any corpus.
-  Findings rise from 130,036 to 135,523, partly because a span can now
+  Findings rise from 130,036 to 135,538, partly because a span can now
   be reported as several findings; on the two corpora without gold
   (`pmc_de`, `wiki_de`) they rise from 16,044 to 16,297.
 - **NER image backend** (GLiNER `knowledgator/gliner-pii-base-v1.0`,
@@ -35,10 +35,13 @@ covered by a finding:
   `synth_finance_de`, `synth_logs`, `germeval_14`, `adversarial_de`,
   `wikiann_de`, `mapa_de`, `mapa_en`, `conll2003_en`, `wnut_17`,
   `ai4privacy_de`, `ai4privacy_en`): leaked spans fall from 10,215 to
-  9,923 and partly covered spans from 18,269 to 16,668, with no newly
-  leaked or newly partial span. The only bytes no longer covered are
-  outside gold spans: line breaks, and three `PERSON` findings on
-  common German words such as "Teammitglied".
+  9,920 and partly covered spans from 18,269 to 16,645, with no newly
+  leaked or newly partial span. Outside gold spans, line breaks, three
+  `PERSON` findings on common German words such as "Teammitglied" and
+  two model findings over plain sentences are no longer covered. Inside
+  one, a doctor's name that was already partly covered, "Prof." and
+  "med." of its title are no longer covered: the model had scored
+  "Prof. Dr. med." 0.41, against its 0.40 threshold.
 
 ### Upgrading from 0.2.0
 
@@ -508,8 +511,8 @@ covered by a finding:
   five-digit postal code. On the bench corpora this closes 58 phone
   leaks, all in the ai4privacy corpora, and adds no new false-positive
   span: 12 existing false matches, mostly DOI numbers, grow by a group.
-- **IDs in URLs and e-mail addresses are redacted.** The Canadian,
-  Swedish, Turkish, Thai, Spanish and Indian
+- **IDs in URLs, e-mail addresses and no-break-spaced text are
+  redacted.** The Canadian, Swedish, Turkish, Thai, Spanish and Indian
   recognizers reported an ID in a URL as `URL`, so a URL left as is
   (operator `Keep`) showed the ID. The South African, Korean, Nigerian,
   Philippine and German ID recognizers, and the labelled German practice
@@ -519,7 +522,11 @@ covered by a finding:
   rule: with `URL` requested, the ID and the URL are one finding of the
   ID's type and score, which wins over the `URL` finding whatever the
   scores; without, the ID is reported alone. The four recognizers apply
-  it to e-mail addresses and `EMAIL_ADDRESS` too.
+  it to e-mail addresses and `EMAIL_ADDRESS` too. Text normalization now
+  reads the no-break spaces U+00A0 and U+202F between digits as spaces,
+  so an ID grouped with them (`SIN 046 454 286` with no-break spaces, a
+  Thai or South African ID) is found by recognizers that accept only a
+  plain space.
 
 ## [0.2.0] - 2026-11-19
 

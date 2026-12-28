@@ -134,8 +134,8 @@ type AnalysisConfig struct {
 	// DisableContextEnhancement turns off the context boost entirely.
 	DisableContextEnhancement bool
 
-	// DisableTextNormalization turns off zero-width and full-width character
-	// normalization (normalize.go). Findings always carry caller offsets.
+	// DisableTextNormalization turns off zero-width, full-width and no-break
+	// space normalization (normalize.go). Findings always carry caller offsets.
 	DisableTextNormalization bool
 }
 
@@ -237,7 +237,7 @@ func NewAnalyzerEngine(registry *RecognizerRegistry) *AnalyzerEngine {
 //
 // Pipeline order (matching Presidio's AnalyzerEngine):
 //  0. Strip ANSI escapes, then normalize zero-width / full-width characters
-//     (unless DisableTextNormalization).
+//     and no-break spaces (unless DisableTextNormalization).
 //  1. Filter recognizers by language and (optional) requested entity set.
 //  2. Skip NER recognizers when DisableNER is set.
 //  3. Dispatch surviving recognizers concurrently. When normalization changed
