@@ -91,10 +91,10 @@ points (the emoji and its skin-tone modifier), exactly as in Python.
 | `correlation_id` | logged | Written to the server log next to anonde's request id when a request fails. Not echoed in the response. |
 | `trace`, any other key | ignored | As in Presidio. |
 
-Detection runs as on `/v1/`: zero-width characters are removed,
-full-width forms folded and a no-break space between digits read as a
-space before the recognizers run, unless the server
-sets `ANONDE_TEXT_NORMALIZATION=off`
+Detection runs as on `/v1/`: zero-width characters are removed and
+full-width forms folded before the recognizers run, and the pattern
+recognizers read a no-break space between digits as a space, unless the
+server sets `ANONDE_TEXT_NORMALIZATION=off`
 ([DEPLOYMENT.md](DEPLOYMENT.md#detection-both-variants)); offsets always
 point into the text you sent.
 
