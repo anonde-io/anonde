@@ -48,11 +48,25 @@ func ukusRun(t *testing.T, r analyzer.EntityRecognizer, entity string, cases []u
 	}
 }
 
-func TestParityUKUS_ConstructsAll(t *testing.T) {
-	recs := ParityUKUS()
-	if len(recs) != 11 {
-		t.Fatalf("ParityUKUS() returned %d recognizers, want 11", len(recs))
+// ukusRecognizers returns every UK and US recognizer of parity_ukus.go.
+func ukusRecognizers() []analyzer.EntityRecognizer {
+	return []analyzer.EntityRecognizer{
+		NewUKPostcodeRecognizer(),
+		NewUKVehicleRegistrationRecognizer(),
+		NewUKPassportRecognizer(),
+		NewUKDrivingLicenceRecognizer(),
+		NewUSABARoutingRecognizer(),
+		NewUSHealthInsuranceMemberIDRecognizer(),
+		NewUSPriorAuthorizationRecognizer(),
+		NewUSClaimNumberRecognizer(),
+		NewUSPrescriptionNumberRecognizer(),
+		NewUSReferralNumberRecognizer(),
+		NewUSProviderTaxIDRecognizer(),
 	}
+}
+
+func TestParityUKUS_ConstructsAll(t *testing.T) {
+	recs := ukusRecognizers()
 	seen := map[string]bool{}
 	for _, r := range recs {
 		if seen[r.Name()] {
@@ -75,7 +89,7 @@ func TestParityUKUS_ConstructsAll(t *testing.T) {
 // TestUKUS_ScoresOnGrid guards the bench's silent-fallback canary, which
 // treats any score off the 0.05 grid as NER output.
 func TestUKUS_ScoresOnGrid(t *testing.T) {
-	for _, rec := range ParityUKUS() {
+	for _, rec := range ukusRecognizers() {
 		r := rec.(*ukusRecognizer)
 		for i, p := range r.patterns {
 			x := p.score * 20

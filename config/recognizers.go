@@ -522,7 +522,7 @@ func re2Hint(re string) string {
 // The engine treats these names specially (disable_ner, fail-closed,
 // NER-preferred conflicts, checksum carve-out).
 func reservedName(name string) string {
-	if modelBacked(name) {
+	if analyzer.IsNERRecognizerName(name) {
 		return "the engine treats this name as a model-backed NER recognizer"
 	}
 	if analyzer.IsValidatedStructuredName(name) {
@@ -532,18 +532,6 @@ func reservedName(name string) string {
 		return "the engine stamps it on findings from " + what
 	}
 	return ""
-}
-
-// modelBacked reports whether the engine treats name as model-backed NER.
-// It asks the analyzer's own predicate so a future NER name is caught
-// without a list to maintain here.
-func modelBacked(name string) bool {
-	if strings.HasSuffix(name, "NERRecognizer") {
-		return true
-	}
-	reg := analyzer.NewRecognizerRegistry()
-	reg.Add(namedOnly(name))
-	return analyzer.HasNERRecognizer(analyzer.NewAnalyzerEngine(reg))
 }
 
 // nullListItems records an issue for every null list item in the tree.

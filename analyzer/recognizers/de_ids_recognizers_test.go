@@ -20,7 +20,24 @@ type deIDsHit struct {
 	Score   float64
 }
 
-// deIDsAnalyzeAll runs every ParityDE recognizer over text, sorted by start, then entity.
+// deIDsRecognizers returns every German ID recognizer.
+func deIDsRecognizers() []analyzer.EntityRecognizer {
+	return []analyzer.EntityRecognizer{
+		NewDEIDCardRecognizer(),
+		NewDEPassportRecognizer(),
+		NewDESocialSecurityRecognizer(),
+		NewDEHealthInsuranceRecognizer(),
+		NewDEVATIDRecognizer(),
+		NewDELANRRecognizer(),
+		NewDEBSNRRecognizer(),
+		NewDETaxNumberRecognizer(),
+		NewDEKFZRecognizer(),
+		NewDEHandelsregisterRecognizer(),
+		NewDEFuehrerscheinRecognizer(),
+	}
+}
+
+// deIDsAnalyzeAll runs every German ID recognizer over text, sorted by start, then entity.
 func deIDsAnalyzeAll(t *testing.T, text string) []deIDsHit {
 	t.Helper()
 	return deIDsAnalyzeLang(t, text, "de")
@@ -29,7 +46,7 @@ func deIDsAnalyzeAll(t *testing.T, text string) []deIDsHit {
 func deIDsAnalyzeLang(t *testing.T, text, language string) []deIDsHit {
 	t.Helper()
 	var all []analyzer.RecognizerResult
-	for _, r := range ParityDE() {
+	for _, r := range deIDsRecognizers() {
 		res, err := r.Analyze(context.Background(), text, nil, language)
 		if err != nil {
 			t.Fatalf("%s: %v", r.Name(), err)
@@ -296,7 +313,7 @@ func TestDEIDs_Negatives(t *testing.T) {
 func TestDEIDs_MultibyteOffsets(t *testing.T) {
 	t.Parallel()
 	text := "Frau Müller 🙂 (Größe 1,70 m), 東京: Versichertennummer Q482073154, Führerschein Q217TKZ83X1."
-	for _, r := range ParityDE() {
+	for _, r := range deIDsRecognizers() {
 		res, err := r.Analyze(context.Background(), text, nil, "de")
 		if err != nil {
 			t.Fatal(err)
@@ -314,8 +331,8 @@ func TestDEIDs_MultibyteOffsets(t *testing.T) {
 	}
 }
 
-// TestDEIDs_ParityDEShape pins names, entity types, languages and context keywords.
-func TestDEIDs_ParityDEShape(t *testing.T) {
+// TestDEIDs_Shape pins names, entity types, languages and context keywords.
+func TestDEIDs_Shape(t *testing.T) {
 	t.Parallel()
 	want := map[string]string{
 		"DEIDCardRecognizer":          "DE_ID_CARD",
@@ -331,7 +348,7 @@ func TestDEIDs_ParityDEShape(t *testing.T) {
 		"DEFuehrerscheinRecognizer":   "DE_FUEHRERSCHEIN",
 	}
 	got := map[string]string{}
-	for _, r := range ParityDE() {
+	for _, r := range deIDsRecognizers() {
 		ents := r.SupportedEntities()
 		if len(ents) != 1 {
 			t.Fatalf("%s: entities %v", r.Name(), ents)
@@ -349,7 +366,7 @@ func TestDEIDs_ParityDEShape(t *testing.T) {
 		}
 	}
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("ParityDE set\n got  %v\n want %v", got, want)
+		t.Errorf("German ID set\n got  %v\n want %v", got, want)
 	}
 }
 
@@ -405,7 +422,7 @@ func TestDEIDs_InURL(t *testing.T) {
 	} {
 		for _, entities := range [][]string{nil, {"url", "DE_HEALTH_INSURANCE", "DE_VAT_ID", "DE_SOCIAL_SECURITY", "DE_ID_CARD"}, {"DE_HEALTH_INSURANCE", "DE_VAT_ID", "DE_SOCIAL_SECURITY", "DE_ID_CARD"}} {
 			var got []string
-			for _, r := range ParityDE() {
+			for _, r := range deIDsRecognizers() {
 				res, err := r.Analyze(context.Background(), tc.text, entities, "de")
 				if err != nil {
 					t.Fatal(err)

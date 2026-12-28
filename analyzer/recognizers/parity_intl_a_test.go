@@ -161,6 +161,21 @@ func intlaTestScoreIn(t *testing.T, rec analyzer.EntityRecognizer, lang, text st
 	return res[0].Score
 }
 
+// intlaRecognizers returns every recognizer of parity_intl_a.go.
+func intlaRecognizers() []analyzer.EntityRecognizer {
+	return []analyzer.EntityRecognizer{
+		recognizers.NewCASINRecognizer(),
+		recognizers.NewCAPostalCodeRecognizer(),
+		recognizers.NewSEPersonnummerRecognizer(),
+		recognizers.NewSEOrganisationsnummerRecognizer(),
+		recognizers.NewTRNationalIDRecognizer(),
+		recognizers.NewTRLicensePlateRecognizer(),
+		recognizers.NewTHTNINRecognizer(),
+		recognizers.NewESPassportRecognizer(),
+		recognizers.NewINGSTINRecognizer(),
+	}
+}
+
 func TestParityIntlA_Recognizers(t *testing.T) {
 	want := map[string]string{
 		"CASINRecognizer":                 "CA_SIN",
@@ -173,9 +188,9 @@ func TestParityIntlA_Recognizers(t *testing.T) {
 		"ESPassportRecognizer":            "ES_PASSPORT",
 		"INGSTINRecognizer":               "IN_GSTIN",
 	}
-	recs := recognizers.ParityIntlA()
+	recs := intlaRecognizers()
 	if len(recs) != len(want) {
-		t.Fatalf("ParityIntlA returns %d recognizers, want %d", len(recs), len(want))
+		t.Fatalf("intlaRecognizers returns %d recognizers, want %d", len(recs), len(want))
 	}
 	for _, r := range recs {
 		ent, ok := want[r.Name()]
@@ -216,7 +231,7 @@ func TestParityIntlA_ScoresOnGrid(t *testing.T) {
 		"pasaporte XDA123456",
 		"GSTIN " + intlaTestGSTIN("27ABCPK1234F1Z"),
 	}
-	for _, rec := range recognizers.ParityIntlA() {
+	for _, rec := range intlaRecognizers() {
 		for _, text := range texts {
 			res, _ := rec.Analyze(context.Background(), text, nil, "en")
 			for _, r := range res {

@@ -37,7 +37,7 @@ var deIDsHandelsregisterContext = deIDsContext{
 	stems: []string{"handelsregister", "registergericht", "amtsgericht", "registernummer", "register-nr", "registerblatt", "eingetragen"},
 }
 
-func deIDsFindHandelsregister(text string) []deIDsSpan {
+func deIDsFindHandelsregister(text string, _ deIDsQuery) []deIDsSpan {
 	var out []deIDsSpan
 	links := &linkSpans{text: text}
 	var lower string

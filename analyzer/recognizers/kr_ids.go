@@ -29,7 +29,7 @@ func NewKRBRNRecognizer() analyzer.EntityRecognizer {
 		},
 	}
 	r.tiers = []intlbTierSpec{
-		intlbTier(r, [][2]any{{`\b\d{3}[ \-]?\d{2}[ \-]?\d{5}\b`, 0.45}}, intlbDigits, func(s string) (bool, float64) {
+		intlbTier(r, [][2]any{{`\b\d{3}[ \-]?\d{2}[ \-]?\d{5}\b`, 0.45}}, intlaDigits, func(s string) (bool, float64) {
 			if !intlbKRBRNBlocks(s) {
 				return false, 0
 			}
@@ -39,7 +39,7 @@ func NewKRBRNRecognizer() analyzer.EntityRecognizer {
 			return true, 0
 		}, true),
 	}
-	return intlbGuarded{r}
+	return r
 }
 
 // intlbKRBRNBlocks applies the NTS block ranges: office 101-999, type 01-99, serial 0001-9999.
@@ -86,11 +86,11 @@ func NewKRFRNRecognizer() analyzer.EntityRecognizer {
 	r.tiers = []intlbTierSpec{
 		intlbTier(r, [][2]any{
 			{`\b\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[ \-]?[5-8]\d{6}\b`, 0.55},
-		}, intlbDigits, func(s string) (bool, float64) {
+		}, intlaDigits, func(s string) (bool, float64) {
 			return intlbKRFRNShape(s), 0
 		}, true),
 	}
-	return intlbGuarded{r}
+	return r
 }
 
 // intlbKRFRNShape checks a 13-digit FRN: a real YYMMDD date and G in 5-8.
@@ -101,7 +101,7 @@ func intlbKRFRNShape(s string) bool {
 	if s[6] < '5' || s[6] > '8' {
 		return false
 	}
-	return intlbValidDate(intlbAtoi2(s, 0), intlbAtoi2(s, 2), intlbAtoi2(s, 4))
+	return intlbValidDate(intlaAtoi(s[0:2]), intlaAtoi(s[2:4]), intlaAtoi(s[4:6]))
 }
 
 // intlbKRDriverLicenseRegionNames are the Hangul region names printed on
@@ -142,7 +142,7 @@ func NewKRDriverLicenseRecognizer() analyzer.EntityRecognizer {
 			{`(?:` + strings.Join(names, "|") + `) ?\d{2}[ \-]?\d{6}[ \-]?\d{2}\b`, 0.4},
 		}, nil, nil, true),
 	}
-	return intlbGuarded{r}
+	return r
 }
 
 // NewKRPassportRecognizer detects Korean passport numbers (KR_PASSPORT).
@@ -168,5 +168,5 @@ func NewKRPassportRecognizer() analyzer.EntityRecognizer {
 			{`\b[MSRODmsrod]\d{8}\b`, 0.4},
 		}, nil, nil, true),
 	}
-	return intlbGuarded{r}
+	return r
 }

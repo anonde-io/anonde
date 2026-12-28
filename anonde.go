@@ -13,7 +13,7 @@ import (
 // Recognizers are grouped by region. Adding a new region: append below the
 // existing block and add a one-line comment delimiter.
 func patternRecognizers() []analyzer.EntityRecognizer {
-	recs := []analyzer.EntityRecognizer{
+	return []analyzer.EntityRecognizer{
 		// Generic / international
 		recognizers.NewEmailRecognizer(),
 		recognizers.NewPhoneRecognizer(),
@@ -134,17 +134,74 @@ func patternRecognizers() []analyzer.EntityRecognizer {
 		recognizers.NewISINRecognizer(),
 		recognizers.NewDEProfessionRecognizer(),
 		recognizers.NewDEAnomalyRecognizer(),
-	}
 
-	// Per-region hooks (analyzer/recognizers/parity_*.go). Registration order
-	// must not decide exact ties: recognizers run concurrently and SortResults
-	// breaks them by validated-structured first, then entity type, then name.
-	recs = append(recs, recognizers.ParityDE()...)
-	recs = append(recs, recognizers.ParityUKUS()...)
-	recs = append(recs, recognizers.ParityIntlA()...)
-	recs = append(recs, recognizers.ParityIntlB()...)
-	recs = append(recs, recognizers.ParityGeneric()...)
-	return recs
+		// The rest were added for Presidio parity. Registration order does not
+		// decide exact ties: recognizers run concurrently and SortResults
+		// breaks them by validated-structured first, then entity type, then
+		// name.
+
+		// German IDs (de_ids_*.go): checksum-validated ones need no context,
+		// format-only ones do.
+		recognizers.NewDEIDCardRecognizer(),
+		recognizers.NewDEPassportRecognizer(),
+		recognizers.NewDESocialSecurityRecognizer(),
+		recognizers.NewDEHealthInsuranceRecognizer(),
+		recognizers.NewDEVATIDRecognizer(),
+		recognizers.NewDELANRRecognizer(),
+		recognizers.NewDEBSNRRecognizer(),
+		recognizers.NewDETaxNumberRecognizer(),
+		recognizers.NewDEKFZRecognizer(),
+		recognizers.NewDEHandelsregisterRecognizer(),
+		recognizers.NewDEFuehrerscheinRecognizer(),
+
+		// UK and US (parity_ukus.go)
+		recognizers.NewUKPostcodeRecognizer(),
+		recognizers.NewUKVehicleRegistrationRecognizer(),
+		recognizers.NewUKPassportRecognizer(),
+		recognizers.NewUKDrivingLicenceRecognizer(),
+		recognizers.NewUSABARoutingRecognizer(),
+		recognizers.NewUSHealthInsuranceMemberIDRecognizer(),
+		recognizers.NewUSPriorAuthorizationRecognizer(),
+		recognizers.NewUSClaimNumberRecognizer(),
+		recognizers.NewUSPrescriptionNumberRecognizer(),
+		recognizers.NewUSReferralNumberRecognizer(),
+		recognizers.NewUSProviderTaxIDRecognizer(),
+
+		// CA, SE, TR, TH, ES and IN (parity_intl_a.go)
+		recognizers.NewCASINRecognizer(),
+		recognizers.NewCAPostalCodeRecognizer(),
+		recognizers.NewSEPersonnummerRecognizer(),
+		recognizers.NewSEOrganisationsnummerRecognizer(),
+		recognizers.NewTRNationalIDRecognizer(),
+		recognizers.NewTRLicensePlateRecognizer(),
+		recognizers.NewTHTNINRecognizer(),
+		recognizers.NewESPassportRecognizer(),
+		recognizers.NewINGSTINRecognizer(),
+
+		// KR, NG, PH and ZA (parity_intl_b.go); KR_RRN is above.
+		recognizers.NewKRBRNRecognizer(),
+		recognizers.NewKRFRNRecognizer(),
+		recognizers.NewKRDriverLicenseRecognizer(),
+		recognizers.NewKRPassportRecognizer(),
+		recognizers.NewNGNINRecognizer(),
+		recognizers.NewNGVehicleRegistrationRecognizer(),
+		recognizers.NewPHPassportRecognizer(),
+		recognizers.NewPHTINRecognizer(),
+		recognizers.NewPHUMIDRecognizer(),
+		recognizers.NewZAIDNumberRecognizer(),
+		recognizers.NewZAPassportRecognizer(),
+		recognizers.NewZAIncomeTaxNumberRecognizer(),
+		recognizers.NewZAVATNumberRecognizer(),
+		recognizers.NewZADriverLicenseRecognizer(),
+		recognizers.NewZACompanyRegistrationRecognizer(),
+		recognizers.NewZATrafficRegisterNumberRecognizer(),
+		recognizers.NewZALicensePlateRecognizer(),
+		recognizers.NewZAPhoneRecognizer(),
+
+		// Language-independent; both score 0.30 (see genUUIDScore).
+		recognizers.NewUUIDRecognizer(),
+		recognizers.NewGeoCoordinatesRecognizer(),
+	}
 }
 
 // DefaultAnalyzerEngine returns an AnalyzerEngine with all pattern recognizers

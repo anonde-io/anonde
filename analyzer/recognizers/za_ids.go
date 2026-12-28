@@ -30,14 +30,14 @@ func NewZAIDNumberRecognizer() analyzer.EntityRecognizer {
 			"id-nommer", "identiteitsnommer", "identiteitsdokument",
 		},
 	)
-	r.Normalize = intlbDigits
+	r.Normalize = intlaDigits
 	r.Validate = func(s string) (bool, float64) {
 		if intlbValidZAID(s) {
 			return true, 1.0
 		}
 		return false, 0
 	}
-	return intlbGuarded{intlbSingle(r)}
+	return intlbSingle(r, false)
 }
 
 // intlbValidZAID validates a 13-digit ZA identity number: date, citizenship digit and Luhn.
@@ -45,7 +45,7 @@ func intlbValidZAID(s string) bool {
 	if len(s) != 13 || !digitsOnly(s) {
 		return false
 	}
-	if !intlbValidDate(intlbAtoi2(s, 0), intlbAtoi2(s, 2), intlbAtoi2(s, 4)) {
+	if !intlbValidDate(intlaAtoi(s[0:2]), intlaAtoi(s[2:4]), intlaAtoi(s[4:6])) {
 		return false
 	}
 	if s[10] < '0' || s[10] > '2' {
@@ -71,8 +71,7 @@ func NewZAPassportRecognizer() analyzer.EntityRecognizer {
 			"paspoort", "paspoortnommer",
 		},
 	)
-	r.RequireContext = true
-	return intlbGuarded{intlbSingle(r)}
+	return intlbSingle(r, true)
 }
 
 // NewZAIncomeTaxNumberRecognizer detects SARS income tax reference numbers
@@ -100,8 +99,7 @@ func NewZAIncomeTaxNumberRecognizer() analyzer.EntityRecognizer {
 		}
 		return false, 0
 	}
-	r.RequireContext = true
-	return intlbGuarded{intlbSingle(r)}
+	return intlbSingle(r, true)
 }
 
 // NewZAVATNumberRecognizer detects SARS VAT registration numbers (ZA_VAT_NUMBER).
@@ -122,8 +120,7 @@ func NewZAVATNumberRecognizer() analyzer.EntityRecognizer {
 			"btw registrasienommer",
 		},
 	)
-	r.RequireContext = true
-	return intlbGuarded{intlbSingle(r)}
+	return intlbSingle(r, true)
 }
 
 // NewZADriverLicenseRecognizer detects South African driving licence numbers
@@ -152,8 +149,7 @@ func NewZADriverLicenseRecognizer() analyzer.EntityRecognizer {
 		}
 		return strings.ContainsAny(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"), 0
 	}
-	r.RequireContext = true
-	return intlbGuarded{intlbSingle(r)}
+	return intlbSingle(r, true)
 }
 
 // NewZACompanyRegistrationRecognizer detects CIPC company registration numbers
@@ -180,8 +176,7 @@ func NewZACompanyRegistrationRecognizer() analyzer.EntityRecognizer {
 			"registrasienommer", "maatskappy", "beslote korporasie",
 		},
 	)
-	r.RequireContext = true
-	return intlbGuarded{intlbSingle(r)}
+	return intlbSingle(r, true)
 }
 
 // NewZATrafficRegisterNumberRecognizer detects eNaTIS traffic register numbers
@@ -207,8 +202,7 @@ func NewZATrafficRegisterNumberRecognizer() analyzer.EntityRecognizer {
 		}
 		return false, 0
 	}
-	r.RequireContext = true
-	return intlbGuarded{intlbSingle(r)}
+	return intlbSingle(r, true)
 }
 
 // NewZALicensePlateRecognizer detects South African vehicle licence plates
@@ -242,7 +236,7 @@ func NewZALicensePlateRecognizer() analyzer.EntityRecognizer {
 			return !intlbCurrencyCodes[strings.TrimRight(s[:3], " 0123456789")], 0
 		}, true),
 	}
-	return intlbGuarded{r}
+	return r
 }
 
 // intlbCurrencyCodes are ISO 4217 codes (SIX list one) that a C- or N-prefixed plate town

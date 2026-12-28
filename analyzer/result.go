@@ -6,6 +6,8 @@ import (
 	"sort"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/anonde-io/anonde/internal/textscan"
 )
 
 // RecognizerResult represents a detected PII entity span.
@@ -236,34 +238,34 @@ func resultLess(a, b RecognizerResult) bool {
 // or GEO_COORDINATES finding ranks last. Without text every stretch is
 // returned; see RemoveConflictsInText.
 func RemoveConflicts(results []RecognizerResult) []RecognizerResult {
-	return removeConflicts(results, nil, "", false)
+	return removeConflicts(results, nil, "")
 }
 
 // RemoveConflictsWithCallback is RemoveConflicts with an optional observer
 // called with (winner, loser) per overlapping pair, not for the leftover sweep.
 // A nil cb is identical to RemoveConflicts.
 func RemoveConflictsWithCallback(results []RecognizerResult, cb func(winner, loser RecognizerResult)) []RecognizerResult {
-	return removeConflicts(results, cb, "", false)
+	return removeConflicts(results, cb, "")
 }
 
 // RemoveConflictsInText is RemoveConflicts for findings on text. A leftover
-// stretch with nothing to hide (leftoverHides) is dropped, and white space at a piece's
-// edge that holds a line break is trimmed (trimLineBreakEdges), so layout
-// stays in the text. Every letter and digit an input finding covered stays
-// covered.
+// stretch with nothing to hide (leftoverHides) is dropped, and white space at
+// a piece's edge that holds a line break is trimmed
+// (textscan.TrimLineBreakEdges), so layout stays in the text. Every letter and
+// digit an input finding covered stays covered.
 func RemoveConflictsInText(text string, results []RecognizerResult) []RecognizerResult {
-	return removeConflicts(results, nil, text, true)
+	return removeConflicts(results, nil, text)
 }
 
 // RemoveConflictsInTextWithCallback is RemoveConflictsInText with the observer
 // of RemoveConflictsWithCallback.
 func RemoveConflictsInTextWithCallback(text string, results []RecognizerResult, cb func(winner, loser RecognizerResult)) []RecognizerResult {
-	return removeConflicts(results, cb, text, true)
+	return removeConflicts(results, cb, text)
 }
 
-// removeConflicts implements the RemoveConflicts family. With haveText, a
-// leftover stretch is dropped when it has nothing to hide (leftoverHides).
-func removeConflicts(results []RecognizerResult, cb func(winner, loser RecognizerResult), text string, haveText bool) []RecognizerResult {
+// removeConflicts implements the RemoveConflicts family. A leftover stretch of
+// text with nothing to hide (leftoverHides) is dropped; with text "" none is.
+func removeConflicts(results []RecognizerResult, cb func(winner, loser RecognizerResult), text string) []RecognizerResult {
 	if len(results) == 0 {
 		return results
 	}
@@ -284,7 +286,7 @@ func removeConflicts(results []RecognizerResult, cb func(winner, loser Recognize
 		}
 		kept = hard
 	}
-	pieces := leftoverStretches(kept, losers, text, haveText)
+	pieces := leftoverStretches(kept, losers, text)
 	if len(pieces) == 0 {
 		return kept
 	}
@@ -452,9 +454,9 @@ func (h *rankHeap) Pop() any {
 
 // leftoverStretches returns the stretches some loser covers and no kept
 // finding covers, each owned by the strongest loser over it. One sweep over
-// span boundaries with a heap of open losers. With haveText, a stretch with
-// nothing to hide (leftoverHides) is dropped.
-func leftoverStretches(kept, losers []RecognizerResult, text string, haveText bool) []RecognizerResult {
+// span boundaries with a heap of open losers. A stretch of text with nothing
+// to hide (leftoverHides) is dropped.
+func leftoverStretches(kept, losers []RecognizerResult, text string) []RecognizerResult {
 	ls := leftoverPieces(losers)
 	if len(ls) == 0 {
 		return nil
@@ -466,24 +468,7 @@ func leftoverStretches(kept, losers []RecognizerResult, text string, haveText bo
 	}
 	sort.Slice(byStart, func(i, j int) bool { return ls[byStart[i]].start < ls[byStart[j]].start })
 
-	covered := make([][2]int, 0, len(kept))
-	for _, k := range kept {
-		if k.Start < k.End {
-			covered = append(covered, [2]int{k.Start, k.End})
-		}
-	}
-	sort.Slice(covered, func(i, j int) bool { return covered[i][0] < covered[j][0] })
-	merged := covered[:0]
-	for _, c := range covered {
-		if n := len(merged); n > 0 && c[0] <= merged[n-1][1] {
-			if c[1] > merged[n-1][1] {
-				merged[n-1][1] = c[1]
-			}
-			continue
-		}
-		merged = append(merged, c)
-	}
-	covered = merged
+	covered := coveredIntervals(kept)
 
 	points := make([]int, 0, 2*len(ls)+2*len(covered))
 	for _, l := range ls {
@@ -497,11 +482,9 @@ func leftoverStretches(kept, losers []RecognizerResult, text string, haveText bo
 
 	var out []RecognizerResult
 	emit := func(rank, s, e int) {
-		if haveText {
-			s, e = trimLineBreakEdges(text, s, e)
-			if s >= e || !leftoverHides(text, s, e) {
-				return
-			}
+		s, e = textscan.TrimLineBreakEdges(text, s, e)
+		if s >= e || !leftoverHides(text, s, e) {
+			return
 		}
 		piece := ls[rank].RecognizerResult
 		piece.Start, piece.End = s, e
@@ -542,50 +525,6 @@ func leftoverStretches(kept, losers []RecognizerResult, text string, haveText bo
 		emit(run, runStart, runEnd)
 	}
 	return out
-}
-
-// trimLineBreakEdges narrows [start, end) past edge white space that holds a
-// line break: a line break between findings is layout, and covering it would
-// make the anonymized text lose the line. Edge white space without a line
-// break stays covered.
-func trimLineBreakEdges(text string, start, end int) (int, int) {
-	if start < 0 || end > len(text) || start >= end {
-		return start, end
-	}
-	i, brk := start, false
-	for i < end {
-		r, n := utf8.DecodeRuneInString(text[i:end])
-		if !unicode.IsSpace(r) {
-			break
-		}
-		brk = brk || isLineBreak(r)
-		i += n
-	}
-	if brk {
-		start = i
-	}
-	j, brk := end, false
-	for j > start {
-		r, n := utf8.DecodeLastRuneInString(text[start:j])
-		if !unicode.IsSpace(r) {
-			break
-		}
-		brk = brk || isLineBreak(r)
-		j -= n
-	}
-	if brk {
-		end = j
-	}
-	return start, end
-}
-
-// isLineBreak reports whether r ends a line.
-func isLineBreak(r rune) bool {
-	switch r {
-	case '\n', '\r', '\v', '\f', 0x85, 0x2028, 0x2029:
-		return true
-	}
-	return false
 }
 
 // leftoverHides reports whether a leftover stretch text[start:end] can hold

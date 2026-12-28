@@ -3,6 +3,7 @@ package recognizers
 import (
 	"context"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -10,42 +11,14 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// ParityIntlB returns the Korean, Nigerian, Philippine and South African
-// recognizers. Checksum-proven ones run everywhere; format-only ones need a
-// context keyword (RequireContext). All use language "*" and intlbGuarded.
+// The Korean, Nigerian, Philippine and South African recognizers
+// (kr_ids.go, ng_ids.go, ph_ids.go, za_ids.go, za_phone.go). Checksum-proven
+// ones run everywhere; format-only ones need a context keyword (a gated tier).
+// All use language "*".
 //
 // Scores are multiples of 0.05 so the NER canary does not mistake them for
 // model output. Gated base scores stay at or below 0.6 so the +0.35 context
 // boost never ties a checksum-proven 1.0.
-func ParityIntlB() []analyzer.EntityRecognizer {
-	return []analyzer.EntityRecognizer{
-		// South Korea (KR_RRN already ships in kr_rrn.go).
-		NewKRBRNRecognizer(),
-		NewKRFRNRecognizer(),
-		NewKRDriverLicenseRecognizer(),
-		NewKRPassportRecognizer(),
-
-		// Nigeria.
-		NewNGNINRecognizer(),
-		NewNGVehicleRegistrationRecognizer(),
-
-		// Philippines.
-		NewPHPassportRecognizer(),
-		NewPHTINRecognizer(),
-		NewPHUMIDRecognizer(),
-
-		// South Africa.
-		NewZAIDNumberRecognizer(),
-		NewZAPassportRecognizer(),
-		NewZAIncomeTaxNumberRecognizer(),
-		NewZAVATNumberRecognizer(),
-		NewZADriverLicenseRecognizer(),
-		NewZACompanyRegistrationRecognizer(),
-		NewZATrafficRegisterNumberRecognizer(),
-		NewZALicensePlateRecognizer(),
-		NewZAPhoneRecognizer(),
-	}
-}
 
 // intlbTieredRecognizer merges several validatedRecognizer tiers that share an
 // entity type and context list but differ in gating or validation (for example
@@ -75,11 +48,9 @@ func intlbTier(parent *intlbTieredRecognizer, patterns [][2]any, normalize func(
 	return intlbTierSpec{v: t, gated: requireContext}
 }
 
-// intlbSingle wraps a validatedRecognizer as one tier, moving RequireContext onto the
-// tier so the gate uses the character window.
-func intlbSingle(v *validatedRecognizer) *intlbTieredRecognizer {
-	gated := v.RequireContext
-	v.RequireContext = false
+// intlbSingle wraps a validatedRecognizer as one tier; gated needs a context
+// keyword within the character window.
+func intlbSingle(v *validatedRecognizer, gated bool) *intlbTieredRecognizer {
 	return &intlbTieredRecognizer{
 		name:      v.name,
 		entity:    v.entity,
@@ -95,16 +66,7 @@ const intlbContextRunes = 48
 
 // intlbContextNear reports whether a keyword occurs as a whole word within intlbContextRunes of text[s:e].
 func intlbContextNear(text string, s, e int, keywords []string) bool {
-	lo := s
-	for n := 0; n < intlbContextRunes && lo > 0; n++ {
-		_, size := utf8.DecodeLastRuneInString(text[:lo])
-		lo -= size
-	}
-	hi := e
-	for n := 0; n < intlbContextRunes && hi < len(text); n++ {
-		_, size := utf8.DecodeRuneInString(text[hi:])
-		hi += size
-	}
+	lo, hi := intlaBackRunes(text, s, intlbContextRunes), intlaForwardRunes(text, e, intlbContextRunes)
 	win := strings.ToLower(text[lo:hi])
 	for _, kw := range keywords {
 		if kw != "" && containsWordCI(win, strings.ToLower(kw)) {
@@ -176,33 +138,12 @@ func (r *intlbTieredRecognizer) Analyze(ctx context.Context, text string, entiti
 		}
 		return out[i].End < out[j].End
 	})
-	return out, nil
-}
-
-// intlbGuarded drops findings that are only part of a longer token (a TIN inside a phone
-// number), which would otherwise split the wider finding in two types. Only its own findings
-// are dropped; one in a URL or e-mail address is kept (see id_in_url.go).
-type intlbGuarded struct{ analyzer.EntityRecognizer }
-
-// ContextKeywords forwards the wrapped keywords (ZAPhoneRecognizer hides them on purpose).
-func (g intlbGuarded) ContextKeywords() map[string][]string {
-	if cp, ok := g.EntityRecognizer.(analyzer.ContextProvider); ok {
-		return cp.ContextKeywords()
-	}
-	return nil
-}
-
-func (g intlbGuarded) Analyze(ctx context.Context, text string, entities []string, language string) ([]analyzer.RecognizerResult, error) {
-	res, err := g.EntityRecognizer.Analyze(ctx, text, entities, language)
-	if err != nil || len(res) == 0 {
-		return res, err
-	}
-	out := make([]analyzer.RecognizerResult, 0, len(res))
-	for _, f := range res {
-		if !intlbEmbedded(text, f.Start, f.End, language) {
-			out = append(out, f)
-		}
-	}
+	// A finding that is only part of a longer token (a TIN inside a phone
+	// number) would split the wider finding in two types, so it is dropped. One
+	// in a URL or e-mail address is kept (see id_in_url.go).
+	out = slices.DeleteFunc(out, func(f analyzer.RecognizerResult) bool {
+		return intlbEmbedded(text, f.Start, f.End, language)
+	})
 	return out, nil
 }
 
@@ -213,24 +154,24 @@ func (g intlbGuarded) Analyze(ctx context.Context, text string, entities []strin
 //
 // \b already rejects adjacent letters and digits; this catches what it lets through.
 func intlbEmbedded(text string, start, end int, language string) bool {
-	if intlbIsDigit(text[start]) || text[start] == '+' {
+	if isASCIIDigit(text[start]) || text[start] == '+' {
 		i, spaced := start, false
 		if i > 0 && intlbIsSep(text[i-1]) {
 			i, spaced = i-1, text[i-1] == ' '
 		}
-		if i > 0 && (intlbIsDigit(text[i-1]) || text[i-1] == '+') && (!spaced || intlbPhoneJoined(text, start, end)) {
+		if i > 0 && (isASCIIDigit(text[i-1]) || text[i-1] == '+') && (!spaced || intlbPhoneJoined(text, start, end)) {
 			return true
 		}
-		if i > 1 && text[i-1] == ')' && intlbIsDigit(text[i-2]) {
+		if i > 1 && text[i-1] == ')' && isASCIIDigit(text[i-2]) {
 			return true
 		}
 	}
-	if intlbIsDigit(text[end-1]) {
+	if isASCIIDigit(text[end-1]) {
 		j, spaced := end, false
 		if j < len(text) && intlbIsSep(text[j]) {
 			j, spaced = j+1, text[j] == ' '
 		}
-		if j < len(text) && intlbIsDigit(text[j]) && (!spaced || intlbPhoneJoined(text, start, end)) {
+		if j < len(text) && isASCIIDigit(text[j]) && (!spaced || intlbPhoneJoined(text, start, end)) {
 			return true
 		}
 	}
@@ -264,14 +205,14 @@ func intlbPhoneJoined(text string, start, end int) bool {
 }
 
 func intlbPhoneByte(c byte) bool {
-	return intlbIsDigit(c) || intlbIsSpace(c) || c == '+' || c == '(' || c == ')' || c == '-' || c == '.'
+	return isASCIIDigit(c) || intlbIsSpace(c) || c == '+' || c == '(' || c == ')' || c == '-' || c == '.'
 }
 
 // intlbPLZTownTail reports whether the match ends in five digits, then a capitalised town
 // name, as de_postal_code.go's dePLZWithCityRE reads them.
 func intlbPLZTownTail(text string, start, end int) bool {
 	n := 0
-	for end-n > start && intlbIsDigit(text[end-n-1]) {
+	for end-n > start && isASCIIDigit(text[end-n-1]) {
 		n++
 	}
 	if n != 5 {
@@ -292,38 +233,13 @@ func intlbPLZTownTail(text string, start, end int) bool {
 	return r >= 'a' && r <= 'z' || r == 'ä' || r == 'ö' || r == 'ü' || r == 'ß' || r == '-'
 }
 
-func intlbIsDigit(c byte) bool { return c >= '0' && c <= '9' }
-func intlbIsSep(c byte) bool   { return c == ' ' || c == '-' || c == '.' || c == '/' }
+func intlbIsSep(c byte) bool { return c == ' ' || c == '-' || c == '.' || c == '/' }
 func intlbIsSpace(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'
-}
-
-// intlbDigits keeps only the ASCII digits of s.
-func intlbDigits(s string) string {
-	b := make([]byte, 0, len(s))
-	for i := 0; i < len(s); i++ {
-		if s[i] >= '0' && s[i] <= '9' {
-			b = append(b, s[i])
-		}
-	}
-	return string(b)
 }
 
 // intlbValidDate reports whether yy/mm/dd is a real date in the 1900s or 2000s.
 // Time-independent on purpose, so a finding never flips with the wall clock.
 func intlbValidDate(yy, mm, dd int) bool {
-	if yy < 0 || yy > 99 || mm < 1 || mm > 12 || dd < 1 {
-		return false
-	}
-	days := [13]int{0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
-	last := days[mm]
-	if mm == 2 && yy%4 == 0 {
-		last = 29
-	}
-	return dd <= last
-}
-
-// intlbAtoi2 parses two ASCII digits at s[i:i+2].
-func intlbAtoi2(s string, i int) int {
-	return int(s[i]-'0')*10 + int(s[i+1]-'0')
+	return yy >= 0 && yy <= 99 && intlaValidDate(2000+yy, mm, dd)
 }

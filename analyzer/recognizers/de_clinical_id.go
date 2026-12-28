@@ -243,7 +243,7 @@ func (r *DEClinicalIDRecognizer) Analyze(_ context.Context, text string, _ []str
 	// is reported too (see id_in_url.go).
 	for _, m := range deClinicalIDNumberLabelRE.FindAllStringSubmatchIndex(text, -1) {
 		v := text[m[2]:m[3]]
-		if deClinicalIDDigits(v) < 7 {
+		if countDigits(v) < 7 {
 			continue
 		}
 		if deClinicalIDNextGroupRE.MatchString(text[m[3]:]) && !deClinicalIDFullShapeRE.MatchString(v) {
@@ -403,6 +403,7 @@ func (r *DEClinicalIDRecognizer) otherCopies(text string, found []analyzer.Recog
 	return out
 }
 
+// countDigits counts the ASCII digits in s.
 func countDigits(s string) int {
 	n := 0
 	for i := 0; i < len(s); i++ {
@@ -470,15 +471,4 @@ func dedupeOverlappingIDs(in []analyzer.RecognizerResult) []analyzer.RecognizerR
 		out = append(out, r)
 	}
 	return out
-}
-
-// deClinicalIDDigits counts the ASCII digits in s.
-func deClinicalIDDigits(s string) int {
-	n := 0
-	for i := 0; i < len(s); i++ {
-		if s[i] >= '0' && s[i] <= '9' {
-			n++
-		}
-	}
-	return n
 }

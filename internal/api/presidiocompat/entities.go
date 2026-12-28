@@ -94,12 +94,6 @@ func normalizeLanguage(lang string) string {
 	return lang
 }
 
-// isModelBackedName reports whether a recognizer runs a neural model, by the
-// analyzer's naming convention: "...NERRecognizer" or "GLiNER...".
-func isModelBackedName(name string) bool {
-	return strings.HasSuffix(name, "NERRecognizer") || strings.HasPrefix(name, "GLiNER")
-}
-
 // recognizersFor returns the live recognizers serving language (all when
 // empty), minus model-backed ones when NER is off.
 func (s *server) recognizersFor(language string) []analyzer.EntityRecognizer {
@@ -108,7 +102,7 @@ func (s *server) recognizersFor(language string) []analyzer.EntityRecognizer {
 		if rec == nil {
 			continue
 		}
-		if s.deps.DisableNER && isModelBackedName(rec.Name()) {
+		if s.deps.DisableNER && analyzer.IsNERRecognizerName(rec.Name()) {
 			continue
 		}
 		if language != "" && !servesLanguage(rec, language) {

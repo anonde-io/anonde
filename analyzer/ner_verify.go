@@ -12,11 +12,11 @@ import (
 // the silent fallback this guard catches; low recall is a separate tuning problem.
 const nerVerifyProbe = "John Smith works at Mercy Hospital."
 
-// isNERRecognizerByName reports whether a name belongs to a model-backed NER
+// IsNERRecognizerName reports whether a name belongs to a model-backed NER
 // recognizer. Broader than isNERBasedRecognizer (the DisableNER suffix check):
 // it must ALSO catch the pool wrappers (GLiNERPool / GLiNERFlatPool) whose
 // Name() does not end in "NERRecognizer".
-func isNERRecognizerByName(name string) bool {
+func IsNERRecognizerName(name string) bool {
 	return strings.HasSuffix(name, "NERRecognizer") || strings.HasPrefix(name, "GLiNER")
 }
 
@@ -39,7 +39,7 @@ func VerifyNERBackend(ctx context.Context, e *AnalyzerEngine) error {
 	}
 	var checked int
 	for _, rec := range e.Registry.All() {
-		if !isNERRecognizerByName(rec.Name()) {
+		if !IsNERRecognizerName(rec.Name()) {
 			continue
 		}
 		checked++
@@ -63,7 +63,7 @@ func HasNERRecognizer(e *AnalyzerEngine) bool {
 		return false
 	}
 	for _, rec := range e.Registry.All() {
-		if isNERRecognizerByName(rec.Name()) {
+		if IsNERRecognizerName(rec.Name()) {
 			return true
 		}
 	}

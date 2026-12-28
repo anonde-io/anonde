@@ -49,10 +49,10 @@ func (r *genUUIDRecognizer) Analyze(_ context.Context, text string, _ []string, 
 	for _, m := range genUUIDCandidateRE.FindAllStringIndex(text, -1) {
 		s, e := m[0], m[1]
 		// A letter or digit on either side means a longer token.
-		if s > 0 && genIsASCIIAlnum(text[s-1]) {
+		if s > 0 && isASCIILetterOrDigit(text[s-1]) {
 			continue
 		}
-		if e < len(text) && genIsASCIIAlnum(text[e]) {
+		if e < len(text) && isASCIILetterOrDigit(text[e]) {
 			continue
 		}
 		if !genValidUUID(text[s:e]) {
@@ -84,9 +84,4 @@ func genValidUUID(u string) bool {
 		return true
 	}
 	return false
-}
-
-// genIsASCIIAlnum reports whether b is an ASCII letter or digit.
-func genIsASCIIAlnum(b byte) bool {
-	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }

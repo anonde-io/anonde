@@ -35,7 +35,7 @@ func deIDsRVNRValid(s string) bool {
 	return sum%10 == int(s[11]-'0')
 }
 
-func deIDsFindRVNR(text string) []deIDsSpan {
+func deIDsFindRVNR(text string, _ deIDsQuery) []deIDsSpan {
 	var out []deIDsSpan
 	links := &linkSpans{text: text}
 	for _, m := range deIDsRVNRRE.FindAllStringSubmatchIndex(text, -1) {

@@ -65,18 +65,8 @@ func (l *linkSpans) find() {
 // urlSpans returns the spans URLRecognizer reports (urlRE), sorted and
 // disjoint; nil when text has no "://" or "www.".
 func urlSpans(text string) [][]int {
-	if !strings.Contains(text, "://") && !hasFoldWWW(text) {
+	if !strings.Contains(text, "://") && !genGeoContainsFoldASCII(text, "www.") {
 		return nil
 	}
 	return urlRE.FindAllStringIndex(text, -1)
-}
-
-// hasFoldWWW reports whether text contains "www." in any case.
-func hasFoldWWW(text string) bool {
-	for i := 0; i+4 <= len(text); i++ {
-		if text[i+3] == '.' && text[i]|0x20 == 'w' && text[i+1]|0x20 == 'w' && text[i+2]|0x20 == 'w' {
-			return true
-		}
-	}
-	return false
 }

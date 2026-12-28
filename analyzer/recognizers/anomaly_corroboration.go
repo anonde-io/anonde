@@ -100,6 +100,11 @@ func englishContractionSuffix(s string) bool {
 // isASCIIDigit reports whether b is an ASCII digit.
 func isASCIIDigit(b byte) bool { return b >= '0' && b <= '9' }
 
+// isASCIILetterOrDigit reports whether b is an ASCII letter or digit.
+func isASCIILetterOrDigit(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
 // isSpaceOrTab reports whether b is an intra-line ASCII whitespace byte. Used to
 // skip formatting whitespace between a JSON key's closing quote and its ':' and
 // before a spaced assignment '='. Newlines are deliberately excluded so gating

@@ -169,31 +169,6 @@ func TestIntlbTiered_MergesAndStamps(t *testing.T) {
 	}
 }
 
-// TestParityIntlB_Registry pins unique names, one entity each, language "*".
-func TestParityIntlB_Registry(t *testing.T) {
-	recs := ParityIntlB()
-	if len(recs) != 18 {
-		t.Fatalf("ParityIntlB returns %d recognizers, want 18", len(recs))
-	}
-	seen := map[string]bool{}
-	for _, r := range recs {
-		n := r.Name()
-		if seen[n] {
-			t.Errorf("duplicate Name() %q", n)
-		}
-		seen[n] = true
-		if len(n) < 2 || !(n[:2] == "KR" || n[:2] == "NG" || n[:2] == "PH" || n[:2] == "ZA") || n[len(n)-len("Recognizer"):] != "Recognizer" {
-			t.Errorf("Name() %q does not follow <Country><Thing>Recognizer", n)
-		}
-		if len(r.SupportedEntities()) != 1 {
-			t.Errorf("%s supports %v, want one entity", n, r.SupportedEntities())
-		}
-		if l := r.SupportedLanguages(); len(l) != 1 || l[0] != "*" {
-			t.Errorf("%s languages %v, want [*]", n, l)
-		}
-	}
-}
-
 func TestIntlbValidZAID(t *testing.T) {
 	valid := []string{
 		"9501010147088", // 1995-01-01, female, citizen

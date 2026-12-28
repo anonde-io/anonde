@@ -1,5 +1,6 @@
 // Package textscan finds runs of overlapping term occurrences in near-linear
-// time, even for periodic terms in repetitive text.
+// time, even for periodic terms in repetitive text, and trims line breaks off
+// span edges.
 package textscan
 
 import "strings"
