@@ -31,7 +31,7 @@ func (c *RecognizerConfig) Apply(reg *analyzer.RecognizerRegistry) error {
 	unknown := false
 	for _, d := range c.disable {
 		switch {
-		case modelBacked(d.name):
+		case analyzer.IsNERRecognizerName(d.name):
 			is.add(d.node, d.path, "%q is an NER recognizer and cannot be disabled here; "+
 				"set ANALYZER_BACKEND=patterns to run without NER", d.name)
 		case !registered[d.name]:

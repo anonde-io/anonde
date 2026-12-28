@@ -89,13 +89,3 @@ func (r *fileRecognizer) Analyze(ctx context.Context, text string, _ []string, _
 	}
 	return out, nil
 }
-
-// namedOnly lets modelBacked ask the analyzer how it classifies a bare name.
-type namedOnly string
-
-func (n namedOnly) Name() string                 { return string(n) }
-func (n namedOnly) SupportedEntities() []string  { return nil }
-func (n namedOnly) SupportedLanguages() []string { return nil }
-func (n namedOnly) Analyze(context.Context, string, []string, string) ([]analyzer.RecognizerResult, error) {
-	return nil, nil
-}

@@ -596,7 +596,7 @@ func onlySpace(text string, start, end int) bool {
 // conflictKind labels a finding for anonde_conflicts_resolved_total: "ner"
 // for model-backed recognizers, else "pattern".
 func conflictKind(recognizer string) string {
-	if isModelBackedName(recognizer) {
+	if analyzer.IsNERRecognizerName(recognizer) {
 		return "ner"
 	}
 	return "pattern"
