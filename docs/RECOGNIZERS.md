@@ -137,12 +137,21 @@ server reports UUIDs but leaves them in the text by default
 
 A country recognizer in this table reports an ID it finds in a URL or
 e-mail address on the ID's own span, whatever the request's entity list.
-The ID finding wins over the `URL` or `EMAIL_ADDRESS` finding whatever
-the scores, and the rest of the link comes back as `URL` or
-`EMAIL_ADDRESS` findings
+An ID from a recognizer that drops a candidate failing its checksum
+(`DE_SOCIAL_SECURITY`, `DE_HEALTH_INSURANCE`, `DE_LANR`,
+`ABA_ROUTING_NUMBER`, `CA_SIN`, `SE_PERSONNUMMER`,
+`SE_ORGANISATIONSNUMMER`, `TR_NATIONAL_ID`, `TH_TNIN`, `IN_GSTIN`,
+`ZA_ID_NUMBER` and `ZA_INCOME_TAX_NUMBER` here; the full list is
+`validatedStructuredRecognizers`) wins over the `URL` or `EMAIL_ADDRESS`
+finding whatever the scores, and the rest of the link comes back as `URL`
+or `EMAIL_ADDRESS` findings
 ([ARCHITECTURE.md](ARCHITECTURE.md#conflict-resolution-the-non-obvious-part)),
 so a link left as is (operator `Keep`) never shows the ID, and an
-operator set for the ID's type, such as a mask, touches only the ID.
+operator set for the ID's type, such as a mask, touches only the ID. Any
+other ID in a link wins over it only where it scores higher: an e-mail
+address scores `1.0`, a URL `0.6` (more next to a context word such as
+"link"). Where it loses, the link's finding covers it, so the default
+operators redact it with the link.
 
 ## NER backends
 
