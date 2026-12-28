@@ -177,7 +177,7 @@ func TestDEIDs_OneCheckDigitPasses(t *testing.T) {
 		{"LANR", func(i int, d byte) string { return fmt.Sprintf("%06d%c%02d", i*7907%1000000, d, i%100) }, deIDsLANRValid},
 		{"VAT", func(i int, d byte) string { return fmt.Sprintf("USt-IdNr. DE%08d%c", i*15485863%100000000, d) },
 			func(s string) bool {
-				sp := deIDsFindVAT(s)
+				sp := deIDsFindVAT(s, deIDsQuery{})
 				return len(sp) == 1 && sp[0].score == deIDsScoreValidated
 			}},
 	}

@@ -95,7 +95,7 @@ func deIDsFindKFZ(text string, q deIDsQuery) []deIDsSpan {
 	var lower string
 	// The trim only serves DEAnomalyRecognizer's PERSON finding, which runs on
 	// German requests that ask for PERSON; otherwise the plate keeps its span.
-	trim := q.requests("PERSON") && q.language == "de"
+	trim := entityRequested(q.entities, "PERSON") && q.language == "de"
 	var persons []analyzer.RecognizerResult
 	personsDone := false
 	for _, m := range deIDsKFZRE.FindAllStringIndex(text, -1) {
@@ -126,7 +126,7 @@ func NewDEKFZRecognizer() *deIDsRecognizer {
 		name:   "DEKFZRecognizer",
 		entity: "DE_KFZ",
 		ctx:    deIDsKFZContext,
-		findQ:  deIDsFindKFZ,
+		find:   deIDsFindKFZ,
 	}
 }
 
@@ -171,7 +171,7 @@ func deIDsFuehrerscheinCheck(s string) byte {
 	return byte('0' + r)
 }
 
-func deIDsFindFuehrerschein(text string) []deIDsSpan {
+func deIDsFindFuehrerschein(text string, _ deIDsQuery) []deIDsSpan {
 	var out []deIDsSpan
 	var lower string
 	for _, m := range deIDsTokens(text, 11, 11) {

@@ -427,7 +427,7 @@ func deIDsNewDocRecognizer(name, entity string, kind deIDsDocKind, ctx deIDsCont
 		name:   name,
 		entity: entity,
 		ctx:    ctx,
-		findQ: func(text string, q deIDsQuery) []deIDsSpan {
+		find: func(text string, q deIDsQuery) []deIDsSpan {
 			var out []deIDsSpan
 			for _, h := range deIDsScanDocuments(text, q.language) {
 				if h.kind == kind {

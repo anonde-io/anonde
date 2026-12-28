@@ -313,28 +313,12 @@ type deIDsQuery struct {
 	entities []string // requested entity types; empty means all
 }
 
-// requests reports whether entity type t is among the requested ones (all
-// are, when none is named).
-func (q deIDsQuery) requests(t string) bool {
-	if len(q.entities) == 0 {
-		return true
-	}
-	for _, e := range q.entities {
-		if strings.EqualFold(e, t) {
-			return true
-		}
-	}
-	return false
-}
-
 // deIDsRecognizer is the EntityRecognizer behind every German ID constructor.
-// findQ, when set, replaces find and also gets the request parameters.
 type deIDsRecognizer struct {
 	name   string
 	entity string
 	ctx    deIDsContext
-	find   func(text string) []deIDsSpan
-	findQ  func(text string, q deIDsQuery) []deIDsSpan
+	find   func(text string, q deIDsQuery) []deIDsSpan
 }
 
 func (r *deIDsRecognizer) Name() string                 { return r.name }
@@ -350,12 +334,7 @@ func (r *deIDsRecognizer) Analyze(_ context.Context, text string, entities []str
 	if text == "" {
 		return nil, nil
 	}
-	var spans []deIDsSpan
-	if r.findQ != nil {
-		spans = r.findQ(text, deIDsQuery{language: language, entities: entities})
-	} else {
-		spans = r.find(text)
-	}
+	spans := r.find(text, deIDsQuery{language: language, entities: entities})
 	if len(spans) == 0 {
 		return nil, nil
 	}

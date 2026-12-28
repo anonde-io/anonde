@@ -36,7 +36,7 @@ func deIDsISO7064Mod1110(s string) int {
 	return (11 - p) % 10
 }
 
-func deIDsFindVAT(text string) []deIDsSpan {
+func deIDsFindVAT(text string, _ deIDsQuery) []deIDsSpan {
 	var out []deIDsSpan
 	var lower string
 	for _, m := range deIDsVATRE.FindAllStringIndex(text, -1) {
@@ -155,7 +155,7 @@ func deIDsTaxSpacedFree(text string, s, e int) bool {
 	return j == e || j >= len(text) || !isASCIIDigit(text[j])
 }
 
-func deIDsFindTaxNumber(text string) []deIDsSpan {
+func deIDsFindTaxNumber(text string, _ deIDsQuery) []deIDsSpan {
 	var out []deIDsSpan
 	var lower string
 	emit := func(s, e int) {

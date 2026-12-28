@@ -37,7 +37,7 @@ var deIDsHandelsregisterContext = deIDsContext{
 	stems: []string{"handelsregister", "registergericht", "amtsgericht", "registernummer", "register-nr", "registerblatt", "eingetragen"},
 }
 
-func deIDsFindHandelsregister(text string) []deIDsSpan {
+func deIDsFindHandelsregister(text string, _ deIDsQuery) []deIDsSpan {
 	var out []deIDsSpan
 	var lower string
 	for _, m := range deIDsHandelsregisterRE.FindAllStringIndex(text, -1) {
