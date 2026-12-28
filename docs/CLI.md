@@ -75,7 +75,7 @@ is read as a path and not as a flag.
 | `--threshold SCORE` | `0.3` | Minimum score, from 0 to 1. The default is the anonde server's default score threshold (a test keeps the two equal). |
 | `--config PATH` | none | A recognizer config file in the server's `ANONDE_RECOGNIZERS_CONFIG` format ([CONFIG.md](CONFIG.md)): adds its custom recognizers and turns off the built-ins it lists under `disable`. Their entity types work with `--entities` and `--list-entities`. The file is validated as the server validates it: a missing or invalid file is an error (exit 2), and every problem in an invalid file is printed with its file and, where known, its line and column (`file:line:col:`). A custom recognizer whose score is below `--threshold` and that has no context words is a warning, `anonde-scan: warning: <path>:<line>:<col>: ...`. |
 | `--allow VALUE` | none | Never report a match equal to `VALUE` (case-insensitive, surrounding spaces ignored). Repeatable, one value per flag, so values may contain commas. |
-| `--exclude GLOB` | none | Skip files and directories whose base name or slash-separated path matches `GLOB` ([`path/filepath.Match`](https://pkg.go.dev/path/filepath#Match) syntax; no `**`). Repeatable. A matching directory is not entered, and a file named on the command line is skipped when one of the parent directories in its path matches. |
+| `--exclude GLOB` | none | Skip files and directories whose base name or slash-separated path matches `GLOB` ([`path/filepath.Match`](https://pkg.go.dev/path/filepath#Match) syntax; no `**`). Repeatable. A matching directory is not entered, and a file named on the command line is skipped when one of its parent directories below the working directory matches. |
 | `--max-file-bytes N` | `10485760` | Do not read text files larger than `N` bytes. Such a file makes the scan incomplete (exit 3): raise `N` or `--exclude` the file. The default is the server's default request cap (`MAX_CONTENT_BYTES`, 10 MiB). |
 | `--fail-on N` | `1` | Exit 1 when there are at least `N` findings. `0` never fails on findings (report only). |
 | `--show-values` | off | Print matched values in clear text, in every format. |
@@ -90,7 +90,7 @@ is read as a path and not as a flag.
 | `0` | The scan completed, and there were no findings, or fewer than `--fail-on`, or `--fail-on 0`. |
 | `1` | The scan completed with at least `--fail-on` findings. |
 | `2` | Invalid flags or arguments (unknown flag, bad value, unknown entity type, no paths), or a `--config` file that is missing or invalid. Nothing was scanned. |
-| `3` | The scan is incomplete: at least one path could not be read or analyzed, a text file was over `--max-file-bytes`, or the report could not be written. `3` wins over `1`. Findings from the files that were scanned are still reported. |
+| `3` | The scan is incomplete: at least one path could not be read or analyzed (a recognizer failed on it, for example), a text file was over `--max-file-bytes`, or the report could not be written. `3` wins over `1`. Findings from the files that were scanned are still reported. |
 
 A text file that was not scanned may hold PII, so it never lets the gate
 pass. Binary files and the symlinks, devices and pipes met while walking
@@ -105,11 +105,13 @@ are skipped without changing the exit code.
   are not entered while walking. A file inside them named on the command
   line is still scanned.
 - **Excludes.** `--exclude` applies to everything found while walking, and
-  to files named on the command line together with the parent directories
-  in their path as given, so `--exclude testdata` also drops
-  `testdata/sub/a.txt` passed by `xargs`. It never applies to a directory
-  named on the command line, so `--exclude '.*' .` skips dot-files and still
-  scans `.`.
+  to files named on the command line together with their parent directories
+  below the working directory, so `--exclude testdata` also drops
+  `testdata/sub/a.txt` passed by `xargs`. The working directory and the
+  directories above it never match, so where the repository is checked out
+  cannot exclude a file named by its absolute path. It never applies to a
+  directory named on the command line, so `--exclude '.*' .` skips dot-files
+  and still scans `.`.
 - **Symbolic links** found while walking are not followed (they can point
   outside the tree, or loop) and are reported as skipped `not_regular`, as
   are devices, sockets and pipes. A link named on the command line, to a
@@ -130,7 +132,9 @@ are skipped without changing the exit code.
   to UTF-8 first. A leading byte order mark is not passed to the analyzer
   and does not count as a column; `start_byte` and `end_byte` still count
   its bytes, so they stay offsets into the file.
-  Invalid UTF-8 bytes are scanned as they are and count as one column each.
+  Each invalid UTF-8 byte (in a Latin-1 or Windows-1252 file, say) is
+  analyzed as `?`, so context words stay aligned with the text, and counts
+  as one column; `--show-values` prints the file's own bytes.
 - **Whole-file analysis.** Each file is analyzed as one text, so context
   words on a neighbouring line still boost a score. (`presidio-cli`
   analyzes each line on its own.)
