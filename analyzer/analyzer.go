@@ -135,7 +135,8 @@ type AnalysisConfig struct {
 	DisableContextEnhancement bool
 
 	// DisableTextNormalization turns off zero-width and full-width character
-	// normalization (normalize.go). Findings always carry caller offsets.
+	// normalization, and the no-break spaces pattern recognizers read as
+	// spaces (normalize.go). Findings always carry caller offsets.
 	DisableTextNormalization bool
 }
 
@@ -237,7 +238,8 @@ func NewAnalyzerEngine(registry *RecognizerRegistry) *AnalyzerEngine {
 //
 // Pipeline order (matching Presidio's AnalyzerEngine):
 //  0. Strip ANSI escapes, then normalize zero-width / full-width characters
-//     (unless DisableTextNormalization).
+//     (unless DisableTextNormalization). Pattern recognizers also read a
+//     no-break space between digits as a space; NER does not.
 //  1. Filter recognizers by language and (optional) requested entity set.
 //  2. Skip NER recognizers when DisableNER is set.
 //  3. Dispatch surviving recognizers concurrently. When normalization changed
@@ -269,6 +271,7 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 	// map back normalized -> cleanText -> original. List entries are
 	// normalized too (normalizeTerms); the shadow pass uses them as given.
 	norm := identityNormalization(cleanText)
+	pat := norm // the pattern recognizers' text (patternText), over norm.text
 	allow := cfg.allow
 	if allow == nil {
 		allow = newAllowTerms(cfg.AllowList)
@@ -276,9 +279,12 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 	denyList, allowList, allowSet := cfg.DenyList, allow.raw, allow.rawSet
 	if !cfg.DisableTextNormalization {
 		norm = normalizeText(cleanText)
+		pat = patternText(norm.text)
 		denyList, allowList, allowSet = normalizeTerms(denyList), allow.normalized, allow.normalizedSet
 	}
 	text = norm.text
+	// rawPass: pattern recognizers also run on cleanText, for the shadow pass.
+	rawPass := norm.changed || pat.changed
 
 	candidates := e.Registry.GetByLanguage(cfg.Language)
 
@@ -346,7 +352,9 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 				ch <- partial{err: fmt.Errorf("recognizer %s panicked: %v", r.Name(), rec), modelBacked: ner}
 			}
 		}()
-		if !norm.changed || ner {
+		// NER reads text; pattern recognizers read pat.text, which is text
+		// when there is no raw pass.
+		if !rawPass || ner {
 			res, err := r.Analyze(ctx, text, cfg.Entities, cfg.Language)
 			ch <- partial{results: res, err: err, modelBacked: ner}
 			return
@@ -357,7 +365,7 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 		// Model-backed ones do not (cost).
 		// A panic on the normalized text becomes an error so that pass can
 		// still stand in.
-		res, err := analyzeRecovering(ctx, r, text, cfg)
+		res, err := analyzeRecovering(ctx, r, pat.text, cfg)
 		srcRes, srcOK := analyzeSourcePass(ctx, r, cleanText, cfg)
 		if err != nil && srcOK {
 			// Only the normalized pass failed: keep the un-normalized findings.
@@ -473,9 +481,14 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 			return
 		}
 		okCount++
+		n := len(all)
 		all = append(all, p.results...)
+		if !p.modelBacked && pat.changed {
+			// Pattern text -> text offsets, in place on the appended tail.
+			all = append(all[:n], pat.findingsToSource(all[n:])...)
+		}
 		srcAll = append(srcAll, p.srcResults...)
-		if p.modelBacked && norm.changed {
+		if p.modelBacked && rawPass {
 			nerAll = append(nerAll, p.results...)
 		}
 	}
@@ -532,7 +545,7 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 	// coverage. NER joins so a pattern matching only after normalization
 	// cannot evict an NER span unrestored. Findings inside a value the main
 	// pass allowed are dropped, so a raw surface cannot bring it back.
-	if norm.changed {
+	if rawPass {
 		srcAll = append(clampSpans(cleanText, srcAll), norm.findingsToSource(nerAll)...)
 		shadow, _ := refineFindings(cleanText, srcAll, candidates, cfg, cfg.DenyList, allow.raw, allow.rawSet, norm.findingsToSource(allowedHits), nil)
 		all = backfillFindings(cleanText, all, shadow, cfg.RemoveConflicts)

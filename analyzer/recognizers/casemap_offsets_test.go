@@ -295,8 +295,8 @@ func TestEmailRecognizer_NoSpaceScriptLocalPart(t *testing.T) {
 	}
 }
 
-// intlbEmbedded checks against the ASCII emailRE, so a phone number glued to
-// a non-ASCII local part is not dropped.
+// A phone number glued to an e-mail address with a non-ASCII local part stays
+// covered.
 func TestEmailRE_IntlBKeepsAGluedPhoneNumber(t *testing.T) {
 	t.Parallel()
 	za := recognizers.NewZAPhoneRecognizer()
@@ -409,11 +409,26 @@ func TestDEClinicalID_NumberLabelAnchors(t *testing.T) {
 		"BSNR 030-123 4567",
 		"LANR: 030-1234567 89",
 		"KVNR Q482073155-030 1234567",
-		"https://kasse.example.de/u?kvnr=Q482073155&geb=1",
-		"https://praxis.example.de/team#LANR=381624501",
 	} {
 		if got := casemapSurfaces(text, casemapRun(t, id, text, "de"), "ID"); len(got) != 0 {
 			t.Errorf("DEClinicalIDRecognizer(%q) = %q, want none", text, got)
+		}
+	}
+
+	// Inside a URL: the value alone, whatever the request.
+	for _, tc := range []struct{ text, value string }{
+		{"https://kasse.example.de/u?kvnr=Q482073155&geb=1", "Q482073155"},
+		{"https://praxis.example.de/team#LANR=381624501", "381624501"},
+	} {
+		for _, entities := range [][]string{nil, {"ID"}} {
+			want := tc.value
+			res, err := id.Analyze(context.Background(), tc.text, entities, "de")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := casemapSurfaces(tc.text, res, "ID"); len(got) != 1 || got[0] != want {
+				t.Errorf("DEClinicalIDRecognizer(%q, %v) = %q, want [%q]", tc.text, entities, got, want)
+			}
 		}
 	}
 }

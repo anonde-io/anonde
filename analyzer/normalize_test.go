@@ -273,6 +273,112 @@ func TestNormalizeText_Differential(t *testing.T) {
 	}
 }
 
+// TestPatternText_Cases runs normalizeText, then patternText.
+func TestPatternText_Cases(t *testing.T) {
+	cases := []struct {
+		name, in, want string
+	}{
+		{"no-break spaces", "046\u00A0454\u202F286", "046 454 286"},
+		{"before a full-width digit", "1\u00A0\uFF11", "1 1"},
+		{"joiners go with the space", "046\u00A0\u200D454\u00A0\u200D286", "046 454 286"},
+		{"invisibles on both sides", "1\u200B\u200C\u00A0\u200D2", "1 2"},
+		{"after a title", "Dr.\u00A0med. 1\u00A0Mai", "Dr.\u00A0med. 1\u00A0Mai"},
+		{"two no-break spaces", "1\u00A0\u00A02", "1\u00A0\u00A02"},
+		{"next to a letter", "a\u00A01 1\u00A0b", "a\u00A01 1\u00A0b"},
+		{"at the edges", "\u00A01 2\u00A0", "\u00A01 2\u00A0"},
+		{"joiner by a kept space", "1\u200D\u00A0x", "1\u200D\u00A0x"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			norm := normalizeText(tc.in)
+			got := patternText(norm.text)
+			if got.text != tc.want {
+				t.Fatalf("patternText(%+q) = %+q, want %+q", norm.text, got.text, tc.want)
+			}
+			checkPatternAlignment(t, norm.text, got)
+		})
+	}
+}
+
+// refPatternText is a rune-by-rune reference for patternText: the text and,
+// per output byte, its source range.
+func refPatternText(src string) (text string, starts, ends []int) {
+	type rn struct {
+		r         rune
+		pos, size int
+	}
+	var rs []rn
+	for i := 0; i < len(src); {
+		r, n := utf8.DecodeRuneInString(src[i:])
+		rs = append(rs, rn{r, i, n})
+		i += n
+	}
+	inStretch := func(r rune) bool { return r == 0x00A0 || r == 0x202F || r == 0x200C || r == 0x200D }
+	var b strings.Builder
+	for k := 0; k < len(rs); {
+		if !inStretch(rs[k].r) {
+			for j := 0; j < rs[k].size; j++ {
+				b.WriteByte(src[rs[k].pos+j])
+				starts, ends = append(starts, rs[k].pos+j), append(ends, rs[k].pos+j+1)
+			}
+			k++
+			continue
+		}
+		end, spaces, at := k, 0, -1
+		for end < len(rs) && inStretch(rs[end].r) {
+			if rs[end].r == 0x00A0 || rs[end].r == 0x202F {
+				spaces++
+				at = end
+			}
+			end++
+		}
+		digit := func(k int) bool { return k >= 0 && k < len(rs) && rs[k].r >= '0' && rs[k].r <= '9' }
+		if spaces == 1 && digit(k-1) && digit(end) {
+			b.WriteByte(' ')
+			starts, ends = append(starts, rs[at].pos), append(ends, rs[at].pos+rs[at].size)
+		} else {
+			for j := rs[k].pos; j < rs[end-1].pos+rs[end-1].size; j++ {
+				b.WriteByte(src[j])
+				starts, ends = append(starts, j), append(ends, j+1)
+			}
+		}
+		k = end
+	}
+	return b.String(), starts, ends
+}
+
+// checkPatternAlignment compares patternText(src) with refPatternText.
+func checkPatternAlignment(t *testing.T, src string, got normalizedText) {
+	t.Helper()
+	wantText, starts, ends := refPatternText(src)
+	if got.text != wantText || got.src != src {
+		t.Fatalf("text %+q, reference %+q (src %+q)", got.text, wantText, src)
+	}
+	if !got.changed {
+		if got.text != src {
+			t.Fatalf("changed=false but text differs")
+		}
+		return
+	}
+	for j := 0; j < len(got.text); j++ {
+		if s, e := got.srcStart(j), got.srcEnd(j); s != starts[j] || e != ends[j] {
+			t.Fatalf("byte %d: source [%d,%d), reference [%d,%d) (src %+q)", j, s, e, starts[j], ends[j], src)
+		}
+	}
+}
+
+func TestPatternText_Differential(t *testing.T) {
+	alphabet := []string{"1", "9", "a", " ", "-", "é", "€", "\u3000", "\u00A0", "\u202F", "\u200C", "\u200D", "\xff", "\xe2"}
+	rng := rand.New(rand.NewSource(20261228))
+	for iter := 0; iter < 6000; iter++ {
+		var b strings.Builder
+		for n := rng.Intn(14); n >= 0; n-- {
+			b.WriteString(alphabet[rng.Intn(len(alphabet))])
+		}
+		checkPatternAlignment(t, b.String(), patternText(b.String()))
+	}
+}
+
 // FuzzNormalizeText runs the same checks on fuzzer input.
 func FuzzNormalizeText(f *testing.F) {
 	for _, s := range []string{
@@ -598,6 +704,42 @@ func TestEngineNormalization_PassesPerRecognizerKind(t *testing.T) {
 	}
 	if len(res) != 2 {
 		t.Errorf("want one finding per recognizer, got %+v", res)
+	}
+}
+
+// NER reads the text normalizeText gives; only pattern recognizers read a
+// no-break space between digits as a space.
+func TestEngineNormalization_NERKeepsNoBreakSpaces(t *testing.T) {
+	cases := []struct{ name, text, nerText, patText, id string }{
+		{"no other change",
+			"SIN 046\u00A0454\u00A0286 bei Dr.\u00A0med. Anna",
+			"SIN 046\u00A0454\u00A0286 bei Dr.\u00A0med. Anna",
+			"SIN 046 454 286 bei Dr.\u00A0med. Anna",
+			"046\u00A0454\u00A0286"},
+		{"with joiners and a zero-width space",
+			"SIN 046\u00A0\u200D454\u00A0286 bei Dr.\u00A0med. Anna\u200B",
+			"SIN 046\u00A0\u200D454\u00A0286 bei Dr.\u00A0med. Anna",
+			"SIN 046 454 286 bei Dr.\u00A0med. Anna",
+			"046\u00A0\u200D454\u00A0286"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pat := &normFake{name: "FakePatternRecognizer", fn: findAll("FakePatternRecognizer", "046 454 286")}
+			ner := &normFake{name: "FakeNERRecognizer", fn: findAll("FakeNERRecognizer", "Anna")}
+			res := analyzeWith(t, tc.text, AnalysisConfig{}, pat, ner)
+			if want := normalizeText(tc.text).text; want != tc.nerText {
+				t.Fatalf("normalizeText = %+q, want %+q", want, tc.nerText)
+			}
+			if !reflect.DeepEqual(ner.texts, []string{tc.nerText}) {
+				t.Errorf("model-backed recognizer saw %+q, want %+q", ner.texts, tc.nerText)
+			}
+			if !reflect.DeepEqual(pat.texts, []string{tc.patText, tc.text}) {
+				t.Errorf("pattern recognizer saw %+q, want pattern text then source text", pat.texts)
+			}
+			if got := surfaces(tc.text, res); !reflect.DeepEqual(got, []string{tc.id, "Anna"}) {
+				t.Errorf("findings %+q", got)
+			}
+		})
 	}
 }
 

@@ -180,8 +180,8 @@ func (r *intlbTieredRecognizer) Analyze(ctx context.Context, text string, entiti
 }
 
 // intlbGuarded drops findings that are only part of a longer token (a TIN inside a phone
-// number, an ID at the end of a URL path), which would otherwise split the wider finding in
-// two types. Only its own findings are dropped.
+// number), which would otherwise split the wider finding in two types. Only its own findings
+// are dropped; one in a URL or e-mail address is kept (see id_in_url.go).
 type intlbGuarded struct{ analyzer.EntityRecognizer }
 
 // ContextKeywords forwards the wrapped keywords (ZAPhoneRecognizer hides them on purpose).
@@ -197,10 +197,9 @@ func (g intlbGuarded) Analyze(ctx context.Context, text string, entities []strin
 	if err != nil || len(res) == 0 {
 		return res, err
 	}
-	links := &intlbLinks{text: text}
 	out := make([]analyzer.RecognizerResult, 0, len(res))
 	for _, f := range res {
-		if !intlbEmbedded(text, f.Start, f.End, language, links) {
+		if !intlbEmbedded(text, f.Start, f.End, language) {
 			out = append(out, f)
 		}
 	}
@@ -209,13 +208,11 @@ func (g intlbGuarded) Analyze(ctx context.Context, text string, entities []strin
 
 // intlbEmbedded reports whether text[start:end] is only part of a longer token:
 // the tail of a phone number or the head of a longer number (directly or
-// across one separator; across a space only inside a phone number), five
-// digits followed by a town name ("NE 68501 Lincoln") in a German request,
-// or a span inside a URL or e-mail. A partial overlap is kept so the phone in
-// "030 1234567-anna@praxis.de" is not left in clear text.
+// across one separator; across a space only inside a phone number), or five
+// digits followed by a town name ("NE 68501 Lincoln") in a German request.
 //
 // \b already rejects adjacent letters and digits; this catches what it lets through.
-func intlbEmbedded(text string, start, end int, language string, links *intlbLinks) bool {
+func intlbEmbedded(text string, start, end int, language string) bool {
 	if intlbIsDigit(text[start]) || text[start] == '+' {
 		i, spaced := start, false
 		if i > 0 && intlbIsSep(text[i-1]) {
@@ -238,13 +235,7 @@ func intlbEmbedded(text string, start, end int, language string, links *intlbLin
 		}
 	}
 	// DEPostalCodeRecognizer, which covers the PLZ and town, runs only for "de".
-	if language == "de" && intlbPLZTownTail(text, start, end) {
-		return true
-	}
-	if !links.found && !intlbNearLinkMarker(text, start, end) {
-		return false
-	}
-	return links.contain(start, end)
+	return language == "de" && intlbPLZTownTail(text, start, end)
 }
 
 // intlbPhoneReach bounds the walk around a span for a phone number; phoneRE
@@ -274,48 +265,6 @@ func intlbPhoneJoined(text string, start, end int) bool {
 
 func intlbPhoneByte(c byte) bool {
 	return intlbIsDigit(c) || intlbIsSpace(c) || c == '+' || c == '(' || c == ')' || c == '-' || c == '.'
-}
-
-// intlbLinkReach bounds the walk for "://", "@" or "www." around a span
-// before the whole text is scanned for URLs and e-mails.
-const intlbLinkReach = 256
-
-// intlbNearLinkMarker reports whether the span's whitespace-delimited token,
-// within intlbLinkReach bytes, contains "://", "@" or "www.".
-func intlbNearLinkMarker(text string, start, end int) bool {
-	ts, te := start, end
-	for ts > 0 && start-ts < intlbLinkReach && !intlbIsSpace(text[ts-1]) {
-		ts--
-	}
-	for te < len(text) && te-end < intlbLinkReach && !intlbIsSpace(text[te]) {
-		te++
-	}
-	tok := text[ts:te]
-	return strings.Contains(tok, "://") || strings.Contains(tok, "@") || strings.Contains(strings.ToLower(tok), "www.")
-}
-
-// intlbLinks holds the URL and e-mail spans of one text, found on first use, so
-// a document is scanned once per Analyze call and not once per finding.
-type intlbLinks struct {
-	text  string
-	found bool
-	spans [2][][]int // urlRE and emailRE matches, each in text order
-}
-
-// contain reports whether a URL or e-mail contains text[s:e].
-func (l *intlbLinks) contain(s, e int) bool {
-	if !l.found {
-		l.found = true
-		l.spans[0] = urlRE.FindAllStringIndex(l.text, -1)
-		l.spans[1] = emailRE.FindAllStringIndex(l.text, -1)
-	}
-	for _, sp := range l.spans {
-		i := sort.Search(len(sp), func(i int) bool { return sp[i][1] > s })
-		if i < len(sp) && sp[i][0] <= s && e <= sp[i][1] {
-			return true
-		}
-	}
-	return false
 }
 
 // intlbPLZTownTail reports whether the match ends in five digits, then a capitalised town

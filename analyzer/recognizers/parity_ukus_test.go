@@ -89,49 +89,6 @@ func TestUKUS_ScoresOnGrid(t *testing.T) {
 	}
 }
 
-func TestUKUS_WidenToURLs(t *testing.T) {
-	cases := []struct {
-		name, text, sub string
-		want            string // reported text
-	}{
-		{"inside https", "see https://bank.example/routing/019174008 now", "019174008", "https://bank.example/routing/019174008"},
-		{"inside www", "see www.example.com/a/019174008", "019174008", "www.example.com/a/019174008"},
-		{"wrapped www", "Passport scan (www.example.com/p?id=123456789)", "123456789", "www.example.com/p?id=123456789"},
-		{"no URL", "routing number 019174008 now", "019174008", "019174008"},
-		{"URL after", `{"postcode":"SW1A 1AA","profile":"https://example.com/u/1"}`, "SW1A 1AA", "SW1A 1AA"},
-		{"URL after, query", "postcode=SW1A1AA&ref=https://example.com", "SW1A1AA", "SW1A1AA"},
-		// urlRE runs across '","' and stops at the first blank of the value.
-		{"URL eats head", `{"photo":"https://example.com/p/1","dl":"WALKE 803214 JD 9AB"}`,
-			"WALKE 803214 JD 9AB", `https://example.com/p/1","dl":"WALKE 803214 JD 9AB`},
-		{"URL eats all", `{"photo":"https://example.com/p/1","postcode":"SW1A1AA"}`, "SW1A1AA",
-			`https://example.com/p/1","postcode":"SW1A1AA`},
-	}
-	for _, tc := range cases {
-		s := strings.Index(tc.text, tc.sub)
-		urls := urlRE.FindAllStringIndex(tc.text, -1)
-		rs, rend := ukusWidenToURLs(urls, s, s+len(tc.sub))
-		if got := tc.text[rs:rend]; got != tc.want {
-			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
-		}
-	}
-}
-
-func TestUKUS_URLRequested(t *testing.T) {
-	for _, tc := range []struct {
-		entities []string
-		want     bool
-	}{
-		{nil, true},
-		{[]string{"URL", "UK_PASSPORT"}, true},
-		{[]string{"url", "uk_passport"}, true},
-		{[]string{"UK_PASSPORT"}, false},
-	} {
-		if got := ukusURLRequested(tc.entities); got != tc.want {
-			t.Errorf("ukusURLRequested(%v) = %v, want %v", tc.entities, got, tc.want)
-		}
-	}
-}
-
 func TestUKUS_CueMatch(t *testing.T) {
 	for _, tc := range []struct {
 		w, cue string
@@ -207,10 +164,14 @@ func TestUKUS_Fragment(t *testing.T) {
 		{"Reisepass 2 673293803", "673293803", false},
 		{"Reisepass: 673293803.Gültig bis 2031", "673293803", false},
 		{"file 123456789.PDF", "123456789", false}, // reported: over-redaction is safe
+		// A '/' inside a URL ends a path segment.
+		{"see https://bank.example/routing/019174008 now", "019174008", false},
+		{"https://x.example/2024/123456789/scan", "123456789", false},
+		{"https://x.example/files/123456789.pdf", "123456789", true},
 	}
 	for _, tc := range cases {
 		s := strings.Index(tc.text, tc.sub)
-		if got := ukusFragment(tc.text, s, s+len(tc.sub), false, false); got != tc.want {
+		if got := ukusFragment(tc.text, s, s+len(tc.sub), false, false, &linkSpans{text: tc.text}); got != tc.want {
 			t.Errorf("ukusFragment(%q, %q) = %v, want %v", tc.text, tc.sub, got, tc.want)
 		}
 	}

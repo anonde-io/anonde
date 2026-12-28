@@ -164,8 +164,8 @@ var intlbFPTexts = []string{
 	"Bir musteri 123456789012 numarasi ile geldi",
 }
 
-// intlbEmbeddedTexts put context words next to phone numbers, URLs and e-mails whose digits a
-// pattern could match in part. No ID type may be reported, and no wider finding evicted.
+// intlbEmbeddedTexts put context words next to phone numbers whose digits a pattern could
+// match in part. No ID type may be reported, and no wider finding evicted.
 var intlbEmbeddedTexts = []string{
 	"Okafor Ltd, TIN 12345678-0001, +234 803 123 4567",
 	"BIR registered; +34 612 345 678",
@@ -175,17 +175,23 @@ var intlbEmbeddedTexts = []string{
 	"business number +91 98765 43210",
 	"UMID holder +63 002848290315",
 	"Phone +27 830714 6231 080",
-	"Verify your NIN at https://portal.example.ng/verify/12345678901",
-	"VAT receipt: https://shop.example.com/orders/4501234567",
-	"SSS https://member.example.ph/u/002848290315",
-	"사업자등록 https://biz.example.kr/company/1234567891",
-	"see https://records.example.org/people/jane-doe/830714-6231-080",
-	"TIN 123456789@example.com",
-	`{"website":"https://example.ph","tin":"123-456-789-000"}`,
 	"TIN desk (02) 123 456 789",
 	"TIN (012) 345-678-901",
 	"NIN (0803) 12345678901",
 	"SARS: +49 (0)3012345678",
+}
+
+// intlbLinkTexts put context words next to an ID in a URL or e-mail. An ID type there
+// covers the ID alone; the rest of the link stays URL or EMAIL_ADDRESS.
+var intlbLinkTexts = []struct{ text, id string }{
+	{"Verify your NIN at https://portal.example.ng/verify/12345678901", "12345678901"},
+	{"VAT receipt: https://shop.example.com/orders/4501234567", "4501234567"},
+	{"SSS https://member.example.ph/u/002848290315", "002848290315"},
+	{"사업자등록 https://biz.example.kr/company/1234567891", "1234567891"},
+	{"see https://records.example.org/people/jane-doe/830714-6231-080", "830714-6231-080"},
+	{"TIN 123456789@example.com", "123456789"},
+	// urlRE runs to the end of the token.
+	{`{"website":"https://example.ph","tin":"123-456-789-000"}`, "123-456-789-000"},
 }
 
 // intlbPLZTownTexts end in a German postal code and town, which DEPostalCodeRecognizer
@@ -236,6 +242,13 @@ func TestParityIntlB_EngineNegatives(t *testing.T) {
 				}
 			}
 		}
+		for _, c := range intlbLinkTexts {
+			for _, f := range intlbAnalyze(t, eng, lang, c.text) {
+				if intlbLaneEntities[f.EntityType] && c.text[f.Start:f.End] != c.id {
+					t.Errorf("%s %q: %s %q, want the ID alone %q", lang, c.text, f.EntityType, c.text[f.Start:f.End], c.id)
+				}
+			}
+		}
 	}
 }
 
@@ -257,6 +270,9 @@ func TestParityIntlB_NoLostCoverage(t *testing.T) {
 		"UMID CRN 0028-4829031-5 7; TIN 123-456-789-0000; TIN: 123-456-789-0001 issued",
 		"Tel: +27 82 555 12 34 +27 83 555 12 34",
 	}, append(append(append(intlbFPTexts, intlbPhoneTexts...), intlbEmbeddedTexts...), intlbPLZTownTexts...)...)
+	for _, c := range intlbLinkTexts {
+		texts = append(texts, c.text)
+	}
 	for _, lang := range []string{"en", "de"} {
 		for _, text := range texts {
 			covered := make([]bool, len(text))

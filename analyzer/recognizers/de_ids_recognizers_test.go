@@ -279,13 +279,8 @@ func TestDEIDs_Negatives(t *testing.T) {
 		// German prose and English text
 		"Der Patient wurde am Montag entlassen.", "The quick brown fox jumps over the lazy dog.",
 		"Please send the invoice to accounts@example.com by Friday.",
-		// hyphenated and URL-embedded values are left to the recognizer of the whole
-		"Akte KV-Q482073154-01", "https://example.org/kunden/Q482073154", "Q482073154@example.org",
-		// identifiers in URL query strings and fragments stay with the URL
-		"https://kasse.example.de/u/profil?kvnr=Q482073154&geb=12081964",
-		"https://shop.example.com/orders?vat=DE271839468&customer=jane.doe",
-		"https://example.de/svnr?nr=65170892W538&name=Erika",
-		"https://cdn.example.de/scan#CF7GH3K2M0", "(www.example.de/?id=Q482073154)",
+		// hyphenated and path-joined values are left to the recognizer of the whole
+		"Akte KV-Q482073154-01", "Pfad kunden/Q482073154", "ftp:/x/Q482073154", "an Q482073154@example",
 		"Az. 10 Ls 296/22",
 		// a slash list counts only when every token is an ID
 		"381624401/22", "381624401/1234567", "2024/381624401/721234567",
@@ -393,24 +388,35 @@ func TestDEIDs_KFZEntityFilter(t *testing.T) {
 	}
 }
 
-// TestDEIDs_URLIndex pins the URL ranges deIDsIsolated consults.
-func TestDEIDs_URLIndex(t *testing.T) {
+// TestDEIDs_InURL: an ID in a URL or e-mail address is reported on its own
+// span, whatever the request. In a link '/' and '@' join nothing.
+func TestDEIDs_InURL(t *testing.T) {
 	t.Parallel()
-	text := "a Q482073154 https://x.de/?k=Q482073154&y=1 b Q482073154 WWW.x.de#Q482073154 c"
-	u := deIDsURLs(text)
-	var inside []bool
-	for i := 0; ; {
-		j := strings.Index(text[i:], "Q482073154")
-		if j < 0 {
-			break
+	for _, tc := range []struct{ text, id string }{
+		{"Profil: https://kasse.example.de/u/profil?kvnr=Q482073154&geb=12081964", "Q482073154"},
+		{"See https://shop.example.com/orders?vat=DE271839468&customer=jane.doe", "DE271839468"},
+		{"Link https://example.de/svnr?nr=65170892W538&name=Erika", "65170892W538"},
+		{"Ausweis-Scan: https://cdn.example.de/scan#CF7GH3K2M0", "CF7GH3K2M0"},
+		{"Versichertennummer (www.example.de/?id=Q482073154)", "Q482073154"},
+		{"Versichertennummer WWW.x.de#Q482073154 c", "Q482073154"},
+		{"Versichertennummer https://example.org/kunden/Q482073154", "Q482073154"},
+		{"Versichertennummer https://example.org/kunden/Q482073154/profil", "Q482073154"},
+		{"Versichertennummer Q482073154@example.org", "Q482073154"},
+	} {
+		for _, entities := range [][]string{nil, {"url", "DE_HEALTH_INSURANCE", "DE_VAT_ID", "DE_SOCIAL_SECURITY", "DE_ID_CARD"}, {"DE_HEALTH_INSURANCE", "DE_VAT_ID", "DE_SOCIAL_SECURITY", "DE_ID_CARD"}} {
+			var got []string
+			for _, r := range ParityDE() {
+				res, err := r.Analyze(context.Background(), tc.text, entities, "de")
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, f := range res {
+					got = append(got, f.EntityType+" "+tc.text[f.Start:f.End])
+				}
+			}
+			if len(got) != 1 || !strings.HasSuffix(got[0], " "+tc.id) {
+				t.Errorf("%q entities %v: got %q, want one finding %q", tc.text, entities, got, tc.id)
+			}
 		}
-		inside = append(inside, u.contains(i+j))
-		i += j + 1
-	}
-	if want := []bool{false, true, false, true}; !reflect.DeepEqual(inside, want) {
-		t.Errorf("inside URL = %v, want %v (index %v)", inside, want, u)
-	}
-	if len(deIDsURLs("no links here")) != 0 {
-		t.Error("index for text without URL")
 	}
 }

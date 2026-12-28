@@ -92,8 +92,9 @@ points (the emoji and its skin-tone modifier), exactly as in Python.
 | `trace`, any other key | ignored | As in Presidio. |
 
 Detection runs as on `/v1/`: zero-width characters are removed and
-full-width forms folded before the recognizers run, unless the server
-sets `ANONDE_TEXT_NORMALIZATION=off`
+full-width forms folded before the recognizers run, and the pattern
+recognizers read a no-break space between digits as a space, unless the
+server sets `ANONDE_TEXT_NORMALIZATION=off`
 ([DEPLOYMENT.md](DEPLOYMENT.md#detection-both-variants)); offsets always
 point into the text you sent.
 
@@ -373,6 +374,15 @@ deliberate differences:
   overlapping stretch, and the parts of a loser outside the winner are
   kept under the loser's type, by the same rules as on `/v1/` (see
   [Response](#response) for the leftover parts that are dropped).
+- **IDs inside a URL or e-mail address**: a result from a recognizer
+  that drops an ID failing its checksum (such as `CA_SIN`,
+  `DE_HEALTH_INSURANCE` or `ZA_ID_NUMBER`) over part of a `URL` or
+  `EMAIL_ADDRESS` result wins whatever the scores, and the rest of the
+  link comes back as `URL` or `EMAIL_ADDRESS` results; Presidio returns
+  the ID and the whole link as two overlapping results. Other results in
+  a link, ad-hoc ones included, are resolved as any overlap is, in most
+  cases by score. See
+  [ARCHITECTURE.md](ARCHITECTURE.md#conflict-resolution-the-non-obvious-part).
 - **Exact allow list** ignores case and surrounding white space;
   Presidio's is case-sensitive, so anonde drops a few findings Presidio
   would keep (`JANE@EXAMPLE.COM` when `jane@example.com` is allowed).

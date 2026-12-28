@@ -78,7 +78,7 @@ func TestUSABARoutingRecognizer(t *testing.T) {
 		{name: "SSN shape", text: "routing 019-17-4008"},
 		{name: "ten digits", text: "routing 0191740081"},
 		{name: "embedded", text: "routing A019174008"},
-		// Inside a URL the URL recognizer owns it.
-		{name: "in URL", text: "routing https://bank.example/rt/019174008"},
+		// In a URL path, '/' ends a segment: the number is reported.
+		{name: "in URL", text: "routing https://bank.example/rt/019174008", want: []string{"019174008"}},
 	})
 }

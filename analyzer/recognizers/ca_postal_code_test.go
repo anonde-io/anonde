@@ -25,14 +25,14 @@ func TestCAPostalCodeRecognizer(t *testing.T) {
 		{"Italian CAP", "CAP K1A 0B1 Ottawa", "K1A 0B1"},
 		{"German country name", "Adresse: Hauptstraße 5, K1A 0B1 Ottawa, Kanada", "K1A 0B1"},
 		{"lower-case cap is not the acronym", "cap K1A 0B1", ""},
-		{"inside a www URL after a bracket", "postal code lookup (www.geo.example.com/ca/M5V3L9)", "URL www.geo.example.com/ca/M5V3L9"},
-		{"inside a quoted www URL", "postal code \"www.geo.example.com/ca/M5V3L9\"", "URL www.geo.example.com/ca/M5V3L9"},
-		{"inside a URL", "postal code https://geo.example.com/ca/M5V3L9/map", "URL https://geo.example.com/ca/M5V3L9/map"},
+		{"inside a www URL after a bracket", "postal code lookup (www.geo.example.com/ca/M5V3L9)", "M5V3L9"},
+		{"inside a quoted www URL", "postal code \"www.geo.example.com/ca/M5V3L9\"", "M5V3L9"},
+		{"inside a URL", "postal code https://geo.example.com/ca/M5V3L9/map", "M5V3L9"},
 		{"CSV row", "Jane Doe,123 Main St,Toronto,ON,M5V 3L9", "M5V 3L9"},
 		{"TSV row", "Jane Doe\t123 Main St\tToronto\tON\tM5V 3L9", "M5V 3L9"},
 		{"camelCase JSON key", `{"postalCode":"M5V 3L9"}`, "M5V 3L9"},
 		{"snake_case JSON key", `{"province":"ON","postal_code":"M5V 3L9"}`, "M5V 3L9"},
-		{"inside an e-mail domain", "postal code: x@K1A0B1.example.ca", ""},
+		{"inside an e-mail domain", "postal code: x@K1A0B1.example.ca", "K1A0B1"},
 		{"gated: no anchor, no keyword", "Part number M5H 2N2 is in stock", ""},
 		{"lower-case province is not an anchor", "turn on M5H 2N2", ""},
 		{"first letter D never used", "postal code D1A 1A1", ""},
@@ -40,7 +40,7 @@ func TestCAPostalCodeRecognizer(t *testing.T) {
 		{"UK postcode shape", "postcode SW1A 1AA", ""},
 		{"digit/letter order wrong", "postal code 1A1 A1A", ""},
 		{"inside a longer token", "postal code XM5H 2N2", ""},
-		{"email local part", "postal code M5H2N2@example.com", ""},
+		{"email local part", "postal code M5H2N2@example.com", "M5H2N2"},
 	})
 	// Final scores: the anchor outranks a keyword-only match.
 	if a, k := intlaTestScore(t, rec, "Toronto ON M5H 2N2"), intlaTestScore(t, rec, "postal code M5H 2N2"); a != 0.7 || k != 0.6 {

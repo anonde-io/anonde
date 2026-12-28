@@ -23,9 +23,9 @@ covered by a finding:
 - **Patterns-only engine** (no NER), score threshold 0.3, each corpus
   in its own language, on 32 corpora (30,855 documents; 30 corpora with
   gold annotations, 223,422 gold spans): leaked spans fall from 126,674
-  to 123,593 and partly covered spans from 138,808 to 134,811. No gold
+  to 123,578 and partly covered spans from 138,808 to 134,787. No gold
   byte that was covered before is uncovered now, on any corpus.
-  Findings rise from 130,036 to 135,523, partly because a span can now
+  Findings rise from 130,036 to 135,538, partly because a span can now
   be reported as several findings; on the two corpora without gold
   (`pmc_de`, `wiki_de`) they rise from 16,044 to 16,297.
 - **NER image backend** (GLiNER `knowledgator/gliner-pii-base-v1.0`,
@@ -35,7 +35,7 @@ covered by a finding:
   `synth_finance_de`, `synth_logs`, `germeval_14`, `adversarial_de`,
   `wikiann_de`, `mapa_de`, `mapa_en`, `conll2003_en`, `wnut_17`,
   `ai4privacy_de`, `ai4privacy_en`): leaked spans fall from 10,215 to
-  9,923 and partly covered spans from 18,269 to 16,668, with no newly
+  9,920 and partly covered spans from 18,269 to 16,649, with no newly
   leaked or newly partial span. The only bytes no longer covered are
   outside gold spans: line breaks, and three `PERSON` findings on
   common German words such as "Teammitglied".
@@ -109,6 +109,17 @@ covered by a finding:
   [`docs/OPERATORS.md`](docs/OPERATORS.md#uuids-are-detect-only-on-the-server).
 - **Go library: `gopkg.in/yaml.v3` is now a direct dependency** of the
   module, through the new `config` package.
+- **A URL or e-mail address can come back in pieces.** A finding from a
+  recognizer that drops an ID failing its checksum (the
+  `validatedStructuredRecognizers` list in `analyzer/result.go`, such as
+  `CA_SIN`, `DE_HEALTH_INSURANCE` or `ZA_ID_NUMBER`) over part of a `URL`
+  or `EMAIL_ADDRESS` finding now wins it whatever the scores. It keeps
+  its own type, and the rest of the link comes back as `URL` or
+  `EMAIL_ADDRESS` findings, so one link can be several findings and
+  tokens. An operator set for `URL` or `EMAIL_ADDRESS`, such as `Keep`,
+  does not apply to the ID. A phone number, a date, an ID without such a
+  checksum, or a custom or deny-list match in a link still competes with
+  it by score: it wins only where it scores higher than the link.
 
 ### Added
 
@@ -499,6 +510,26 @@ covered by a finding:
   five-digit postal code. On the bench corpora this closes 58 phone
   leaks, all in the ai4privacy corpora, and adds no new false-positive
   span: 12 existing false matches, mostly DOI numbers, grow by a group.
+- **IDs in URLs and e-mail addresses, and numbers grouped with no-break
+  spaces, are redacted.** An ID that a country recognizer finds in a URL
+  or e-mail address is reported on its own span, whatever the request's
+  entity list. Before, some of these recognizers reported the ID as part
+  of a `URL` finding, so a URL left as is (operator `Keep`) showed it,
+  and others dropped it, so a request without `URL` or `EMAIL_ADDRESS`
+  left it in clear. The labelled German practice and insurance numbers
+  follow the same rule. An ID from a recognizer that drops a candidate
+  failing its checksum wins over the `URL` or `EMAIL_ADDRESS` finding
+  whatever the scores, and the rest of the link stays `URL` or
+  `EMAIL_ADDRESS`, so a link left as is no longer shows it. Any other ID
+  wins only where it scores higher than the link; otherwise the link's
+  finding covers it, and the link's operator applies to it.
+  `UKPostcodeRecognizer` no longer fails on two postcodes in one URL. The
+  pattern recognizers now read the no-break spaces U+00A0 and U+202F
+  between digits as spaces, so a phone number or ID grouped with them
+  (`SIN 046 454 286` with no-break spaces, joiners included) is found by
+  patterns that accept only a plain space; NER reads the text as before.
+  On the patterns-only bench this fully covers 24 phone numbers in
+  `adversarial_de`, 15 of which leaked.
 
 ## [0.2.0] - 2026-11-19
 

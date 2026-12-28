@@ -1,6 +1,9 @@
 package recognizers
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestUKPostcodeRecognizer(t *testing.T) {
 	r := NewUKPostcodeRecognizer()
@@ -49,8 +52,11 @@ func TestUKPostcodeRecognizer(t *testing.T) {
 		{name: "lower case", text: "postcode: ec1a 1bb"},
 		// Not inside a longer token.
 		{name: "embedded", text: "address XEC1A 1BBX"},
-		// Inside a URL the URL recognizer owns it.
-		{name: "in URL", text: "address https://maps.example/EC1A1BB"},
+		// In a URL path, '/' ends a segment: the postcode is reported.
+		{name: "in URL", text: "address https://maps.example/EC1A1BB", want: []string{"EC1A1BB"}},
+		// Two postcodes in one URL, too far apart to chain.
+		{name: "two in one URL", text: "postcode https://maps.example.com/r?a=SW1A1AA&p=" + strings.Repeat("x", 120) + "&b=EC1A1BB", want: []string{"SW1A1AA"}},
+		{name: "list in one URL", text: "postcode https://maps.example.com/r?pc=SW1A1AA,EC1A1BB", want: []string{"SW1A1AA", "EC1A1BB"}},
 		// Other shapes near address words.
 		{name: "US ZIP", text: "Address: 1 Main St, Springfield, IL 62704"},
 		{name: "DE PLZ", text: "Anschrift: Hauptstr. 8, 10115 Berlin"},

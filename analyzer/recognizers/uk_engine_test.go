@@ -166,14 +166,13 @@ func TestUKUSEngine_UK(t *testing.T) {
 	// phone finding, which must cover the country code too.
 	ukusExpectWinner(t, "Passport: 512730468 - Telephone: +999 123456789", "en", "+999 123456789", "PHONE_NUMBER")
 
-	// A UK or US value inside a URL, even a wrapped one, is reported over the whole
-	// URL, so outscoring the URL finding leaves none of it in clear.
-	ukusExpectWinner(t, "Passport scan (www.example.com/p?id=123456789)", "en",
-		"www.example.com/p?id=123456789", "UK_PASSPORT")
+	// A UK or US value inside a URL, even a wrapped one, is reported on its own
+	// span and wins over the URL, whose other bytes stay URL.
+	ukusExpectWinner(t, "Passport scan (www.example.com/p?id=123456789)", "en", "123456789", "UK_PASSPORT")
+	ukusExpectWinner(t, "Passport scan (www.example.com/p?id=123456789)", "en", "www.example.com/p?id=", "URL")
 	ukusExpectWinner(t, "Driving licence check <www.example.co.uk/dl?n=WALKE803214JD9AB>", "en",
-		"www.example.co.uk/dl?n=WALKE803214JD9AB", "UK_DRIVING_LICENCE")
-	ukusExpectCovered(t, "Postal code lookup (www.example.co.uk/pc?q=SW1A1AA)", "en",
-		"www.example.co.uk/pc?q=SW1A1AA")
+		"WALKE803214JD9AB", "UK_DRIVING_LICENCE")
+	ukusExpectWinner(t, "Postal code lookup (www.example.co.uk/pc?q=SW1A1AA)", "en", "SW1A1AA", "POSTAL_CODE")
 	// In compact JSON urlRE runs across '","' into the next value and stops
 	// at its first blank; the licence finding covers the rest.
 	ukusExpectBytesCovered(t, `{"photo":"https://example.com/p/1","driving_licence":"WALKE 803214 JD 9AB"}`, "en",
@@ -234,7 +233,7 @@ func TestUKUSEngine_ValueInURLWithoutURLFinding(t *testing.T) {
 	ukusBytesCovered(t, spaced, run(spaced, 0.3, "POSTAL_CODE"), "SW1A 1AA")
 	dl := `{"photo":"https://example.com/p/1","driving_licence":"WALKE 803214 JD 9AB"}`
 	ukusBytesCovered(t, dl, run(dl, 0.3, "UK_DRIVING_LICENCE"), "WALKE 803214 JD 9AB")
-	// URLRecognizer scores 0.6, so a 0.7 threshold drops it.
+	// URLRecognizer scores 0.6, so a 0.7 threshold drops it; the licence stays.
 	dlGlued := `{"photo":"https://example.com/p/1","driving_licence":"WALKE803214JD9AB"}`
-	ukusBytesCovered(t, dlGlued, run(dlGlued, 0.7), `https://example.com/p/1","driving_licence":"WALKE803214JD9AB`)
+	ukusBytesCovered(t, dlGlued, run(dlGlued, 0.7), "WALKE803214JD9AB")
 }

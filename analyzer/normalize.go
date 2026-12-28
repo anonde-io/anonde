@@ -14,10 +14,17 @@ import (
 //
 // Presidio deviations: it keeps U+200C/U+200D everywhere, and folds symbols
 // only between letters or digits (missing "＋" leads and "（０３０）").
+//
+// Pattern recognizers read the normalized text with one more rule
+// (patternText): a no-break space (U+00A0, U+202F) between two digits reads
+// as a space, so an ID pattern that allows spaces matches "046\u00A0454".
+// NER does not: any change to its input can move model scores elsewhere in
+// the text.
 
 // normRun maps normalized bytes [norm, norm+n) to source bytes
 // [src, src+n*width): width 1 for copied bytes, 3 for folded full-width
-// characters. Source bytes between two runs were removed.
+// characters, 2 or 3 for a no-break space read as a space (patternText).
+// Source bytes between two runs were removed.
 type normRun struct {
 	norm, src, n, width int
 }
@@ -213,6 +220,55 @@ func isASCIIAfterFold(r rune) bool {
 	return r < utf8.RuneSelf || classifyNormRune(r) == ncFullAlnum
 }
 
+// patternText derives the pattern recognizers' text from normalized text src:
+// a maximal stretch of no-break spaces and joiners holding exactly one
+// no-break space, between two ASCII digits, becomes one space. Its joiners go
+// with it, since a space is ASCII (as between ASCII neighbours above).
+// Pattern findings map back to src with findingsToSource.
+func patternText(src string) normalizedText {
+	if !strings.Contains(src, "\u00A0") && !strings.Contains(src, "\u202F") {
+		return identityNormalization(src)
+	}
+	nb := normBuilder{src: src}
+	for i := 0; i < len(src); {
+		if src[i] != 0xC2 && src[i] != 0xE2 { // lead bytes of U+00A0, U+200C/D, U+202F
+			i++
+			continue
+		}
+		end, spaces, at, size := i, 0, 0, 0
+		for end < len(src) {
+			r, n := utf8.DecodeRuneInString(src[end:])
+			if r == 0x00A0 || r == 0x202F {
+				spaces++
+				at, size = end, n
+			} else if r != 0x200C && r != 0x200D {
+				break
+			}
+			end += n
+		}
+		if end == i {
+			_, n := utf8.DecodeRuneInString(src[i:])
+			i += n
+			continue
+		}
+		if spaces == 1 && i > 0 && end < len(src) && isASCIIDigit(src[i-1]) && isASCIIDigit(src[end]) {
+			for j := i; j < end; {
+				_, n := utf8.DecodeRuneInString(src[j:])
+				if j == at {
+					nb.space(at, size)
+				} else {
+					nb.remove(j, n)
+				}
+				j += n
+			}
+		}
+		i = end
+	}
+	return nb.finish()
+}
+
+func isASCIIDigit(b byte) bool { return b >= '0' && b <= '9' }
+
 // normBuilder accumulates the normalized text and runs. Edits arrive in source
 // order; unchanged source is copied lazily.
 type normBuilder struct {
@@ -248,6 +304,14 @@ func (b *normBuilder) copyTo(pos int) {
 		b.emit(b.flushed, pos-b.flushed, 1)
 	}
 	b.flushed = pos
+}
+
+// space replaces the no-break space of size bytes at srcPos with ' '.
+func (b *normBuilder) space(srcPos, size int) {
+	b.copyTo(srcPos)
+	b.out.WriteByte(' ')
+	b.emit(srcPos, 1, size)
+	b.flushed = srcPos + size
 }
 
 // fold replaces the full-width rune r at srcPos with its ASCII form.

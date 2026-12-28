@@ -109,6 +109,12 @@ func normLeakCases() []normLeakCase {
 		{"full-width card joined by ZWJ", "Card: ", normJoinEvery(normFullWidth(normTestCard), 4, "\u200D"), " thanks", "CREDIT_CARD"},
 		{"card joined by ZWJ+ZWJ", "Card: ", normJoinEvery(normTestCard, 4, "\u200D\u200D"), " thanks", "CREDIT_CARD"},
 		{"IBAN with soft hyphen and word joiner", "IBAN: ", normJoinEvery(normTestIBAN, 6, "\u00AD\u2060"), " bitte", "IBAN_CODE"},
+		// No-break spaces between digit groups, which the international ID patterns
+		// accept only as plain spaces.
+		{"CA SIN split by no-break spaces", "SIN ", "046\u00A0454\u00A0286", " on file", "CA_SIN"},
+		{"ZA ID split by no-break spaces", "ID number ", "800101\u00A05009\u00A0087", " on file", "ZA_ID_NUMBER"},
+		{"TH TNIN split by narrow no-break spaces", "Thai ID ", "3\u202F1010\u202F01234\u202F56\u202F5", " on file", "TH_TNIN"},
+		{"CA SIN split by no-break spaces and joiners", "SIN ", "046\u00A0\u200D454\u00A0\u200D286", " on file", "CA_SIN"},
 	}
 }
 
@@ -498,9 +504,9 @@ func TestNormalizeE2E_NeverLosesCoverageRandom(t *testing.T) {
 		"01493 708.165-3352", "14.03.2026", "2026-03-14", "10115 Berlin", "Hauptstr. 8", "Herr Müller",
 		"Dr. Anna Schmidt", "192.168.1.20", "https://example.org/a?b=c", "Rechnung 4711", "ING-DiBa AG",
 		"Patient ID: X1502", "847583037", "Kontakt:", "Telefon", "IBAN", " ", " ", ", ", ". ", "\n",
-		"中文", "👩\u200D👩", "ب\u200Cا", "über",
+		"中文", "👩\u200D👩", "ب\u200Cا", "über", "046 454 286",
 	}
-	noise := []string{"\u200B", "\u00AD", "\u2060", "\u2062", "\uFEFF", "\u200C", "\u200D", "\x1b[31m", "\x1b[0m"}
+	noise := []string{"\u200B", "\u00AD", "\u2060", "\u2062", "\uFEFF", "\u200C", "\u200D", "\x1b[31m", "\x1b[0m", "\u00A0", "\u202F"}
 	rng := rand.New(rand.NewSource(20261221))
 	eng := anonde.DefaultAnalyzerEngine()
 	ctx := context.Background()
