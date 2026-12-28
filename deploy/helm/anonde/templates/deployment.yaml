@@ -11,12 +11,17 @@ metadata:
 spec:
   replicas: {{ int .Values.replicaCount }}
   strategy:
-    {{- if .Values.persistence.enabled }}
+    {{- if .Values.strategy }}
+    {{- toYaml .Values.strategy | nindent 4 }}
+    {{- else if .Values.persistence.enabled }}
     # bbolt holds an exclusive file lock: the old pod must be gone before
     # the new one opens the database.
     type: Recreate
     {{- else }}
     type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
     {{- end }}
   selector:
     matchLabels:
@@ -34,7 +39,7 @@ spec:
         {{- end }}
       {{- end }}
       labels:
-        {{- include "anonde.labels" . | nindent 8 }}
+        {{- include "anonde.podLabels" . | nindent 8 }}
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -48,6 +53,7 @@ spec:
       # Service links would inject ANONDE_* variables (e.g. ANONDE_PORT)
       # for a Service named "anonde" into the server's env namespace.
       enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ include "anonde.terminationGracePeriodSeconds" . }}
       {{- with .Values.priorityClassName }}
       priorityClassName: {{ . }}
       {{- end }}
@@ -136,6 +142,12 @@ spec:
           {{- with .Values.extraEnvFrom }}
           envFrom:
             {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- if eq (include "anonde.preStopSleep" .) "true" }}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ include "anonde.uint" (list "preStopSleepSeconds" .Values.preStopSleepSeconds) }}
           {{- end }}
           {{- if .Values.probes.startup.enabled }}
           startupProbe:

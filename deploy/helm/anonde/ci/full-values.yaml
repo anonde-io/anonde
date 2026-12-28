@@ -29,9 +29,18 @@ telemetry:
 probes:
   liveness:
     type: http
+  readiness:
+    enabled: true
 tmpSizeLimit: 2Gi
 extraEnv:
   - name: GLINER_THRESHOLD
     value: "0.40"
 podAnnotations:
   example.com/team: privacy
+networkPolicy:
+  enabled: true
+  from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: gateway
+preStopSleepSeconds: 30

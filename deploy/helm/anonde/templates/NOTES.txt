@@ -21,6 +21,9 @@ Watch the start with:
 WARNING: the API has no authentication and its reveal endpoints return
 the original PII. Keep the Service internal and put your own gateway or
 mTLS in front of it.
+{{- if not .Values.networkPolicy.enabled }} ClusterIP alone is not an access boundary: any
+pod in the cluster can reach it. networkPolicy.enabled=true limits that.
+{{- end }}
 {{- if ne .Values.service.type "ClusterIP" }}
 
 WARNING: service.type is {{ .Values.service.type }}. That can expose the
@@ -47,8 +50,15 @@ WARNING: the bbolt vault on the volume is NOT encrypted
 
 Replicas: {{ int .Values.replicaCount }}. Each pod has its own vault, so a reveal must reach the
 pod that minted the token. The Service uses sessionAffinity
-{{ .Values.service.sessionAffinity | default "ClientIP" }}; route by tenant and anonymization id in your gateway
-if clients change IP between the anonymize and the reveal call.
+{{ .Values.service.sessionAffinity | default "ClientIP" }}{{ if eq (.Values.service.sessionAffinity | default "ClientIP") "ClientIP" }} for {{ include "anonde.affinityTimeoutSeconds" . }} s of client inactivity{{ end }}; route by tenant and
+anonymization id in your gateway if clients change IP or stay idle longer
+between the anonymize and the reveal call.
+{{- end }}
+{{- if and (gt (int .Values.preStopSleepSeconds) 0) (ne (include "anonde.preStopSleep" .) "true") }}
+
+preStopSleepSeconds is set, but this cluster ({{ .Capabilities.KubeVersion.Version }}) predates the
+preStop sleep action (Kubernetes 1.30), so the pod gets no drain window:
+requests still running when it stops are cut off.
 {{- end }}
 {{- if eq $cap 0 }}
 

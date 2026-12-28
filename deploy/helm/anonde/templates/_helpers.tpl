@@ -41,6 +41,15 @@ app.kubernetes.io/version: {{ include "anonde.imageTag" . | trunc 63 | trimSuffi
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 
+{{/*
+Pod template labels. No helm.sh/chart: a chart-only release would roll
+every pod and empty the in-memory vaults.
+*/}}
+{{- define "anonde.podLabels" -}}
+{{ include "anonde.selectorLabels" . }}
+app.kubernetes.io/version: {{ include "anonde.imageTag" . | trunc 63 | trimSuffix "-" | quote }}
+{{- end }}
+
 {{- define "anonde.serviceAccountName" -}}
 {{- if .Values.serviceAccount.create }}
 {{- default (include "anonde.fullname" .) .Values.serviceAccount.name }}
@@ -263,6 +272,42 @@ No CPU limit: throttling stalls inference.
 {{- end }}
 {{- end }}
 
+{{- define "anonde.affinityTimeoutSeconds" -}}
+{{- $t := .Values.service.sessionAffinityTimeoutSeconds }}
+{{- if eq (include "anonde.isAuto" $t) "true" }}
+{{- 86400 }}
+{{- else }}
+{{- $n := int (include "anonde.uint" (list "service.sessionAffinityTimeoutSeconds" $t)) }}
+{{- if or (lt $n 1) (gt $n 86400) }}
+{{- fail (printf "service.sessionAffinityTimeoutSeconds must be between 1 and 86400, got %d" $n) }}
+{{- end }}
+{{- $n }}
+{{- end }}
+{{- end }}
+
+{{/*
+"true" when the preStop sleep is rendered: a positive preStopSleepSeconds
+on Kubernetes 1.30+, where the sleep action exists.
+*/}}
+{{- define "anonde.preStopSleep" -}}
+{{- $s := int (include "anonde.uint" (list "preStopSleepSeconds" .Values.preStopSleepSeconds)) }}
+{{- and (gt $s 0) (semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version) }}
+{{- end }}
+
+{{- define "anonde.terminationGracePeriodSeconds" -}}
+{{- $s := int (include "anonde.uint" (list "preStopSleepSeconds" .Values.preStopSleepSeconds)) }}
+{{- $g := .Values.terminationGracePeriodSeconds }}
+{{- if eq (include "anonde.isAuto" $g) "true" }}
+{{- add $s 30 }}
+{{- else }}
+{{- $n := int (include "anonde.uint" (list "terminationGracePeriodSeconds" $g)) }}
+{{- if le $n $s }}
+{{- fail (printf "terminationGracePeriodSeconds (%d) must be larger than preStopSleepSeconds (%d), or the kubelet ends the sleep early" $n $s) }}
+{{- end }}
+{{- $n }}
+{{- end }}
+{{- end }}
+
 {{- define "anonde.recognizersConfigMapName" -}}
 {{- .Values.recognizersConfig.existingConfigMap | default (printf "%s-recognizers" (include "anonde.fullname" .)) }}
 {{- end }}
@@ -318,10 +363,24 @@ install and upgrade runs them.
 {{- end }}
 {{- end }}
 {{- end }}
+{{- if and .Values.persistence.enabled .Values.strategy (ne (toString (get .Values.strategy "type")) "Recreate") }}
+{{- fail "persistence.enabled needs strategy.type Recreate: the new pod cannot open the bbolt vault while the old one holds its lock" }}
+{{- end }}
+{{- $managed := dict "ANONDE_ADDR" "containerPort" "ANALYZER_BACKEND" "variant" "ANONDE_DATA_DIR" "nothing (the chart mounts /var/lib/anonde)" "STORE_BACKEND" "persistence.enabled" "ANONDE_VAULT_KEY" "vault.encryptionKey.existingSecret" "ANONDE_MAX_CONCURRENT_REQUESTS" "config.maxConcurrentRequests" "MAX_CONTENT_BYTES" "config.maxContentBytes" "ANONDE_VAULT_TTL" "config.vaultTTL" "ANONDE_STORE_TTL" "config.storeTTL" "ANONDE_PDF_ENABLED" "pdf.enabled" "GLINER_POOL_SIZE" "gliner.poolSize" "WARMUP_ON_START" "gliner.warmupOnStart" "METRICS_BIND" "metrics.enabled and metrics.port" "ANONDE_TELEMETRY" "telemetry.enabled" "ANONDE_OFFLINE" "telemetry.offline" "ANONDE_RECOGNIZERS_CONFIG" "recognizersConfig" }}
+{{- if eq (include "anonde.planMemory" .) "true" }}
+{{- $_ := set $managed "GOMEMLIMIT" "resources (a memory request or limit of your own turns the plan and GOMEMLIMIT off)" }}
+{{- end }}
+{{- range .Values.extraEnv }}
+{{- $name := toString (and (kindIs "map" .) .name) }}
+{{- if hasKey $managed $name }}
+{{- fail (printf "extraEnv sets %s, which the chart sets itself; use %s instead" $name (get $managed $name)) }}
+{{- end }}
+{{- end }}
 {{- if not (has (toString .Values.probes.liveness.type) (list "tcp" "http")) }}
 {{- fail (printf "probes.liveness.type must be \"tcp\" or \"http\", got %q" (toString .Values.probes.liveness.type)) }}
 {{- end }}
 {{- $_ := include "anonde.pdfEnabled" . }}
+{{- $_ = include "anonde.terminationGracePeriodSeconds" . }}
 {{- $_ = include "anonde.maxConcurrentRequests" . }}
 {{- $_ = include "anonde.maxContentBytes" . }}
 {{- $_ = include "anonde.poolSize" . }}

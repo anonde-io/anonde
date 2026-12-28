@@ -28,6 +28,13 @@ fullnameOverride: ""
 # ClientIP affinity. Must be 1 with persistence (bbolt is single-writer).
 replicaCount: 1
 
+# -- Deployment strategy. {} = Recreate with persistence (bbolt file lock),
+# otherwise RollingUpdate with maxSurge 0 and maxUnavailable 1: a rollout
+# empties the in-memory vault either way, and a surge pod would need a
+# second full memory slot on the node. With persistence only Recreate is
+# accepted.
+strategy: {}
+
 serviceAccount:
   create: true
   # Empty = the release fullname.
@@ -69,6 +76,10 @@ service:
   annotations: {}
   # Empty = "None" for one replica, "ClientIP" for more than one.
   sessionAffinity: ""
+  # -- ClientIP affinity timeout in seconds (1 to 86400). "" = 86400, the
+  # Kubernetes maximum. A client idle for longer, or one whose IP changes,
+  # can reach another pod, whose vault does not hold its tokens.
+  sessionAffinityTimeoutSeconds: ""
 
 config:
   # -- ANONDE_MAX_CONCURRENT_REQUESTS; over-cap requests get HTTP 429.
@@ -162,7 +173,8 @@ telemetry:
   offline: false
 
 probes:
-  # Startup and readiness use GET /healthz: 503 while model gates run.
+  # Startup uses GET /healthz: 503 while the model gates run. Without a
+  # readiness probe the pod turns ready once startup passes.
   startup:
     enabled: true
     periodSeconds: 5
@@ -170,10 +182,12 @@ probes:
     # "" = 12 for patterns; 132 for ner (5 min verification + 5 min
     # warmup + 1 min, docs/DEPLOYMENT.md).
     failureThreshold: ""
-  # After startup, /healthz fails (429) only when the concurrency cap is
-  # saturated, taking the pod out of the Service until a slot frees.
+  # GET /healthz. Off by default: after startup it fails (429) only when
+  # the concurrency cap is full, which takes a busy pod out of the Service
+  # and sends its clients to a pod that cannot reveal their tokens.
+  # Enable it when the startup probe is off.
   readiness:
-    enabled: true
+    enabled: false
     periodSeconds: 10
     timeoutSeconds: 3
     failureThreshold: 3
@@ -207,9 +221,30 @@ resources: {}
 # /tmp emptyDir size limit (PDF rasterisation scratch). "" = no limit.
 tmpSizeLimit: ""
 
-# Extra env vars, appended after the chart's own (a later entry with the
-# same name wins). Use for any knob in docs/DEPLOYMENT.md the chart does
-# not model, e.g. GLINER_THRESHOLD or ANONDE_ORT_INTRA_OP_THREADS.
+# -- Seconds the pod keeps serving after Kubernetes starts taking it out of
+# the Service. The server does not drain on SIGTERM, so a request still
+# running when the sleep ends is cut off: raise it to cover your longest
+# request (PDF/OCR jobs). Needs Kubernetes 1.30+ (the image has no shell
+# for an exec hook); skipped on older clusters. 0 = off.
+preStopSleepSeconds: 10
+# -- "" = preStopSleepSeconds + 30. Must be larger than preStopSleepSeconds.
+terminationGracePeriodSeconds: ""
+
+# -- NetworkPolicy for the pod. ClusterIP is not an access boundary: any
+# pod in the cluster can call the reveal endpoints. Needs a network plugin
+# that enforces NetworkPolicy.
+networkPolicy:
+  enabled: false
+  # NetworkPolicyPeer list allowed to reach the API port. [] = pods in the
+  # release namespace.
+  from: []
+  # Peers allowed to reach the metrics port. [] = pods in the release namespace.
+  metricsFrom: []
+
+# Extra env vars, appended after the chart's own. Use for any knob in
+# docs/DEPLOYMENT.md the chart does not model, e.g. GLINER_THRESHOLD or
+# ANONDE_ORT_INTRA_OP_THREADS. A variable the chart sets itself is refused:
+# set its value instead. Secrets belong in extraEnvFrom or valueFrom.
 extraEnv: []
 extraEnvFrom: []
 extraVolumes: []
