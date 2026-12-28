@@ -40,6 +40,11 @@ func TestUSClaimNumberRecognizer(t *testing.T) {
 
 func TestUSPrescriptionNumberRecognizer(t *testing.T) {
 	ukusRun(t, NewUSPrescriptionNumberRecognizer(), "US_PRESCRIPTION_NUMBER", []ukusCase{
+		{name: "rx colon", text: "Rx: 1234567", want: []string{"1234567"}},
+		{name: "rx blank with cue", text: "refill Rx 1234567", want: []string{"1234567"}},
+		// "rx" before '=' or a blank is also a network receive counter.
+		{name: "rx counter", text: "iface eth0 tx=12345678 rx=98765432 errors=0"},
+		{name: "rx frames", text: "RX 1234567 frames dropped"},
 		{name: "Rx #", text: "Rx #: 1234567", want: []string{"1234567"}, score: 0.9},
 		{name: "RX no", text: "RX No. RX-7654321", want: []string{"RX-7654321"}, score: 0.9},
 		{name: "prescription number", text: "Prescription number 2468013579", want: []string{"2468013579"}, score: 0.9},

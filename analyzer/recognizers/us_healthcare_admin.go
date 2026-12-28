@@ -13,7 +13,10 @@ import "regexp"
 // ukusAdminSep is the label-value separator Presidio accepts ("#", "no.", "number", "id",
 // colon, whitespace), extended for key-value data: '_' or nothing, '=' as well as ':',
 // and quotes.
-const ukusAdminSep = `(?:[\s_]*(?:#|no\.?|number|id)["']?\s*[:=]?\s*["']?|["']?\s*[:=]\s*["']?|\s+)`
+const ukusAdminSep = `(?:` + ukusAdminNumSep + `|["']?\s*[:=]\s*["']?|\s+)`
+
+// ukusAdminNumSep is the explicit number marker of ukusAdminSep ("#", "no.", "number", "id").
+const ukusAdminNumSep = `[\s_]*(?:#|no\.?|number|id)["']?\s*[:=]?\s*["']?`
 
 // ukusW separates the words of a multi-word label: blanks, '_' or nothing
 // ("prior authorization", "prior_authorization", "priorAuthorization").
@@ -31,8 +34,13 @@ var (
 	)
 	ukusClaimPrefixedRE = regexp.MustCompile(`\b(?i:CLM)-?\d{6,15}\b`)
 
+	// "rx" is also the receive counter of network logs ("rx=98765432", "RX 1234567
+	// frames"): followed by '=' or a blank it needs a prescription cue nearby.
 	ukusRxLabelledRE = regexp.MustCompile(
-		`(?i:\b(?:rx|prescription)` + ukusAdminSep + `)((?i:RX-?)?\d{6,12})\b`,
+		`(?i:\b(?:prescription` + ukusAdminSep + `|rx(?:` + ukusAdminNumSep + `|["']?\s*:\s*["']?)))((?i:RX-?)?\d{6,12})\b`,
+	)
+	ukusRxBareLabelRE = regexp.MustCompile(
+		`(?i:\brx(?:["']?\s*=\s*["']?|\s+))((?i:RX-?)?\d{6,12})\b`,
 	)
 	ukusRxPrefixedRE = regexp.MustCompile(`\b(?i:RX)-?\d{6,12}\b`)
 
@@ -109,6 +117,7 @@ func NewUSPrescriptionNumberRecognizer() *ukusRecognizer {
 		languages: []string{"en"},
 		patterns: []ukusPattern{
 			{re: ukusRxLabelledRE, group: 1, score: 0.9},
+			{re: ukusRxBareLabelRE, group: 1, score: 0.9, cues: ukusRxCues},
 			{re: ukusRxPrefixedRE, score: 0.6, cues: ukusRxCues},
 		},
 	}

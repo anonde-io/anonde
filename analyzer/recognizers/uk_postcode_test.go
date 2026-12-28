@@ -5,6 +5,9 @@ import "testing"
 func TestUKPostcodeRecognizer(t *testing.T) {
 	r := NewUKPostcodeRecognizer()
 	ukusRun(t, r, "POSTAL_CODE", []ukusCase{
+		{name: "no-break space", text: "Postcode: SW1A\u00a01AA", want: []string{"SW1A\u00a01AA"}},
+		{name: "narrow no-break space", text: "Postcode: SW1A\u202f1AA", want: []string{"SW1A\u202f1AA"}},
+		{name: "slash list", text: "Postcode: SW1A 1AA/SW1A 2AA", want: []string{"SW1A 1AA", "SW1A 2AA"}},
 		// The six UPU/ESFA formats, each next to an address cue.
 		{name: "AN NAA", text: "Postcode: M1 1AA", want: []string{"M1 1AA"}, score: 0.4},
 		{name: "ANN NAA", text: "Address: M60 1NW", want: []string{"M60 1NW"}},

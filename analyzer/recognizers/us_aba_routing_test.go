@@ -52,6 +52,7 @@ func TestUKUSABAPrefixRanges(t *testing.T) {
 func TestUSABARoutingRecognizer(t *testing.T) {
 	r := NewUSABARoutingRecognizer()
 	ukusRun(t, r, "ABA_ROUTING_NUMBER", []ukusCase{
+		{name: "slash list", text: "Routingnummer 019174008/112975502", want: []string{"019174008", "112975502"}},
 		{name: "routing number", text: "Routing number: 019174008", want: []string{"019174008"}, score: 1.0},
 		{name: "ABA#", text: "ABA# 112975502 for wires", want: []string{"112975502"}},
 		{name: "RTN after", text: "224736888 (RTN)", want: []string{"224736888"}},

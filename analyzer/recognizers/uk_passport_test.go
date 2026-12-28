@@ -5,6 +5,10 @@ import "testing"
 func TestUKPassportRecognizer(t *testing.T) {
 	r := NewUKPassportRecognizer()
 	ukusRun(t, r, "UK_PASSPORT", []ukusCase{
+		// A year or a count before the number is no phone prefix.
+		{name: "after year", text: "Reisepass ausgestellt 2019 673293803", want: []string{"673293803"}},
+		{name: "after count", text: "Reisepass 2 673293803", want: []string{"673293803"}},
+		{name: "sentence end", text: "Reisepass: 673293803.Gültig bis 2031", want: []string{"673293803"}},
 		{name: "passport number", text: "Passport number: 673293803", want: []string{"673293803"}, score: 0.8},
 		{name: "british passport", text: "British passport 512730468 issued by HMPO", want: []string{"512730468"}},
 		{name: "after the number", text: "673293803 (UK passport)", want: []string{"673293803"}},

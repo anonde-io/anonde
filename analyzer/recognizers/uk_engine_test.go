@@ -76,7 +76,12 @@ func ukusExpectCovered(t *testing.T, text, lang, want string) {
 // surviving finding (the findings together redact it).
 func ukusExpectBytesCovered(t *testing.T, text, lang, want string) {
 	t.Helper()
-	out := ukusEngine(t, text, lang)
+	ukusBytesCovered(t, text, ukusEngine(t, text, lang), want)
+}
+
+// ukusBytesCovered asserts that every byte of want is inside a finding of out.
+func ukusBytesCovered(t *testing.T, text string, out []analyzer.RecognizerResult, want string) {
+	t.Helper()
 	s := strings.Index(text, want)
 	if s < 0 {
 		t.Fatalf("test bug: %q not in %q", want, text)
@@ -161,13 +166,14 @@ func TestUKUSEngine_UK(t *testing.T) {
 	// phone finding, which must cover the country code too.
 	ukusExpectWinner(t, "Passport: 512730468 - Telephone: +999 123456789", "en", "+999 123456789", "PHONE_NUMBER")
 
-	// A UK or US value inside a URL, even a wrapped one, leaves the URL to URLRecognizer.
+	// A UK or US value inside a URL, even a wrapped one, is reported over the whole
+	// URL, so outscoring the URL finding leaves none of it in clear.
 	ukusExpectWinner(t, "Passport scan (www.example.com/p?id=123456789)", "en",
-		"www.example.com/p?id=123456789", "URL")
+		"www.example.com/p?id=123456789", "UK_PASSPORT")
 	ukusExpectWinner(t, "Driving licence check <www.example.co.uk/dl?n=WALKE803214JD9AB>", "en",
-		"www.example.co.uk/dl?n=WALKE803214JD9AB", "URL")
-	ukusExpectWinner(t, "Postal code lookup (www.example.co.uk/pc?q=SW1A1AA)", "en",
-		"www.example.co.uk/pc?q=SW1A1AA", "URL")
+		"www.example.co.uk/dl?n=WALKE803214JD9AB", "UK_DRIVING_LICENCE")
+	ukusExpectCovered(t, "Postal code lookup (www.example.co.uk/pc?q=SW1A1AA)", "en",
+		"www.example.co.uk/pc?q=SW1A1AA")
 	// In compact JSON urlRE runs across '","' into the next value and stops
 	// at its first blank; the licence finding covers the rest.
 	ukusExpectBytesCovered(t, `{"photo":"https://example.com/p/1","driving_licence":"WALKE 803214 JD 9AB"}`, "en",
@@ -207,4 +213,28 @@ func TestUKUSEngine_Negatives(t *testing.T) {
 	for _, text := range de {
 		ukusExpectNone(t, text, "de", ukusL6Entities...)
 	}
+}
+
+// TestUKUSEngine_ValueInURLWithoutURLFinding covers requests where no URL finding
+// survives: entities without URL, or a threshold above the URL's score.
+func TestUKUSEngine_ValueInURLWithoutURLFinding(t *testing.T) {
+	run := func(text string, threshold float64, entities ...string) []analyzer.RecognizerResult {
+		t.Helper()
+		out, err := anonde.DefaultAnalyzerEngine().Analyze(context.Background(), text, analyzer.AnalysisConfig{
+			Language: "en", Entities: entities, ScoreThreshold: threshold, RemoveConflicts: true,
+		})
+		if err != nil {
+			t.Fatalf("analyze %q: %v", text, err)
+		}
+		return out
+	}
+	glued := `{"photo":"https://example.com/p/1","postcode":"SW1A1AA"}`
+	ukusBytesCovered(t, glued, run(glued, 0.3, "POSTAL_CODE"), "SW1A1AA")
+	spaced := `{"photo":"https://example.com/p/1","postcode":"SW1A 1AA"}`
+	ukusBytesCovered(t, spaced, run(spaced, 0.3, "POSTAL_CODE"), "SW1A 1AA")
+	dl := `{"photo":"https://example.com/p/1","driving_licence":"WALKE 803214 JD 9AB"}`
+	ukusBytesCovered(t, dl, run(dl, 0.3, "UK_DRIVING_LICENCE"), "WALKE 803214 JD 9AB")
+	// URLRecognizer scores 0.6, so a 0.7 threshold drops it.
+	dlGlued := `{"photo":"https://example.com/p/1","driving_licence":"WALKE803214JD9AB"}`
+	ukusBytesCovered(t, dlGlued, run(dlGlued, 0.7), `https://example.com/p/1","driving_licence":"WALKE803214JD9AB`)
 }
