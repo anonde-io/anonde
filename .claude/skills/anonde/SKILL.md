@@ -13,7 +13,7 @@ allowed-tools: Read, Bash, Edit, Write, Grep, Glob
 
 | | What ships |
 |---|---|
-| **Image (NER)** | `Dockerfile.anonde-ner` — `distroless/cc-debian12` base, ~470 MB, CGO=1, libonnxruntime 1.26.0 at `/usr/lib/x86_64-linux-gnu/libonnxruntime.so.1`, GLiNER model baked into `/models/` |
+| **Image (NER)** | `Dockerfile.anonde-ner`: `debian:bookworm-slim` base, CGO=1, libonnxruntime 1.31.1 at `/lib/libonnxruntime.so.1`, GLiNER model baked into `/models/` |
 | **Backend** | `ANALYZER_BACKEND=gliner`, model `knowledgator/gliner-pii-base-v1.0`, ONNX `onnx/model_quint8.onnx`, threshold `0.40` |
 | **Build tag** | `-tags ner` (enables the GLiNER recognizers) |
 | **Default build** | `Dockerfile.anonde` — pure Go, no CGO, patterns-only (~12 MB) |

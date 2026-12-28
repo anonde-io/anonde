@@ -48,8 +48,9 @@ state.
 - Two image variants ship from the repo:
   - `Dockerfile.anonde` → patterns-only (12.4 MB compressed, published 0.2.0)
   - `Dockerfile.anonde-ner` → GLiNER PII baked in (1.19 GB compressed,
-    CGO_ENABLED=1, debian:bookworm-slim runtime, libonnxruntime 1.26.0
-    from NuGet with a pinned SHA256 at `/lib/libonnxruntime.so.1`)
+    CGO_ENABLED=1, debian:bookworm-slim runtime, libonnxruntime 1.31.1
+    from the GitHub release (NuGet as fallback) with a pinned SHA256 at
+    `/lib/libonnxruntime.so.1`)
 - The NER variant runs `ANALYZER_BACKEND=gliner` with the English-base
   model `knowledgator/gliner-pii-base-v1.0` at threshold 0.40, loaded
   from the **FP32** ONNX (`onnx/model.onnx`) by default — the bench

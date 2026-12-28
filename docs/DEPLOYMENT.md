@@ -11,8 +11,10 @@ Image sizes are those of the published 0.2.0 linux/arm64 images
 (`ghcr.io/anonde-io/anonde:0.2.0` and `ghcr.io/anonde-io/anonde-ner:0.2.0`)
 as Docker 29 reports them: the compressed size is what `docker pull`
 downloads (12.4 MB and 1.19 GB). With Docker's containerd image store,
-the NER image then takes 2.66 GB of disk. No build instruction in either
-Dockerfile has changed since 0.2.0; the amd64 images were not measured.
+the NER image then takes 2.66 GB of disk. Since 0.2.0 the only change
+to the Dockerfiles' build steps is ONNX Runtime 1.31.1 (was 1.26.0) in
+the NER image, whose linux/arm64 library is 25.3 MB (was 19.5 MB)
+before compression; the amd64 images were not measured.
 
 ## Running a variant
 
@@ -31,7 +33,7 @@ For Kubernetes, see [Kubernetes (Helm)](#kubernetes-helm).
 ## NER image internals
 
 - Runtime base is `debian:bookworm-slim` (glibc for libonnxruntime, plus `poppler-utils` and `tesseract-ocr` for the PDF endpoint). The patterns-only image runs on `gcr.io/distroless/static-debian12`.
-- At build time, fetches onnxruntime 1.26.0 (`ARG ONNXRUNTIME_VERSION`) from the `Microsoft.ML.OnnxRuntime` NuGet package, checks the library against a pinned SHA256 per architecture (amd64, arm64), and installs it at `/lib/libonnxruntime.so.1` (`ORT_SO_PATH`).
+- At build time, fetches onnxruntime 1.31.1 (`ARG ONNXRUNTIME_VERSION`) from its GitHub release, or from the `Microsoft.ML.OnnxRuntime` NuGet package if GitHub fails, checks the library against a pinned SHA256 per architecture (amd64, arm64), and installs it at `/lib/libonnxruntime.so.1` (`ORT_SO_PATH`). A library you point `ORT_SO_PATH` at yourself must be ONNX Runtime 1.31 or newer.
 - Bakes the GLiNER FP32 ONNX (`GLINER_ONNX_FILE=onnx/model.onnx`) and tokenizer, and the YOLOS signature model, into `/models/`, so startup needs no outbound network.
 - At boot the server verifies that the model loads and detects (fail-closed, see `ANONDE_ALLOW_NER_FALLBACK` below). The image does not set `WARMUP_ON_START`; set `WARMUP_ON_START=1` to also prime every pool instance before the first request.
 
@@ -59,7 +61,7 @@ GLINER_MODELS_DIR=/models
 GLINER_MODEL=knowledgator/gliner-pii-base-v1.0
 GLINER_ONNX_FILE=onnx/model.onnx        # FP32 (production)
 GLINER_THRESHOLD=0.40
-ORT_SO_PATH=/lib/libonnxruntime.so.1    # arch-neutral path; image is multi-arch
+ORT_SO_PATH=/lib/libonnxruntime.so.1    # arch-neutral path; image is multi-arch; ORT >= 1.31
 ```
 
 > **Model default note.** The bare `-tags ner` binary's `gliner` backend defaults to the multilingual `onnx-community/gliner_multi_pii-v1` when `GLINER_MODEL` is unset. The shipped NER images and the recommended production config pin `knowledgator/gliner-pii-base-v1.0` via `GLINER_MODEL` (the documented production default) — set it explicitly if you run your own binary.

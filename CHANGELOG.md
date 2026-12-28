@@ -42,6 +42,12 @@ covered by a finding:
 
 ### Upgrading from 0.2.0
 
+- **A `libonnxruntime` you supply must be 1.31 or newer.** The NER build
+  now uses `github.com/yalue/onnxruntime_go` v1.38.1, which asks ONNX
+  Runtime for API version 31. With an older library at `ORT_SO_PATH`
+  the NER backend fails its boot check and the server exits; a Go
+  program built with `-tags ner` gets an initialization error from the
+  GLiNER recognizer. The NER image ships 1.31.1.
 - **New findings by default.** The 51 new recognizers and text
   normalization are on by default, so traffic that produced no finding
   before can now produce one. To turn a recognizer off, list its name
@@ -260,6 +266,11 @@ covered by a finding:
 
 ### Changed
 
+- **ONNX Runtime 1.31.1 in the NER image** (was 1.26.0), with
+  `github.com/yalue/onnxruntime_go` v1.38.1 (was v1.31.0). The build
+  fetches the library from the ONNX Runtime GitHub release again, falls
+  back to the `Microsoft.ML.OnnxRuntime` NuGet package if that fails, and
+  checks the same pinned SHA256 either way.
 - **Losing an overlap no longer un-redacts text.** When two findings
   overlap, the winner still decides the type of the shared text, but
   the part of the loser it does not cover is now kept as a finding of
