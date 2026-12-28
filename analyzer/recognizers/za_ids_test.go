@@ -113,23 +113,11 @@ func TestIntlbEmbedded(t *testing.T) {
 		// Two spaces or a word between: not a continuation.
 		{"TIN 123456789  4", "123456789", false},
 		{"TIN 123456789 or 4", "123456789", false},
-		// Inside a URL or an e-mail address.
-		{"see https://example.ng/verify/12345678901 now", "12345678901", true},
-		{"(HTTPS://x.example/a?id=4501234567)", "4501234567", true},
-		{"www.example.ph/u/002848290315", "002848290315", true},
-		{"mail 123456789@example.com", "123456789", true},
-		// Only partly inside an e-mail: kept.
-		{"Tel. 030 1234567-anna.mueller@praxis.de", "030 1234567", false},
-		{`{"website":"https://example.ph","tin":"123-456-789-000"}`, "123-456-789-000", true}, // urlRE runs to the end of the token
 		// A closing parenthesis after a digit: area code or "+CC (0)".
 		{"TIN desk (02) 123 456 789", "123 456 789", true},
 		{"NIN (0803) 12345678901", "12345678901", true},
 		{"SARS: +49 (0)3012345678", "3012345678", true},
 		{"TIN (BIR) 123-456-789", "123-456-789", false},
-		// Other fields of a token that holds a URL or e-mail address.
-		{`{"name":"Jane Doe","nin":"12345678901","email":"jane@example.com"}`, "12345678901", false},
-		{`{"tin":"123-456-789-000","website":"https://example.ph"}`, "123-456-789-000", false},
-		{"NIN 12345678901;jane@example.com", "12345678901", false},
 		// Postal code and town (DEPostalCodeRecognizer's "PLZ City").
 		{"Vehicle registration: NE 68501 Lincoln", "NE 68501", true},
 		{"사업자등록번호 123-45-67891 Seoul", "123-45-67891", true},
@@ -140,7 +128,7 @@ func TestIntlbEmbedded(t *testing.T) {
 	}
 	for _, c := range cases {
 		i := strings.Index(c.text, c.match)
-		if got := intlbEmbedded(c.text, i, i+len(c.match), "de", &intlbLinks{text: c.text}); got != c.want {
+		if got := intlbEmbedded(c.text, i, i+len(c.match), "de"); got != c.want {
 			t.Errorf("intlbEmbedded(%q, %q) = %v, want %v", c.text, c.match, got, c.want)
 		}
 	}
@@ -155,7 +143,7 @@ func TestIntlbEmbeddedPLZ(t *testing.T) {
 	} {
 		i := strings.Index(c.text, c.match)
 		for lang, want := range map[string]bool{"de": true, "en": false, "es": false} {
-			if got := intlbEmbedded(c.text, i, i+len(c.match), lang, &intlbLinks{text: c.text}); got != want {
+			if got := intlbEmbedded(c.text, i, i+len(c.match), lang); got != want {
 				t.Errorf("intlbEmbedded(%q, %q, %s) = %v, want %v", c.text, c.match, lang, got, want)
 			}
 		}

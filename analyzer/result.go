@@ -538,6 +538,16 @@ func shouldReplace(kept, candidate RecognizerResult) bool {
 		return neverEvicts(kept)
 	}
 
+	// An ID reported over a URL or e-mail (recognizers/id_in_url.go) wins it
+	// at any score, so a URL or e-mail kept in clear never shows the ID. The
+	// winner covers every byte of the loser.
+	if coversLink(candidate, kept) {
+		return true
+	}
+	if coversLink(kept, candidate) {
+		return false
+	}
+
 	// Validated-structured carve-out. When a fuzzy NER span overlaps a finding
 	// from a checksum/validator-backed structured recognizer, the validated
 	// pattern wins regardless of score, in both overlap orderings (GLiNER
@@ -611,6 +621,16 @@ func shouldReplace(kept, candidate RecognizerResult) bool {
 		// same class on both sides; fall through to score.
 	}
 	return candidate.Score > kept.Score
+}
+
+// coversLink reports whether pattern finding outer, neither a URL nor an
+// e-mail, covers URL or EMAIL_ADDRESS finding link.
+func coversLink(outer, link RecognizerResult) bool {
+	return isLink(link) && !isLink(outer) && !isNERRecognizer(outer) && link.ContainedIn(outer)
+}
+
+func isLink(r RecognizerResult) bool {
+	return r.EntityType == "URL" || r.EntityType == "EMAIL_ADDRESS"
 }
 
 // isCryptoInside reports whether inner is a CRYPTO span strictly inside a

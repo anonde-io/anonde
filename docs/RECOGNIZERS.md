@@ -135,6 +135,15 @@ another finding, it keeps only the bytes no other finding covers. The
 server reports UUIDs but leaves them in the text by default
 ([OPERATORS.md](OPERATORS.md#uuids-are-detect-only-on-the-server)).
 
+An ID that a country recognizer in this table finds in a URL is one
+finding over the URL and the ID, with the ID's type and score, when the
+request includes `URL` (no entity list, or one that names `URL` in any
+case). That finding wins over the `URL` finding whatever the scores, so a
+URL left as is (operator `Keep`) never shows the ID. When the request
+leaves `URL` out, the ID is reported alone. The South African, Korean,
+Nigerian and Philippine recognizers treat an e-mail address and
+`EMAIL_ADDRESS` the same way.
+
 ## NER backends
 
 - **GLiNER** (in-process, production default): open-set NER trained for PII; ~280 MB ONNX, ~200 ms/doc on a single amd64 vCPU. Wins leak rate vs Presidio, OpenAI Privacy Filter, and patterns-only across every benched corpus.

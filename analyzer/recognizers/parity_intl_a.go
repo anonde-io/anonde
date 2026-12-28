@@ -3,7 +3,6 @@ package recognizers
 import (
 	"context"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"unicode"
@@ -91,11 +90,11 @@ func (r *intlaRecognizer) SupportedLanguages() []string { return []string{"*"} }
 
 // Analyze implements analyzer.EntityRecognizer.
 //
-// A match inside a wider finding of another entity (a URL, or for a plate an
-// Indian registration) is reported as that wider finding at the match's own
-// score, so the whole span survives any threshold the match would survive and
-// a narrower match never evicts it. When the request excludes that entity, the
-// match is reported alone.
+// A match that overlaps a URL is reported over the URL, under the match's own
+// type (see id_in_url.go). A plate inside an Indian registration is reported
+// as that registration at the plate's score, so the whole span survives any
+// threshold the plate would survive and the plate never evicts it. When the
+// request excludes URL or the wider entity, the match is reported alone.
 func (r *intlaRecognizer) Analyze(_ context.Context, text string, entities []string, language string) ([]analyzer.RecognizerResult, error) {
 	if text == "" {
 		return nil, nil
@@ -106,7 +105,7 @@ func (r *intlaRecognizer) Analyze(_ context.Context, text string, entities []str
 	}
 	best := map[span]float64{}
 	var order []span
-	wantURL := intlaWants(entities, "URL")
+	wantURL := entityRequested(entities, "URL")
 	var urls [][]int
 	urlsDone := false
 	// Skip the regex scan of gated surfaces when no keyword occurs anywhere
@@ -150,20 +149,20 @@ func (r *intlaRecognizer) Analyze(_ context.Context, text string, entities []str
 				score = p.score
 			}
 			key := span{s, e, r.entity}
+			inURL := false
 			if wantURL {
 				if !urlsDone {
-					urls, urlsDone = intlaURLSpans(text), true
+					urls, urlsDone = urlSpans(text), true
 				}
-				if u := intlaOverlapping(urls, s, e); u != nil {
-					key = span{min(s, u[0]), max(e, u[1]), "URL"}
-				}
+				key.s, key.e = widenOver(urls, s, e)
+				inURL = key.s != s || key.e != e
 			}
-			if key.entity == r.entity && p.within != nil {
-				if ws, we, entity, ok := p.within(text, s, e, language); ok && intlaWants(entities, entity) {
+			if !inURL && p.within != nil {
+				if ws, we, entity, ok := p.within(text, s, e, language); ok && entityRequested(entities, entity) {
 					key = span{min(s, ws), max(e, we), entity}
 				}
 			}
-			if key.entity == r.entity {
+			if !inURL && key.entity == r.entity {
 				// "+46 " or "0046 " before the digits: cover the prefix too,
 				// so the ID never leaves a phone number's country code bare.
 				if ps := intlaDialPrefixStart(text, s); ps >= 0 {
@@ -418,50 +417,6 @@ func intlaDigitGroups(m string) bool {
 		}
 	}
 	return true
-}
-
-// intlaURLSpans returns the spans URLRecognizer reports (its urlRE), so a
-// match is dropped exactly where the URL finding exists.
-func intlaURLSpans(text string) [][]int {
-	if !strings.Contains(text, "://") && !intlaHasFoldWWW(text) {
-		return nil
-	}
-	return urlRE.FindAllStringIndex(text, -1)
-}
-
-// intlaHasFoldWWW reports whether text contains "www." in any case.
-func intlaHasFoldWWW(text string) bool {
-	for i := 0; i+4 <= len(text); i++ {
-		if text[i+3] == '.' && text[i]|0x20 == 'w' && text[i+1]|0x20 == 'w' && text[i+2]|0x20 == 'w' {
-			return true
-		}
-	}
-	return false
-}
-
-// intlaOverlapping returns the first span in spans that overlaps [s,e), or
-// nil. spans are sorted and disjoint (FindAllStringIndex output).
-func intlaOverlapping(spans [][]int, s, e int) []int {
-	i := sort.Search(len(spans), func(i int) bool { return spans[i][1] > s })
-	if i < len(spans) && spans[i][0] < e {
-		return spans[i]
-	}
-	return nil
-}
-
-// intlaWants reports whether a request for entities includes entity (an
-// empty request means every entity). Case-insensitive, as the engine's
-// recognizer selection.
-func intlaWants(entities []string, entity string) bool {
-	if len(entities) == 0 {
-		return true
-	}
-	for _, x := range entities {
-		if strings.EqualFold(x, entity) {
-			return true
-		}
-	}
-	return false
 }
 
 func intlaContains(list []string, s string) bool {

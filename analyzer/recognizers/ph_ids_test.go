@@ -38,9 +38,9 @@ func TestIntlbPHTINRecognizer(t *testing.T) {
 	// Tail of a phone number with a country code; head of a longer number.
 	intlbNone(t, r, "TIN: call +234 803 123 4567")
 	intlbNone(t, r, "TIN 123-456-789-000000")
-	// Inside a URL or an e-mail address.
-	intlbNone(t, r, "TIN profile https://social.example.com/users/123456789")
-	intlbNone(t, r, "TIN 123456789@example.com")
+	// Inside a URL or an e-mail address: over the whole of it.
+	intlbWant(t, r, "TIN profile https://social.example.com/users/123456789", "PH_TIN", "https://social.example.com/users/123456789")
+	intlbWant(t, r, "TIN 123456789@example.com", "PH_TIN", "123456789@example.com")
 }
 
 func TestIntlbPHUMIDRecognizer(t *testing.T) {

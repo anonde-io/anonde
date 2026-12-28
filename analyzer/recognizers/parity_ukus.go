@@ -81,7 +81,7 @@ func (r *ukusRecognizer) Analyze(_ context.Context, text string, entities []stri
 	best := map[span]float64{}
 	var urls [][]int
 	urlsDone := false
-	widen := ukusURLRequested(entities)
+	widen := entityRequested(entities, "URL")
 	for _, p := range r.patterns {
 		var cands []ukusCandidate
 		ms := p.re.FindAllStringSubmatchIndex(text, -1)
@@ -107,9 +107,9 @@ func (r *ukusRecognizer) Analyze(_ context.Context, text string, entities []stri
 			}
 			if widen {
 				if !urlsDone {
-					urls, urlsDone = urlRE.FindAllStringIndex(text, -1), true
+					urls, urlsDone = urlSpans(text), true
 				}
-				s, e = ukusWidenToURLs(urls, s, e)
+				s, e = widenOver(urls, s, e)
 			}
 			cands = append(cands, ukusCandidate{s: s, e: e, score: p.score, ok: ok})
 		}
@@ -194,34 +194,6 @@ func ukusListGap(gap string) bool {
 }
 
 func ukusIsBlank(b byte) bool { return b == ' ' || b == '\t' }
-
-// ukusURLRequested reports whether URLRecognizer runs for a request listing
-// entities (none listed means all run), compared as the engine filters.
-func ukusURLRequested(entities []string) bool {
-	if len(entities) == 0 {
-		return true
-	}
-	for _, e := range entities {
-		if strings.EqualFold(e, "URL") {
-			return true
-		}
-	}
-	return false
-}
-
-// ukusWidenToURLs extends [s,e) over every URL match it overlaps. A value that
-// outscores the URL finding would otherwise evict it and leave the rest of the URL
-// in clear; one that scores lower loses only bytes the URL covers. A detect-only
-// URL then still has the value redacted. urls is urlRE's output, sorted and
-// non-overlapping. urlRE's [^\s]* runs across '","' in compact JSON, so a value
-// can be partly covered.
-func ukusWidenToURLs(urls [][]int, s, e int) (int, int) {
-	i := sort.Search(len(urls), func(i int) bool { return urls[i][1] > s })
-	for ; i < len(urls) && urls[i][0] < e; i++ {
-		s, e = min(s, urls[i][0]), max(e, urls[i][1])
-	}
-	return s, e
-}
 
 // ukusHasCue is hasLocalContextCueExcludingSelf with key names split into words
 // ("passportNumber", "PASSPORT_NO"), since the shared matcher treats '_' as part of a word.

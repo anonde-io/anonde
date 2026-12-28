@@ -105,7 +105,7 @@ func intlaTestSpansIn(t *testing.T, rec analyzer.EntityRecognizer, lang, text st
 			t.Fatalf("Analyze(%q): finding %+v does not carry the recognizer's name", text, r)
 		}
 		if r.EntityType != rec.SupportedEntities()[0] {
-			// A wider finding of another entity, such as a URL around the ID.
+			// A wider finding of another entity, such as an Indian registration around a plate.
 			out = append(out, r.EntityType+" "+text[r.Start:r.End])
 			continue
 		}
@@ -268,10 +268,10 @@ func TestParityIntlA_EngineOverlaps(t *testing.T) {
 		{"SE personnummer beats DE clinical ID (0.85)", "Personnummer: " + pnr, pnr, "SE_PERSONNUMMER"},
 		{"ES passport beats US driver licence (0.60) on AA999999", "Pasaporte: XD123456", "XD123456", "ES_PASSPORT"},
 		{"TR plate tail never displaces an IN registration", "license plate MH 12 AB 1234", "MH 12 AB 1234", "IN_VEHICLE_REGISTRATION"},
-		{"ES passport inside a URL never displaces the URL", "Upload your passport scan: https://portal.example.com/passport/ABC123456/details?lang=en", "https://portal.example.com/passport/ABC123456/details?lang=en", "URL"},
-		{"CA SIN inside a URL never displaces the URL", "SIN lookup https://hr.example.ca/employees/712345677/profile", "https://hr.example.ca/employees/712345677/profile", "URL"},
-		{"CA postal code inside a URL never displaces the URL", "postal code https://geo.example.com/ca/M5V3L9/map", "https://geo.example.com/ca/M5V3L9/map", "URL"},
-		{"ES passport inside a bracketed www URL never displaces the URL", "Upload your passport scan: (www.example.com/passport/ABC123456)", "www.example.com/passport/ABC123456", "URL"},
+		{"ES passport inside a URL covers the URL", "Upload your passport scan: https://portal.example.com/passport/ABC123456/details?lang=en", "https://portal.example.com/passport/ABC123456/details?lang=en", "ES_PASSPORT"},
+		{"CA SIN inside a URL covers the URL", "SIN lookup https://hr.example.ca/employees/712345677/profile", "https://hr.example.ca/employees/712345677/profile", "CA_SIN"},
+		{"CA postal code inside a URL covers the URL", "postal code https://geo.example.com/ca/M5V3L9/map", "https://geo.example.com/ca/M5V3L9/map", "POSTAL_CODE"},
+		{"ES passport inside a bracketed www URL covers the URL", "Upload your passport scan: (www.example.com/passport/ABC123456)", "www.example.com/passport/ABC123456", "ES_PASSPORT"},
 		{"ID behind a dialling prefix covers the prefix", "personnummer +46 " + pnr[:6] + "-" + pnr[6:], "+46 " + pnr[:6] + "-" + pnr[6:], "SE_PERSONNUMMER"},
 	}
 	for _, tc := range cases {

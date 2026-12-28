@@ -31,7 +31,7 @@ func TestCASINRecognizer(t *testing.T) {
 		{"behind a dialling prefix it is a phone number", "SIN: +1 " + grouped, ""},
 		{"first three groups of a longer grouped number", "SIN not given. Tel. 030 " + grouped, ""},
 		{"last three groups of a longer grouped number", "SIN not given. Tel. " + grouped + " 678", ""},
-		{"inside a URL", "SIN lookup https://hr.example.ca/employees/" + sin + "/profile", "URL https://hr.example.ca/employees/" + sin + "/profile"},
+		{"inside a URL", "SIN lookup https://hr.example.ca/employees/" + sin + "/profile", "https://hr.example.ca/employees/" + sin + "/profile"},
 		{"joined to its label by a hyphen", "SIN-" + sin, sin},
 		{"snake_case JSON key", `{"social_insurance_number":"` + sin + `"}`, sin},
 		{"inside an e-mail domain", "SIN x@" + sin + ".example.ca", ""},

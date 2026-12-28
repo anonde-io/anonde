@@ -39,11 +39,10 @@ var deIDsHandelsregisterContext = deIDsContext{
 
 func deIDsFindHandelsregister(text string) []deIDsSpan {
 	var out []deIDsSpan
-	urls := deIDsURLs(text)
 	var lower string
 	for _, m := range deIDsHandelsregisterRE.FindAllStringIndex(text, -1) {
 		s, e := m[0], deIDsHandelsregisterEnd(text, m[1])
-		if !deIDsIsolated(text, urls, s, e) {
+		if !deIDsIsolated(text, s, e) {
 			continue
 		}
 		if lower == "" {

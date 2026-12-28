@@ -109,6 +109,15 @@ covered by a finding:
   [`docs/OPERATORS.md`](docs/OPERATORS.md#uuids-are-detect-only-on-the-server).
 - **Go library: `gopkg.in/yaml.v3` is now a direct dependency** of the
   module, through the new `config` package.
+- **Some URLs and e-mail addresses come back under an ID type.** When the
+  request includes `URL`, a URL holding an ID found by a country
+  recognizer is one finding of the ID's type (`CA_SIN`,
+  `DE_HEALTH_INSURANCE`, …), and the same goes for an e-mail address
+  holding a South African, Korean, Nigerian or Philippine ID when it
+  includes `EMAIL_ADDRESS`. A pattern finding of another type that covers
+  a whole `URL` or `EMAIL_ADDRESS` finding now wins it whatever the
+  scores. An operator set for `URL` or `EMAIL_ADDRESS`, such as `Keep`,
+  does not apply to such a finding.
 
 ### Added
 
@@ -499,6 +508,18 @@ covered by a finding:
   five-digit postal code. On the bench corpora this closes 58 phone
   leaks, all in the ai4privacy corpora, and adds no new false-positive
   span: 12 existing false matches, mostly DOI numbers, grow by a group.
+- **IDs in URLs and e-mail addresses are redacted.** The Canadian,
+  Swedish, Turkish, Thai, Spanish and Indian
+  recognizers reported an ID in a URL as `URL`, so a URL left as is
+  (operator `Keep`) showed the ID. The South African, Korean, Nigerian,
+  Philippine and German ID recognizers, and the labelled German practice
+  and insurance numbers, dropped an ID in a URL (and the first four an ID
+  in an e-mail address) whatever the request, so a request without `URL`
+  or `EMAIL_ADDRESS` left it in clear. All now follow the UK and US
+  rule: with `URL` requested, the ID and the URL are one finding of the
+  ID's type and score, which wins over the `URL` finding whatever the
+  scores; without, the ID is reported alone. The four recognizers apply
+  it to e-mail addresses and `EMAIL_ADDRESS` too.
 
 ## [0.2.0] - 2026-11-19
 

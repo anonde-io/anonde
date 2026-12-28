@@ -217,7 +217,7 @@ func (r *DEClinicalIDRecognizer) SupportedLanguages() []string { return []string
 
 // Analyze scans text for the three ID shapes and emits the VALUE portion
 // of each (not the trigger keyword).
-func (r *DEClinicalIDRecognizer) Analyze(_ context.Context, text string, _ []string, _ string) ([]analyzer.RecognizerResult, error) {
+func (r *DEClinicalIDRecognizer) Analyze(_ context.Context, text string, entities []string, _ string) ([]analyzer.RecognizerResult, error) {
 	if text == "" {
 		return nil, nil
 	}
@@ -239,10 +239,11 @@ func (r *DEClinicalIDRecognizer) Analyze(_ context.Context, text string, _ []str
 
 	// 1b. Insurance number labels. Skip a value under 7 digits ("LANR
 	// (9-stellig)"), a non-full-shape value followed by another digit group
-	// (the head of a phone number: "BSNR (030) 1234567"), and a value inside
-	// a URL (URLRecognizer covers it whole).
-	var labelURLs deIDsURLIndex
-	labelURLsDone := false
+	// (the head of a phone number: "BSNR (030) 1234567"). A value inside a
+	// URL is reported over the URL when the request includes URL (see
+	// id_in_url.go).
+	var labelURLs [][]int
+	labelURLsDone := !entityRequested(entities, "URL")
 	for _, m := range deClinicalIDNumberLabelRE.FindAllStringSubmatchIndex(text, -1) {
 		v := text[m[2]:m[3]]
 		if deClinicalIDDigits(v) < 7 {
@@ -252,14 +253,12 @@ func (r *DEClinicalIDRecognizer) Analyze(_ context.Context, text string, _ []str
 			continue
 		}
 		if !labelURLsDone {
-			labelURLs, labelURLsDone = deIDsURLs(text), true
+			labelURLs, labelURLsDone = urlSpans(text), true
 		}
-		if labelURLs.contains(m[2]) {
-			continue
-		}
+		s, e := widenOver(labelURLs, m[2], m[3])
 		out = append(out, analyzer.RecognizerResult{
-			Start:          m[2],
-			End:            m[3],
+			Start:          s,
+			End:            e,
 			Score:          0.85,
 			EntityType:     "ID",
 			RecognizerName: r.Name(),

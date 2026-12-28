@@ -2,7 +2,6 @@ package recognizers
 
 import (
 	"context"
-	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -153,13 +152,10 @@ func deIDsHasContext(lower string, s, e int, c deIDsContext) bool {
 }
 
 // deIDsIsolated reports whether text[s:e] is a token of its own: no letter or
-// digit touches it, no joiner (see deIDsJoins) links it to a longer value, and
-// it is not inside a URL (urls, from deIDsURLs(text)). Such a token belongs to
-// a URL, email, case number or amount that other recognizers cover whole.
-func deIDsIsolated(text string, urls deIDsURLIndex, s, e int) bool {
-	if urls.contains(s) {
-		return false
-	}
+// digit touches it and no joiner (see deIDsJoins) links it to a longer value.
+// Such a token belongs to a URL, email, case number or amount that other
+// recognizers cover whole.
+func deIDsIsolated(text string, s, e int) bool {
 	if s > 0 {
 		r, n := utf8.DecodeLastRuneInString(text[:s])
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
@@ -185,60 +181,6 @@ func deIDsIsolated(text string, urls deIDsURLIndex, s, e int) bool {
 		}
 	}
 	return true
-}
-
-// deIDsURLIndex holds the sorted, disjoint byte ranges of URLs: from each
-// "://" or "www." (URLRecognizer's anchors, url.go) to the next whitespace.
-type deIDsURLIndex [][2]int
-
-// deIDsURLs indexes the URLs of text, so an identifier in a query value or
-// fragment ("?kvnr=…&…"), which no joiner links, stays inside the URL finding.
-func deIDsURLs(text string) deIDsURLIndex {
-	var marks []int
-	for i := 0; ; {
-		j := strings.Index(text[i:], "://")
-		if j < 0 {
-			break
-		}
-		marks = append(marks, i+j)
-		i += j + 3
-	}
-	for i := 0; ; {
-		j := strings.IndexByte(text[i:], '.')
-		if j < 0 {
-			break
-		}
-		if k := i + j; k >= 3 && strings.EqualFold(text[k-3:k], "www") {
-			marks = append(marks, k-3)
-		}
-		i += j + 1
-	}
-	if len(marks) == 0 {
-		return nil
-	}
-	sort.Ints(marks)
-	var out deIDsURLIndex
-	for _, m := range marks {
-		if len(out) > 0 && m < out[len(out)-1][1] {
-			continue // same URL as the previous mark
-		}
-		end := m
-		for end < len(text) {
-			r, n := utf8.DecodeRuneInString(text[end:])
-			if unicode.IsSpace(r) {
-				break
-			}
-			end += n
-		}
-		out = append(out, [2]int{m, end})
-	}
-	return out
-}
-
-// contains reports whether s lies inside a URL, after its start.
-func (u deIDsURLIndex) contains(s int) bool {
-	i := sort.Search(len(u), func(i int) bool { return u[i][1] > s })
-	return i < len(u) && u[i][0] < s
 }
 
 // deIDsJoins reports whether separator sep links the token to beyond.
@@ -426,6 +368,12 @@ func (r *deIDsRecognizer) Analyze(_ context.Context, text string, entities []str
 			EntityType:     r.entity,
 			RecognizerName: r.name,
 		})
+	}
+	// An ID in a URL is reported over the URL (see id_in_url.go).
+	if entityRequested(entities, "URL") {
+		if urls := urlSpans(text); urls != nil {
+			out = widenFindings(out, func(s, e int) (int, int) { return widenOver(urls, s, e) })
+		}
 	}
 	return out, nil
 }
