@@ -51,7 +51,6 @@ func main() {
 		repo, _ := os.Getwd()
 		for _, c := range []string{
 			filepath.Join(repo, ".tokenlib", "libonnxruntime.dylib"),
-			filepath.Join(repo, ".venv-bench", "lib", "python3.12", "site-packages", "onnxruntime", "capi", "libonnxruntime.1.26.0.dylib"),
 		} {
 			if _, err := os.Stat(c); err == nil {
 				*libPath = c

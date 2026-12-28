@@ -100,8 +100,8 @@ jobs:
 
       # libonnxruntime.so is needed at runtime by the GLiNER recognizer
       # (yalue/onnxruntime_go is a thin dlopen wrapper). Cache it across
-      # runs; the key carries the pinned hash, so the cache doubles as a
-      # "we've validated this version" anchor.
+      # runs, keyed on the version and pin; the verify step re-checks the
+      # restored bytes against the pin.
       - name: Cache libonnxruntime
         id: ort-cache
         uses: actions/cache@v6
@@ -179,6 +179,8 @@ jobs:
             exit 1
           fi
           echo "libonnxruntime present: $(ls -la "$ORT_LIB")"
+          # A cache hit skips the download step, so check the pin here too.
+          echo "$ORT_SHA256  $ORT_LIB" | sha256sum -c -
 
       # Deterministically fetch the BASE GLiNER PII model before the bench
       # run and fail if it's absent/partial/zero-byte. The recognizer

@@ -403,6 +403,8 @@ jobs:
             exit 1
           fi
           echo "libonnxruntime present: $(ls -la "$ORT_LIB")"
+          # A cache hit skips the download step, so check the pin here too.
+          echo "$ORT_SHA256  $ORT_LIB" | sha256sum -c -
 
       # Deterministically fetch the GLiNER PII model exports BEFORE the
       # scored cell, and fail the step if any is absent/partial/zero-byte.
