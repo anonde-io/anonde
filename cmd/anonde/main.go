@@ -10,6 +10,7 @@ import (
 	"os"
 	"runtime"
 	"runtime/debug"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -44,8 +45,14 @@ func main() {
 		downloadModelsAndExit(analyzerEngine)
 	}
 
+	// Read before the config file adds recognizers: the heartbeat names only these types.
+	builtinEntityTypes := supportedEntityTypes(analyzerEngine)
+
 	// Applied to the engine's registry, so it holds for every ANALYZER_BACKEND.
 	customRecognizers := applyRecognizersConfigFromEnv(analyzerEngine)
+
+	// Text normalization covers every surface; ANONDE_TEXT_NORMALIZATION=off disables it.
+	textNormalization := textNormalizationFromEnv()
 
 	vaultTTL := durationFromEnv("ANONDE_VAULT_TTL", 0)
 	storeTTL := durationFromEnv("ANONDE_STORE_TTL", 0)
@@ -79,25 +86,17 @@ func main() {
 	// is resolved here so the Service layer never sees telemetry.
 	telemetryCfg, telemetryCollector := buildTelemetryConfig(backendName)
 	if telemetryCollector != nil {
-		recorder = wrapTelemetry(recorder, telemetryCollector, customRecognizers)
+		recorder = teeTelemetry(recorder, telemetryCollector, builtinEntityTypes, customRecognizers)
 	}
 	analyzerEngine.SetMetrics(recorder)
 
-	svc := core.NewService(
-		analyzerEngine,
-		anonde.DefaultAnonymizerEngine(),
-		vault,
-		anonStore,
-		&policy.Static{},
-		recorder,
-	)
-	svc.SetVersionInfo(core.VersionInfo{
+	svc := newService(analyzerEngine, vault, anonStore, recorder, core.VersionInfo{
 		AnalyzerBackend: backendName,
 		Model:           modelName,
 		BuildSHA:        buildSHA(),
 		GoVersion:       runtime.Version(),
 		APIVersion:      "v1",
-	})
+	}, textNormalization)
 
 	// Register the scrape-time gauges collector now that vault / store
 	// / analyzer are all known. Each callback is a thin adapter to keep
@@ -105,44 +104,19 @@ func main() {
 	// dependencies (and vice versa). Wired only when metrics are on,
 	// otherwise the registry doesn't exist.
 	if metricsEnabled {
-		metrics.RegisterGauges(metricsReg, metrics.GaugesConfig{
-			Vault: func() metrics.Stats {
-				s := vault.Stats()
-				return metrics.Stats{Entries: s.Entries, Bytes: s.Bytes}
-			},
-			Store: func() metrics.Stats {
-				s := anonStore.Stats()
-				return metrics.Stats{Entries: s.Entries, Bytes: s.Bytes}
-			},
-			CustomRecognizers: func() int { return len(analyzerEngine.Registry.All()) },
-			NEREnabled:        func() bool { return backendName != "patterns" && backendName != "" },
-			Build: metrics.BuildInfo{
-				Version:   buildSHA(),
-				BuildTags: buildTagsLabel(),
-				Backend:   backendName,
-			},
-		})
+		metrics.RegisterGauges(metricsReg, gaugesConfig(vault, anonStore, analyzerEngine, customRecognizers, backendName))
 	}
 
 	httpAPI := api.NewHTTPServer(svc)
 	httpAPI.SetMaxRequestBytes(maxBytes)
-	httpAPI.SetPresidioCompat(presidioCompatDeps(analyzerEngine, recorder, backendName))
+	mountPresidioCompat(httpAPI, compatDepsFor(analyzerEngine, recorder, backendName, textNormalization))
 
 	// ANONDE_MAX_CONCURRENT_REQUESTS gates total in-flight HTTP work.
 	// Unset / 0 / negative = unlimited (current behaviour). Recommended
-	// values: patterns-only ~8×vCPU, NER ~1.5×GLINER_POOL_SIZE, and never
-	// above available_RAM/MAX_CONTENT_BYTES so a burst of max-size bodies
-	// can't OOM the host. Full rationale in docs/DEPLOYMENT.md under
-	// "HTTP concurrency budget".
+	// values: patterns-only ~8×vCPU, NER ~1.5×GLINER_POOL_SIZE. The cap and
+	// MAX_CONTENT_BYTES must fit RAM: docs/DEPLOYMENT.md "HTTP concurrency budget".
 	concurrencyCap := concurrencyCapFromEnv()
-	if concurrencyCap > 0 {
-		log.Printf("concurrency budget: max %d in-flight requests", concurrencyCap)
-	} else {
-		log.Printf("concurrency budget: UNLIMITED (ANONDE_MAX_CONCURRENT_REQUESTS unset) — " +
-			"set a cap on any internet-facing or memory-constrained deployment: " +
-			"patterns-only ~8×vCPU, NER ~1.5×GLINER_POOL_SIZE, never above " +
-			"available_RAM/MAX_CONTENT_BYTES; see docs/DEPLOYMENT.md")
-	}
+	log.Print(concurrencyBudgetLine(maxBytes, concurrencyCap, storeIsBbolt(storeName)))
 
 	// OpenAI-compatible proxy (POST /v1/chat/completions). Always
 	// mounted; upstream defaults to OpenAI. The upstream provider is
@@ -177,7 +151,7 @@ func main() {
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("ANONDE_PDF_ENABLED")), "1") {
 		opts := content.RedactPDFOptions{
 			Engine:          analyzerEngine,
-			AnalysisCfg:     analyzer.AnalysisConfig{ScoreThreshold: 0.30, RemoveConflicts: true},
+			AnalysisCfg:     pdfAnalysisConfig(textNormalization),
 			DPI:             200,
 			BoxPadding:      2,
 			VisualHeuristic: true,
@@ -290,7 +264,7 @@ func applyRecognizersConfig(engine *analyzer.AnalyzerEngine, path string) (map[s
 	}
 	lines := []string{fmt.Sprintf("recognizers config %s: added %d custom recognizer(s) %s, disabled %d built-in(s) %s",
 		path, len(added), quotedList(added), len(cfg.Disabled()), quotedList(cfg.Disabled()))}
-	for _, w := range cfg.Warnings(presidioCompatDefaultScoreThreshold) {
+	for _, w := range cfg.Warnings(core.DefaultScoreThreshold) {
 		lines = append(lines, fmt.Sprintf("recognizers config: WARNING: %s:%s", path, w))
 	}
 	return custom, lines, nil
@@ -305,86 +279,108 @@ func quotedList(names []string) string {
 	return "[" + strings.Join(q, ", ") + "]"
 }
 
-// customTelemetryEntity is what the heartbeat counts custom findings under.
-const customTelemetryEntity = "CUSTOM"
+// newService builds the core service the transports share, with the
+// server's version info and text normalization setting.
+func newService(engine *analyzer.AnalyzerEngine, vault core.Vault, anonStore core.Store, recorder metrics.Recorder, version core.VersionInfo, textNormalization bool) *core.Service {
+	svc := core.NewService(engine, anonde.DefaultAnonymizerEngine(), vault, anonStore, &policy.Static{}, recorder)
+	svc.SetVersionInfo(version)
+	svc.SetTextNormalization(textNormalization)
+	return svc
+}
+
+// gaugesConfig adapts the vault, store and registry to the scrape-time
+// gauges. custom is the set of recognizers the config file added.
+func gaugesConfig(vault core.Vault, anonStore core.Store, engine *analyzer.AnalyzerEngine, custom map[string]bool, backend string) metrics.GaugesConfig {
+	return metrics.GaugesConfig{
+		Vault: func() metrics.Stats {
+			s := vault.Stats()
+			return metrics.Stats{Entries: s.Entries, Bytes: s.Bytes}
+		},
+		Store: func() metrics.Stats {
+			s := anonStore.Stats()
+			return metrics.Stats{Entries: s.Entries, Bytes: s.Bytes}
+		},
+		CustomRecognizers: func() int { return len(engine.Registry.All()) },
+		ConfigRecognizers: func() int { return len(custom) },
+		NEREnabled:        func() bool { return backend != "patterns" && backend != "" },
+		Build: metrics.BuildInfo{
+			Version:   buildSHA(),
+			BuildTags: buildTagsLabel(),
+			Backend:   backend,
+		},
+	}
+}
+
+// teeTelemetry limits the heartbeat to the built-in entity types (others
+// count as CUSTOM) and tees observations through wrapTelemetry.
+func teeTelemetry(local metrics.Recorder, c *telemetry.Collector, builtins []string, custom map[string]bool) metrics.Recorder {
+	c.KnownEntityTypes(builtins)
+	return wrapTelemetry(local, c, custom)
+}
 
 // wrapTelemetry tees observations into the telemetry collector. Custom
-// findings are counted as customTelemetryEntity so the operator's own type
-// names never leave the host; the local recorder keeps the real names.
+// findings are counted as metrics.CustomEntityType so the operator's own
+// type names never leave the host; the local recorder keeps the real names.
 func wrapTelemetry(local metrics.Recorder, c *telemetry.Collector, custom map[string]bool) metrics.Recorder {
-	if len(custom) == 0 {
-		return telemetry.WrapRecorder(local, c)
+	return telemetry.WrapRecorderCustom(local, c, custom)
+}
+
+// supportedEntityTypes lists every entity type the registry declares, sorted and deduplicated.
+func supportedEntityTypes(engine *analyzer.AnalyzerEngine) []string {
+	set := map[string]bool{}
+	for _, r := range engine.Registry.All() {
+		for _, e := range r.SupportedEntities() {
+			if e != "" {
+				set[e] = true
+			}
+		}
 	}
-	if local == nil {
-		local = metrics.NewNoop()
+	out := make([]string, 0, len(set))
+	for e := range set {
+		out = append(out, e)
 	}
-	return &customTelemetryRecorder{
-		local:  local,
-		remote: telemetry.WrapRecorder(metrics.NewNoop(), c),
-		custom: custom,
+	sort.Strings(out)
+	return out
+}
+
+// textNormalizationEnv turns text normalization off when set to off, 0 or false.
+const textNormalizationEnv = "ANONDE_TEXT_NORMALIZATION"
+
+// textNormalizationFromEnv reports whether normalization is on. An
+// unrecognised value is logged and keeps it on; turning it off is logged,
+// since it lets obfuscated identifiers through.
+func textNormalizationFromEnv() bool {
+	on := boolFromEnv(textNormalizationEnv, true)
+	if !on {
+		log.Printf("text normalization DISABLED (%s=%s): identifiers split by zero-width characters "+
+			"or typed in full-width form are not detected", textNormalizationEnv, strings.TrimSpace(os.Getenv(textNormalizationEnv)))
+	}
+	return on
+}
+
+// pdfAnalysisConfig is the PDF endpoint's boot-time analyzer config;
+// per-request options merge on top.
+func pdfAnalysisConfig(textNormalization bool) analyzer.AnalysisConfig {
+	return analyzer.AnalysisConfig{
+		ScoreThreshold:           core.DefaultScoreThreshold,
+		RemoveConflicts:          true,
+		DisableTextNormalization: !textNormalization,
 	}
 }
 
-// customTelemetryRecorder sends observations to local unchanged and to
-// remote with custom entity types collapsed.
-type customTelemetryRecorder struct {
-	local, remote metrics.Recorder
-	custom        map[string]bool
+// compatDepsFor is presidioCompatDeps plus the text normalization setting.
+func compatDepsFor(engine *analyzer.AnalyzerEngine, recorder metrics.Recorder, backend string, textNormalization bool) presidiocompat.Deps {
+	d := presidioCompatDeps(engine, recorder, backend)
+	d.DisableTextNormalization = !textNormalization
+	return d
 }
 
-func (r *customTelemetryRecorder) Request(op string) metrics.RequestSpan {
-	return splitSpan{r.local.Request(op), r.remote.Request(op)}
+// mountPresidioCompat serves the Presidio-compatible surface at
+// /presidio/ and says so in the boot log, next to the other mounts.
+func mountPresidioCompat(httpAPI *api.HTTPServer, d presidiocompat.Deps) {
+	httpAPI.SetPresidioCompat(d)
+	log.Printf("presidio-compatible REST enabled at /presidio/ (stateless: no vault or store writes, no tokens)")
 }
-
-func (r *customTelemetryRecorder) EntityDetected(entityType, recognizer string, score float64) {
-	r.local.EntityDetected(entityType, recognizer, score)
-	if r.custom[recognizer] {
-		entityType, recognizer = customTelemetryEntity, customTelemetryEntity
-	}
-	r.remote.EntityDetected(entityType, recognizer, score)
-}
-
-func (r *customTelemetryRecorder) ConflictResolved(winnerKind, loserKind string) {
-	r.local.ConflictResolved(winnerKind, loserKind)
-	r.remote.ConflictResolved(winnerKind, loserKind)
-}
-
-func (r *customTelemetryRecorder) VaultOp(op string) {
-	r.local.VaultOp(op)
-	r.remote.VaultOp(op)
-}
-
-func (r *customTelemetryRecorder) PolicyDenied(reason string) {
-	r.local.PolicyDenied(reason)
-	r.remote.PolicyDenied(reason)
-}
-
-type splitSpan [2]metrics.RequestSpan
-
-func (s splitSpan) BytesIn(n int) {
-	s[0].BytesIn(n)
-	s[1].BytesIn(n)
-}
-
-func (s splitSpan) BytesOut(n int) {
-	s[0].BytesOut(n)
-	s[1].BytesOut(n)
-}
-
-func (s splitSpan) AnalyzeDuration(backend string, seconds float64) {
-	s[0].AnalyzeDuration(backend, seconds)
-	s[1].AnalyzeDuration(backend, seconds)
-}
-
-func (s splitSpan) Done(status string) {
-	s[0].Done(status)
-	s[1].Done(status)
-}
-
-// presidioCompatDefaultScoreThreshold is the minimum score the
-// Presidio-compatible surface applies when a request sends none. It
-// matches the native API's default (core.Service's defaultScore).
-const presidioCompatDefaultScoreThreshold = 0.3
 
 // presidioCompatDeps wires /presidio/ to the booted engine and recorder.
 // The surface is stateless: it never gets the vault or the store.
@@ -393,11 +389,12 @@ func presidioCompatDeps(engine *analyzer.AnalyzerEngine, recorder metrics.Record
 		Analyzer: engine,
 		// Closure so a registry swapped in later is the one read per request.
 		Recognizers:           func() []analyzer.EntityRecognizer { return engine.Registry.All() },
-		DefaultScoreThreshold: presidioCompatDefaultScoreThreshold,
-		DisableNER:            false,
-		Logger:                slog.Default(),
-		Metrics:               recorder,
-		AnalyzerBackend:       backend,
+		DefaultScoreThreshold: core.DefaultScoreThreshold,
+		// NER stays on when the backend has it, like the native API.
+		DisableNER:      false,
+		Logger:          slog.Default(),
+		Metrics:         recorder,
+		AnalyzerBackend: backend,
 	}
 }
 
@@ -714,6 +711,56 @@ func (l *concurrencyLimiter) wrap(next http.Handler) http.Handler {
 	})
 }
 
+// storeIsBbolt reports whether label, as selectStoreBackend returns it
+// ("bbolt:<path> (…)"), names the bbolt store.
+func storeIsBbolt(label string) bool {
+	return strings.HasPrefix(label, "bbolt:")
+}
+
+// concurrencyBudgetLine is the boot log line on the HTTP layer's memory
+// budget. Without a body cap nothing bounds one request, so no figure is given.
+func concurrencyBudgetLine(maxBytes int64, cap int, bbolt bool) string {
+	const see = `; see docs/DEPLOYMENT.md "HTTP concurrency budget"`
+	if maxBytes <= 0 {
+		return "concurrency budget: NO BODY CAP (MAX_CONTENT_BYTES=0): a single request can use memory " +
+			"without bound; set MAX_CONTENT_BYTES on any internet-facing or memory-constrained deployment" + see
+	}
+	store, scale := "", func(mib int64) int64 { return mib }
+	if bbolt {
+		store = ", ×1.5 for the bbolt store"
+		scale = func(mib int64) int64 { return mib * 3 / 2 }
+	}
+	body := bodyMiB(maxBytes)
+	if cap > 0 {
+		return fmt.Sprintf("concurrency budget: max %d in-flight requests; worst-case in-flight memory "+
+			"≈ %d MiB at a %d MiB body cap (64 MiB + body MiB × (40 + 20 × (cap − 1))%s, "+
+			"before any NER model)"+see,
+			cap, scale(concurrencyPeakMiB(maxBytes, cap)), body, store)
+	}
+	return fmt.Sprintf("concurrency budget: UNLIMITED (ANONDE_MAX_CONCURRENT_REQUESTS not a positive number): "+
+		"set a cap on any internet-facing or memory-constrained deployment "+
+		"(patterns-only ~8×vCPU, NER ~1.5×GLINER_POOL_SIZE); at a %d MiB body cap one request can take "+
+		"about %d MiB and each further concurrent one about %d MiB more%s, before any NER model"+see,
+		body, scale(concurrencyPeakMiB(maxBytes, 1)), scale(20*body), store)
+}
+
+// concurrencyPeakMiB is the worst-case in-flight HTTP memory in MiB:
+// 64 + body MiB × (40 + 20 × (cap − 1)), measured on 0.2.0 images with
+// PII-dense input (deploy/helm/anonde/README.md "Sizing"). bbolt adds about
+// half again; NER model instances come on top.
+func concurrencyPeakMiB(maxBytes int64, cap int) int64 {
+	if cap < 1 {
+		cap = 1
+	}
+	return 64 + bodyMiB(maxBytes)*(40+20*int64(cap-1))
+}
+
+// bodyMiB is maxBytes in MiB, rounded up.
+func bodyMiB(maxBytes int64) int64 {
+	const mib = 1 << 20
+	return (maxBytes + mib - 1) / mib
+}
+
 // concurrencyCapFromEnv parses ANONDE_MAX_CONCURRENT_REQUESTS. Unset /
 // 0 / negative returns 0 ("unlimited", current behaviour); malformed
 // values are logged and treated as unset. Matches the GLINER_POOL_SIZE
@@ -795,9 +842,8 @@ func listenAddr() string {
 //     `gliner-flat`). Unset / 0 / 1 → single recognizer
 //     (current behaviour, no change).
 //
-// Memory cost is the binding constraint: ~500 MB per BASE quint8
-// instance, ~1.4 GB per LARGE FP32 instance. Size pools against your
-// VM's RAM, not your CPU count.
+// Memory binds: about 900 MiB per FP32 BASE instance (docs/DEPLOYMENT.md).
+// Size pools against RAM, not CPU count.
 //
 // ONNX Runtime session tuning (all GLiNER backends):
 //
@@ -1039,8 +1085,7 @@ func glinerLabelSetFromEnv() ([]string, map[string]string) {
 // saturated text this is invisible, but on lower-confidence multilingual
 // legal / clinical corpora it pushes a band of true spans below the
 // 0.40 threshold and leaks PII. Memory-constrained deployments that
-// need to keep the image small (~530 MB instead of ~770 MB) can opt
-// back into INT8 with GLINER_QUANT=int8 and accept the recall cost.
+// need a smaller model can opt into INT8 with GLINER_QUANT=int8.
 // See bench/probes/fp32_vs_int8/REPORT.md.
 func glinerOnnxFileFromEnv(modelName string) string {
 	// Explicit path wins outright.
@@ -1058,11 +1103,7 @@ func glinerOnnxFileFromEnv(modelName string) string {
 	quant := strings.ToLower(strings.TrimSpace(os.Getenv("GLINER_QUANT")))
 	switch quant {
 	case "", "fp32", "float32", "full":
-		// FP32 is the production default: the matrix proved INT8
-		// uniformly depresses recall vs full precision (Σ ALL leak
-		// 20.7% FP32 vs 26.6% INT8 across 30 corpora × 5 languages).
-		// The image grows from ~530 MB to ~770 MB; small price for
-		// 6pp better leak rate.
+		// FP32 default: INT8 leaks ~6pp more PII (bench, 30 corpora).
 		return "onnx/model.onnx"
 	case "int8", "quint8", "quantized":
 		// Opt-in for memory-constrained deployments: the INT8 build

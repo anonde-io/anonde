@@ -51,7 +51,7 @@ func genAssertNoCoverageLoss(t *testing.T, with, without *analyzer.AnalyzerEngin
 	cw, co := genCovered(len(text), fw), genCovered(len(text), fo)
 	for i := range co {
 		if co[i] && !cw[i] {
-			t.Errorf("threshold %.2f: byte %d of %q covered without L9, uncovered with it\n with:    %+v\n without: %+v", cfg.ScoreThreshold, i, text, fw, fo)
+			t.Errorf("threshold %.2f: byte %d of %q covered without UUID/GEO, uncovered with them\n with:    %+v\n without: %+v", cfg.ScoreThreshold, i, text, fw, fo)
 			return
 		}
 	}

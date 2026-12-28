@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/anonde-io/anonde/analyzer"
+	"github.com/anonde-io/anonde/internal/textscan"
 )
 
 // Request deny lists are matched here, not via analyzer.AnalysisConfig.DenyList: that
@@ -16,8 +17,8 @@ import (
 // LESS. This matcher maps hits to exact offsets and MergeDenyListFindings only widens coverage.
 
 const (
-	// MaxDenyListHits caps deny_list matches per request so a one-letter term over a large body
-	// cannot allocate a finding per byte.
+	// MaxDenyListHits caps deny_list findings per request so a one-letter term over a large body
+	// cannot allocate a finding per byte. Overlapping occurrences of a term count once.
 	MaxDenyListHits = 100_000
 	// maxANSIPasses bounds nested ANSI unwrapping (each pass can expose a new sequence,
 	// as in "\x1b[\x1b[1m1m"); deeper nesting is refused.
@@ -28,8 +29,8 @@ const (
 )
 
 var (
-	// ErrDenyListTooManyHits is returned when deny_list matches exceed MaxDenyListHits.
-	ErrDenyListTooManyHits = fmt.Errorf("deny_list matched more than %d times; use longer, more specific terms", MaxDenyListHits)
+	// ErrDenyListTooManyHits is returned when deny_list findings exceed MaxDenyListHits.
+	ErrDenyListTooManyHits = fmt.Errorf("deny_list produced more than %d findings (overlapping matches of a term count once); use longer, more specific terms", MaxDenyListHits)
 	// ErrDenyListNestedEscapes is returned when ANSI escapes nest too deeply to match through.
 	ErrDenyListNestedEscapes = errors.New("deny_list: content nests ANSI escape sequences too deeply to match terms through them")
 )
@@ -73,9 +74,10 @@ func NewDenyListMatcher(deny, allow []string) *DenyListMatcher {
 	return m
 }
 
-// Find returns one DENY_LIST finding (score 1.0, DenyListScanner) per occurrence, with byte
-// offsets into text. Matching is case-insensitive substring, overlaps included, on the text
-// as a terminal shows it: ANSI escapes, nested too, are skipped and a hit spanning one covers it.
+// Find returns DENY_LIST findings (score 1.0, DenyListScanner) with byte offsets into text.
+// Matching is case-insensitive substring on the text as a terminal shows it: ANSI escapes,
+// nested too, are skipped and a hit spanning one covers it. Overlapping occurrences of a term
+// merge into one finding over their union; touching ones stay separate.
 func (d *DenyListMatcher) Find(text string) ([]analyzer.RecognizerResult, error) {
 	if d == nil || text == "" {
 		return nil, nil
@@ -97,27 +99,30 @@ func (d *DenyListMatcher) Find(text string) ([]analyzer.RecognizerResult, error)
 	chain = append(OffsetChain{lm}, chain...)
 
 	var out []analyzer.RecognizerResult
+	emit := func(runStart, runEnd int) error {
+		d.hits++
+		if d.hits > MaxDenyListHits {
+			return ErrDenyListTooManyHits
+		}
+		start, end := chain.Span(runStart, runEnd)
+		out = append(out, analyzer.RecognizerResult{
+			Start:          start,
+			End:            end,
+			Score:          1.0,
+			EntityType:     denyListEntity,
+			RecognizerName: denyListRecognizer,
+		})
+		return nil
+	}
+	var err error
 	for _, needle := range d.needles {
-		for from := 0; from < len(lower); {
-			i := strings.Index(lower[from:], needle)
-			if i < 0 {
-				break
-			}
-			pos := from + i
-			d.hits++
-			if d.hits > MaxDenyListHits {
-				return nil, ErrDenyListTooManyHits
-			}
-			start, end := chain.Span(pos, pos+len(needle))
-			out = append(out, analyzer.RecognizerResult{
-				Start:          start,
-				End:            end,
-				Score:          1.0,
-				EntityType:     denyListEntity,
-				RecognizerName: denyListRecognizer,
-			})
-			// Advance one byte: "aa" in "aaa" occurs at 0 and 1; a UTF-8 needle only matches at a rune start.
-			from = pos + 1
+		// Find overlapping occurrences too: "aa" in "aaa" occurs at 0 and 1.
+		textscan.OverlapRuns(lower, needle, func(start, end int) bool {
+			err = emit(start, end)
+			return err == nil
+		})
+		if err != nil {
+			return nil, err
 		}
 	}
 	return out, nil

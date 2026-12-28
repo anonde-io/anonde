@@ -40,9 +40,11 @@ option go_package = "github.com/anonde-io/anonde/gen/anonde/v1;anondev1";
 // directly on the message. Only the REST gateway URLs differ; the
 // underlying proto messages are identical across surfaces.
 service Service {
-  // CreateAnonymization analyzes content, mints tokens for every
+  // CreateAnonymization analyzes content, mints a token for each
   // detected entity, persists the (token → cleartext) map in the
   // vault, and stores the anonymization keyed by (tenant_id, id).
+  // UUIDs are reported but not tokenized, unless entities names UUID
+  // or a deny_list term lies inside one.
   //
   // REST: POST /v1/anonymizations   (tenant_id + optional id in body)
   rpc CreateAnonymization(CreateAnonymizationRequest) returns (CreateAnonymizationResponse) {
@@ -245,11 +247,12 @@ message AnalyzerOptions {
   // deny_list, so a term in both is NOT redacted. At most 256 entries of at most 256 bytes each; over either limit is
   // InvalidArgument (HTTP 400).
   repeated string allow_list = 6;
-  // deny_list forces a finding for every occurrence of each value, even where no recognizer fires.
-  // Matching is case-insensitive substring ("ann" hits "Hannover") and sees through ANSI escapes;
-  // blank and duplicate entries are ignored. Matches report as DENY_LIST, score 1.0, recognizer
-  // DenyListScanner; inside another finding that one stays, partial overlaps merge into one span.
-  // Same limits as allow_list, plus at most 100000 matches per request (InvalidArgument, HTTP 400).
+  // deny_list forces a finding for every occurrence of each value, even where no recognizer fires:
+  // case-insensitive substring ("ann" hits "Hannover"), through ANSI escapes; blank and duplicate
+  // entries are ignored. Matches report as DENY_LIST, score 1.0, recognizer DenyListScanner; inside
+  // another finding that one stays, partial overlaps merge into one span. Same limits as allow_list,
+  // plus at most 100000 findings (overlapping matches of one term count once, touching ones apart),
+  // else InvalidArgument (HTTP 400). Logs/ndjson match within a line, JSON within one string value.
   repeated string deny_list = 7;
 }
 
@@ -453,7 +456,9 @@ message AnonymizePDFRequest {
 
   // allow_list / deny_list: same semantics and limits as AnalyzerOptions, applied to the text the
   // PDF pipeline extracts (OCR words in visual mode). Over REST pass them as repeated query
-  // parameters: ?allow_list=ACME%20GmbH&allow_list=... They add to any server-side default list.
+  // parameters: ?allow_list=ACME%20GmbH&allow_list=... Query strings are often logged, so for
+  // sensitive terms use Connect or gRPC, where lists travel in the body. They add to any
+  // server-side default list.
   repeated string allow_list = 14;
   repeated string deny_list = 15;
 }

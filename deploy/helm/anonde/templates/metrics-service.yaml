@@ -1,0 +1,23 @@
+{{- if eq (include "anonde.metricsEnabled" .) "true" }}
+# Separate Service so /metrics is never reachable through the API Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ printf "%s-metrics" (include "anonde.fullname" .) | trunc 63 | trimSuffix "-" }}
+  labels:
+    {{- include "anonde.labels" . | nindent 4 }}
+    app.kubernetes.io/component: metrics
+  {{- with .Values.metrics.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: metrics
+      port: {{ int .Values.metrics.port }}
+      targetPort: metrics
+      protocol: TCP
+  selector:
+    {{- include "anonde.selectorLabels" . | nindent 4 }}
+{{- end }}

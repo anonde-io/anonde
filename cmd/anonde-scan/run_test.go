@@ -104,8 +104,9 @@ func TestExitCodes(t *testing.T) {
 
 // TestValuesMaskedByDefault: no format prints a matched value without --show-values.
 func TestValuesMaskedByDefault(t *testing.T) {
-	dir := t.TempDir()
-	f := filepath.Join(dir, "a.txt")
+	// Relative path: a TempDir suffix can itself contain "4111".
+	t.Chdir(t.TempDir())
+	f := "a.txt"
 	writeFile(t, f, "mail "+email1+"\ncard "+card+"\n")
 	for _, format := range validFormats {
 		t.Run(format, func(t *testing.T) {

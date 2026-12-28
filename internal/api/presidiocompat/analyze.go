@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -240,33 +240,40 @@ func (s *server) buildPlan(req *analyzeRequest) (*analyzePlan, *apiError) {
 // caller-chosen name such as "GLiNERRecognizer" must never reach
 // analyzer.RemoveConflicts, where it would claim the NER preference.
 func adHocRecognizerName(i int) string {
-	return fmt.Sprintf("presidiocompat.adhoc.%d", i)
+	return fmt.Sprintf("%s%d", adHocRecognizerPrefix, i)
 }
+
+const adHocRecognizerPrefix = "presidiocompat.adhoc."
 
 // analyzeText runs the engine and the ad-hoc recognizers on one text and
 // returns Presidio-shaped results in code-point offsets.
 //
 // The entity filter and a regex allow list can only run after the engine, and
 // a finding they drop may have won a conflict, so the engine is asked again
-// for its unresolved findings.
+// for its unresolved findings. Metrics: engine calls record no findings
+// (engineView); each returned finding and conflict is recorded once.
 func (s *server) analyzeText(ctx context.Context, text string, p *analyzePlan, span metrics.RequestSpan, budget *matchBudget, found *int) ([]resultJSON, error) {
 	cfg := analyzer.AnalysisConfig{
-		Language:        p.language,
-		Entities:        p.engineEntities,
-		ScoreThreshold:  p.threshold,
-		RemoveConflicts: true,
-		DisableNER:      s.deps.DisableNER,
-		AllowList:       p.allow.engineTerms(),
+		Language:                 p.language,
+		Entities:                 p.engineEntities,
+		ScoreThreshold:           p.threshold,
+		RemoveConflicts:          true,
+		DisableNER:               s.deps.DisableNER,
+		AllowList:                p.allow.engineTerms(),
+		DisableTextNormalization: s.deps.DisableTextNormalization,
 	}
-	findings, dropped, err := s.engineFindings(ctx, text, cfg, p, span, budget, nil)
+	conflicts := &conflictLog{}
+	findings, dropped, err := s.engineFindings(ctx, s.engineView(conflicts), text, cfg, p, span, budget, nil)
 	if err != nil {
 		return nil, err
 	}
 	if dropped {
 		cfg.RemoveConflicts = false
-		if findings, _, err = s.engineFindings(ctx, text, cfg, p, span, budget, findings); err != nil {
+		if findings, _, err = s.engineFindings(ctx, s.engineView(metrics.NewNoop()), text, cfg, p, span, budget, findings); err != nil {
 			return nil, err
 		}
+	} else {
+		conflicts.replay(s.deps.Metrics)
 	}
 	s.applyRequestContext(text, findings, p)
 
@@ -308,6 +315,7 @@ func (s *server) analyzeText(ctx context.Context, text string, p *analyzePlan, s
 	if err != nil {
 		return nil, err
 	}
+	s.recordFindings(merged)
 
 	spans := make([][2]int, len(merged))
 	for i, f := range merged {
@@ -340,9 +348,9 @@ func (s *server) analyzeText(ctx context.Context, text string, p *analyzePlan, s
 // engineFindings runs the engine and appends the findings that pass the
 // entity filter and regex allow list, skipping duplicates of have. dropped
 // reports whether a filter removed one.
-func (s *server) engineFindings(ctx context.Context, text string, cfg analyzer.AnalysisConfig, p *analyzePlan, span metrics.RequestSpan, budget *matchBudget, have []finding) (out []finding, dropped bool, err error) {
+func (s *server) engineFindings(ctx context.Context, a Analyzer, text string, cfg analyzer.AnalysisConfig, p *analyzePlan, span metrics.RequestSpan, budget *matchBudget, have []finding) (out []finding, dropped bool, err error) {
 	start := time.Now()
-	results, err := s.deps.Analyzer.Analyze(ctx, text, cfg)
+	results, err := a.Analyze(ctx, text, cfg)
 	elapsed := time.Since(start)
 	span.AnalyzeDuration(s.deps.AnalyzerBackend, elapsed.Seconds())
 	budget.exclude(elapsed)
@@ -382,14 +390,73 @@ func (s *server) engineFindings(ctx context.Context, text string, cfg analyzer.A
 	return out, dropped, nil
 }
 
-// mergeFindings resolves overlaps with anonde's conflict rules, then gives
-// back each stretch an input covered that no survivor covers, since
-// RemoveConflicts drops a partly overlapping loser whole and would leave its
-// remainder in the clear. A stretch goes to the strongest loser covering it
-// (score, then length, then leftmost), trimmed of edge white space.
+// adHocMetricsRecognizer is the recorder label for ad-hoc findings (with
+// metrics.CustomEntityType): request-chosen names would grow /metrics without
+// bound and leak caller text into telemetry.
+const adHocMetricsRecognizer = "PresidioAdHocRecognizer"
+
+// engineView returns the engine for one analyzeText call: for an
+// *analyzer.AnalyzerEngine, a fresh engine over the same registry that
+// records on rec, since the engine would otherwise record every finding of
+// each of a request's calls. Any other Analyzer is used as is.
+func (s *server) engineView(rec metrics.Recorder) Analyzer {
+	e, ok := s.deps.Analyzer.(*analyzer.AnalyzerEngine)
+	if !ok || e == nil {
+		return s.deps.Analyzer
+	}
+	v := analyzer.NewAnalyzerEngine(e.Registry)
+	v.SetMetrics(rec)
+	return v
+}
+
+// recordFindings records each returned finding once, as the native API does;
+// ad-hoc ones as metrics.CustomEntityType.
+func (s *server) recordFindings(fs []finding) {
+	for _, f := range fs {
+		if f.adHoc != nil || strings.HasPrefix(f.res.RecognizerName, adHocRecognizerPrefix) {
+			s.deps.Metrics.EntityDetected(metrics.CustomEntityType, adHocMetricsRecognizer, f.res.Score)
+			continue
+		}
+		s.deps.Metrics.EntityDetected(f.res.EntityType, f.res.RecognizerName, f.res.Score)
+	}
+}
+
+// conflictLog is the first engine call's Recorder: it keeps conflict
+// observations until analyzeText knows whether that resolution stands, and
+// drops the rest.
+type conflictLog struct {
+	mu    sync.Mutex
+	pairs [][2]string
+}
+
+func (c *conflictLog) Request(op string) metrics.RequestSpan {
+	return metrics.NewNoop().Request(op)
+}
+func (c *conflictLog) EntityDetected(string, string, float64) {}
+func (c *conflictLog) VaultOp(string)                         {}
+func (c *conflictLog) PolicyDenied(string)                    {}
+func (c *conflictLog) ConflictResolved(winnerKind, loserKind string) {
+	c.mu.Lock()
+	c.pairs = append(c.pairs, [2]string{winnerKind, loserKind})
+	c.mu.Unlock()
+}
+
+func (c *conflictLog) replay(rec metrics.Recorder) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, p := range c.pairs {
+		rec.ConflictResolved(p[0], p[1])
+	}
+}
+
+// mergeFindings resolves overlaps with the engine's conflict resolution, but
+// each stretch of a loser that no survivor covers comes back as a finding of
+// that loser (the engine's pick when several cover it), so a partly
+// overlapping loser is not left in the clear. White-space-only stretches are
+// dropped and edge white space holding a line break is trimmed.
 //
-// Invariant: output coverage is a superset of input coverage (edge white
-// space aside). O(n log n); checks the request's budget.
+// Invariant: output coverage is a superset of input coverage, except white
+// space in leftover stretches. O(n log n); checks the request's budget.
 func mergeFindings(text string, in []finding, b *matchBudget, cb func(winner, loser analyzer.RecognizerResult)) ([]finding, error) {
 	if len(in) == 0 {
 		return nil, nil
@@ -398,53 +465,31 @@ func mergeFindings(text string, in []finding, b *matchBudget, cb func(winner, lo
 	for i, f := range in {
 		results[i] = f.res
 	}
-	kept := analyzer.RemoveConflictsWithCallback(results, cb)
+	resolved := analyzer.RemoveConflictsWithCallback(results, cb)
 	if err := b.spend(len(in)); err != nil {
 		return nil, err
 	}
 
-	// Match survivors to their findings by identity (equal results are
-	// interchangeable).
+	// Outputs equal to an input are that input; the rest are leftover stretches.
 	byKey := make(map[analyzer.RecognizerResult][]int, len(in))
 	for i, f := range in {
 		byKey[f.res] = append(byKey[f.res], i)
 	}
-	used := make([]bool, len(in))
-	out := make([]finding, 0, len(kept))
-	covered := make([][2]int, 0, len(kept))
-	for _, r := range kept {
-		idx := byKey[r]
-		if len(idx) == 0 {
-			continue // not reachable: RemoveConflicts returns its inputs
+	out := make([]finding, 0, len(resolved))
+	var pieces []analyzer.RecognizerResult
+	for _, r := range resolved {
+		if idx := byKey[r]; len(idx) > 0 {
+			byKey[r] = idx[1:]
+			out = append(out, in[idx[0]])
+			continue
 		}
-		used[idx[0]] = true
-		byKey[r] = idx[1:]
-		out = append(out, in[idx[0]])
-		covered = append(covered, [2]int{r.Start, r.End})
+		if onlySpace(text, r.Start, r.End) {
+			continue
+		}
+		r.Start, r.End = trimLineBreakEdges(text, r.Start, r.End)
+		pieces = append(pieces, r)
 	}
-	covered = unionSpans(covered)
-
-	var losers []int
-	for i := range in {
-		if !used[i] {
-			losers = append(losers, i)
-		}
-	}
-	sort.SliceStable(losers, func(a, b int) bool {
-		ra, rb := in[losers[a]].res, in[losers[b]].res
-		if ra.Score != rb.Score {
-			return ra.Score > rb.Score
-		}
-		if la, lb := ra.End-ra.Start, rb.End-rb.Start; la != lb {
-			return la > lb
-		}
-		return ra.Start < rb.Start
-	})
-	pieces, err := backfill(text, in, losers, covered, b)
-	if err != nil {
-		return nil, err
-	}
-	out = append(out, pieces...)
+	out = append(out, leftoverSources(in, pieces)...)
 	sort.SliceStable(out, func(a, b int) bool {
 		if out[a].res.Start != out[b].res.Start {
 			return out[a].res.Start < out[b].res.Start
@@ -454,122 +499,143 @@ func mergeFindings(text string, in []finding, b *matchBudget, cb func(winner, lo
 	return out, nil
 }
 
-// backfill sweeps the text once: a stretch no survivor covers goes to the
-// strongest loser over it, and consecutive stretches of one loser join.
-func backfill(text string, in []finding, losers []int, covered [][2]int, b *matchBudget) ([]finding, error) {
-	if len(losers) == 0 {
-		return nil, nil
+// leftoverSources returns a finding per leftover stretch, copied from the
+// input it came from: among same type, score and recognizer inputs
+// containing it, the longest then leftmost (the engine's order). Pieces of
+// one kind never overlap, so one sweep per kind with a heap of open inputs
+// finds them all: O(n log n).
+func leftoverSources(in []finding, pieces []analyzer.RecognizerResult) []finding {
+	if len(pieces) == 0 {
+		return nil
 	}
-	points := make([]int, 0, 2*len(losers)+2*len(covered))
-	for _, li := range losers {
-		points = append(points, in[li].res.Start, in[li].res.End)
+	type kind struct {
+		entity, recognizer string
+		score              float64
 	}
-	for _, c := range covered {
-		points = append(points, c[0], c[1])
+	kindOf := func(r analyzer.RecognizerResult) kind { return kind{r.EntityType, r.RecognizerName, r.Score} }
+	inputs := make(map[kind][]int)
+	for i, f := range in {
+		inputs[kindOf(f.res)] = append(inputs[kindOf(f.res)], i)
 	}
-	sort.Ints(points)
-	points = slices.Compact(points)
-	byStart := make([]int, len(losers)) // ranks, by loser start
-	for i := range byStart {
-		byStart[i] = i
-	}
-	sort.Slice(byStart, func(a, c int) bool { return in[losers[byStart[a]]].res.Start < in[losers[byStart[c]]].res.Start })
-
-	var out []finding
-	active := &rankHeap{}
-	next, ci := 0, 0
-	run, runStart, runEnd := -1, 0, 0
-	flush := func() {
-		if run < 0 {
-			return
+	byKind := make(map[kind][]analyzer.RecognizerResult)
+	var order []kind
+	for _, p := range pieces {
+		k := kindOf(p)
+		if _, ok := byKind[k]; !ok {
+			order = append(order, k)
 		}
-		piece := trimSpaceSpan(text, [2]int{runStart, runEnd})
-		if piece[1] > piece[0] {
-			g := in[losers[run]]
-			g.res.Start, g.res.End = piece[0], piece[1]
+		byKind[k] = append(byKind[k], p)
+	}
+
+	out := make([]finding, 0, len(pieces))
+	for _, k := range order {
+		ps, idx := byKind[k], inputs[k]
+		sort.Slice(ps, func(a, b int) bool { return ps[a].Start < ps[b].Start })
+		sort.Slice(idx, func(a, b int) bool { return in[idx[a]].res.Start < in[idx[b]].res.Start })
+		open := &sourceHeap{in: in}
+		next := 0
+		for _, p := range ps {
+			for next < len(idx) && in[idx[next]].res.Start <= p.Start {
+				heap.Push(open, idx[next])
+				next++
+			}
+			// An input ending before this piece cannot contain a later one: pieces of a
+			// kind do not overlap.
+			for open.Len() > 0 && in[open.idx[0]].res.End < p.End {
+				heap.Pop(open)
+			}
+			var g finding
+			if open.Len() > 0 {
+				g = in[open.idx[0]]
+			} else {
+				// Not reachable: every stretch lies inside its loser; keep coverage anyway.
+				g = finding{display: p.RecognizerName, originalScore: p.Score}
+			}
+			g.res = p
 			g.backfill = true
 			out = append(out, g)
 		}
-		run = -1
-	}
-	for k := 0; k+1 < len(points); k++ {
-		if k%4096 == 4095 {
-			if err := b.spend(4096); err != nil {
-				return nil, err
-			}
-		}
-		lo, hi := points[k], points[k+1]
-		for next < len(byStart) && in[losers[byStart[next]]].res.Start <= lo {
-			heap.Push(active, byStart[next])
-			next++
-		}
-		for active.Len() > 0 && in[losers[(*active)[0]]].res.End <= lo {
-			heap.Pop(active)
-		}
-		for ci < len(covered) && covered[ci][1] <= lo {
-			ci++
-		}
-		owner := -1
-		if active.Len() > 0 && !(ci < len(covered) && covered[ci][0] <= lo) {
-			owner = (*active)[0]
-		}
-		if owner == run && runEnd == lo {
-			runEnd = hi
-			continue
-		}
-		flush()
-		if owner >= 0 {
-			run, runStart, runEnd = owner, lo, hi
-		}
-	}
-	flush()
-	return out, nil
-}
-
-type rankHeap []int
-
-func (h rankHeap) Len() int           { return len(h) }
-func (h rankHeap) Less(i, j int) bool { return h[i] < h[j] }
-func (h rankHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
-func (h *rankHeap) Push(x any)        { *h = append(*h, x.(int)) }
-func (h *rankHeap) Pop() any {
-	old := *h
-	x := old[len(old)-1]
-	*h = old[:len(old)-1]
-	return x
-}
-
-func unionSpans(spans [][2]int) [][2]int {
-	sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
-	out := spans[:0]
-	for _, s := range spans {
-		if n := len(out); n > 0 && s[0] <= out[n-1][1] {
-			if s[1] > out[n-1][1] {
-				out[n-1][1] = s[1]
-			}
-			continue
-		}
-		out = append(out, s)
 	}
 	return out
 }
 
-func trimSpaceSpan(text string, s [2]int) [2]int {
-	for s[0] < s[1] {
-		r, size := utf8.DecodeRuneInString(text[s[0]:s[1]])
+// sourceHeap holds indexes into in, longest span first, then leftmost.
+type sourceHeap struct {
+	in  []finding
+	idx []int
+}
+
+func (h *sourceHeap) Len() int { return len(h.idx) }
+func (h *sourceHeap) Less(i, j int) bool {
+	a, b := h.in[h.idx[i]].res, h.in[h.idx[j]].res
+	if la, lb := a.End-a.Start, b.End-b.Start; la != lb {
+		return la > lb
+	}
+	if a.Start != b.Start {
+		return a.Start < b.Start
+	}
+	return a.End < b.End
+}
+func (h *sourceHeap) Swap(i, j int) { h.idx[i], h.idx[j] = h.idx[j], h.idx[i] }
+func (h *sourceHeap) Push(x any)    { h.idx = append(h.idx, x.(int)) }
+func (h *sourceHeap) Pop() any {
+	x := h.idx[len(h.idx)-1]
+	h.idx = h.idx[:len(h.idx)-1]
+	return x
+}
+
+// trimLineBreakEdges narrows [start, end) past an edge run of white space
+// that holds a line break, as the engine's resolver does: the line break is
+// layout and would be lost when the piece is replaced. Other edge white
+// space stays. The span must not be white space only.
+func trimLineBreakEdges(text string, start, end int) (int, int) {
+	if start < 0 || end > len(text) || start >= end {
+		return start, end
+	}
+	i, brk := start, false
+	for i < end {
+		r, n := utf8.DecodeRuneInString(text[i:end])
 		if !unicode.IsSpace(r) {
 			break
 		}
-		s[0] += size
+		brk = brk || isLineBreak(r)
+		i += n
 	}
-	for s[0] < s[1] {
-		r, size := utf8.DecodeLastRuneInString(text[s[0]:s[1]])
+	if brk {
+		start = i
+	}
+	j, brk := end, false
+	for j > start {
+		r, n := utf8.DecodeLastRuneInString(text[start:j])
 		if !unicode.IsSpace(r) {
 			break
 		}
-		s[1] -= size
+		brk = brk || isLineBreak(r)
+		j -= n
 	}
-	return s
+	if brk {
+		end = j
+	}
+	return start, end
+}
+
+// isLineBreak reports whether r ends a line (LF, CR, VT, FF, NEL, Unicode
+// separators).
+func isLineBreak(r rune) bool {
+	switch r {
+	case '\n', '\r', '\v', '\f', 0x85, 0x2028, 0x2029:
+		return true
+	}
+	return false
+}
+
+// onlySpace reports whether text[start:end] is all white space; a span
+// outside text is not.
+func onlySpace(text string, start, end int) bool {
+	if start < 0 || end > len(text) || start > end {
+		return false
+	}
+	return strings.TrimFunc(text[start:end], unicode.IsSpace) == ""
 }
 
 // conflictKind labels a finding for anonde_conflicts_resolved_total: "ner"

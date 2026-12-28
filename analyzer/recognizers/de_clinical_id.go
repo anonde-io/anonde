@@ -101,6 +101,17 @@ var (
 			`([A-Z]{0,4}-?\d[\dA-Z-]{1,14})\b`,
 	)
 
+	// Labels of German insurance numbers (LANR, KVNR, BSNR, RVNR, Arztnummer,
+	// Betriebsstättennummer). The checksum recognizers score a valid number
+	// higher under its own type, so this only matters for one that fails its
+	// checksum: it is still redacted, as a generic ID. Group 1 is the value:
+	// grouped RVNR (VKVV § 2) or the deClinicalIDKeywordRE shape.
+	deClinicalIDNumberLabelRE = regexp.MustCompile(
+		`\b(?i:LANR|KVNR|BSNR|RVNR|Arzt[-\s]?(?:nummer|Nr)|Betriebsst(?:ä|ae)tten[-\s]?(?:nummer|Nr))` +
+			`[\s.:;,=#"'()\[\]\-–]*` +
+			`(\d{2} \d{6} ?[A-Z] ?\d{3}|\d{8} [A-Z] ?\d{3}|\d{8}[A-Z] \d{3}|[A-Z]{0,4}-?\d[\dA-Z-]{1,14})\b`,
+	)
+
 	// German court-case number shape (Aktenzeichen). Examples:
 	//   "10 Ls 296/22"   "25 VIII 24/22"   "4 VII 532/21"
 	// The Roman-numeral chamber notation is distinctive enough that the
@@ -175,6 +186,14 @@ var (
 	// group of a spaced number (a phone or account number), which other
 	// recognizers cover whole. A following date is not such a group.
 	deNextDigitGroupRE = regexp.MustCompile(`^[ \t]+\d+(?:\s|$)`)
+
+	// deClinicalIDNextGroupRE: a digit group right after a value, across
+	// blanks and at most one ")", "]" or "/".
+	deClinicalIDNextGroupRE = regexp.MustCompile(`^[)\]/]?[ \t]*\d`)
+
+	// deClinicalIDFullShapeRE: the full shape of a labelled number (LANR/BSNR,
+	// KVNR, RVNR), so a following digit group is not part of it.
+	deClinicalIDFullShapeRE = regexp.MustCompile(`^(?:\d{9}|[A-Z]\d{9}|\d{2} ?\d{6} ?[A-Z] ?\d{3})$`)
 )
 
 // DEClinicalIDRecognizer is the concrete recognizer type.
@@ -207,6 +226,35 @@ func (r *DEClinicalIDRecognizer) Analyze(_ context.Context, text string, _ []str
 	// 1. Keyword-anchored. Submatch group 1 = value.
 	for _, m := range deClinicalIDKeywordRE.FindAllStringSubmatchIndex(text, -1) {
 		if len(m) < 4 || m[2] < 0 {
+			continue
+		}
+		out = append(out, analyzer.RecognizerResult{
+			Start:          m[2],
+			End:            m[3],
+			Score:          0.85,
+			EntityType:     "ID",
+			RecognizerName: r.Name(),
+		})
+	}
+
+	// 1b. Insurance number labels. Skip a value under 7 digits ("LANR
+	// (9-stellig)"), a non-full-shape value followed by another digit group
+	// (the head of a phone number: "BSNR (030) 1234567"), and a value inside
+	// a URL (URLRecognizer covers it whole).
+	var labelURLs deIDsURLIndex
+	labelURLsDone := false
+	for _, m := range deClinicalIDNumberLabelRE.FindAllStringSubmatchIndex(text, -1) {
+		v := text[m[2]:m[3]]
+		if deClinicalIDDigits(v) < 7 {
+			continue
+		}
+		if deClinicalIDNextGroupRE.MatchString(text[m[3]:]) && !deClinicalIDFullShapeRE.MatchString(v) {
+			continue
+		}
+		if !labelURLsDone {
+			labelURLs, labelURLsDone = deIDsURLs(text), true
+		}
+		if labelURLs.contains(m[2]) {
 			continue
 		}
 		out = append(out, analyzer.RecognizerResult{
@@ -430,4 +478,15 @@ func dedupeOverlappingIDs(in []analyzer.RecognizerResult) []analyzer.RecognizerR
 		out = append(out, r)
 	}
 	return out
+}
+
+// deClinicalIDDigits counts the ASCII digits in s.
+func deClinicalIDDigits(s string) int {
+	n := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] >= '0' && s[i] <= '9' {
+			n++
+		}
+	}
+	return n
 }

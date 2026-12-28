@@ -38,7 +38,8 @@ func TestDenyListMatcher_ExactOffsets(t *testing.T) {
 		{"invalid byte before term", "\xff STARFLEET", []string{"starfleet"}, []string{"STARFLEET"}},
 		{"ansi inside term", "x STAR\x1b[1mFLEET y", []string{"starfleet"}, []string{"STAR\x1b[1mFLEET"}},
 		{"nested ansi inside term", "STRAẞE STAR\x1b[\x1b[1m1mFLEET", []string{"starfleet"}, []string{"STAR\x1b[\x1b[1m1mFLEET"}},
-		{"overlapping occurrences", "aaa", []string{"aa"}, []string{"aa", "aa"}},
+		{"overlapping occurrences are one hit", "aaa", []string{"aa"}, []string{"aaa"}},
+		{"touching occurrences stay separate", "abab", []string{"ab"}, []string{"ab", "ab"}},
 		{"duplicates and blanks", "ab ab", []string{" AB", "ab", "", "  "}, []string{"ab", "ab"}},
 		{"substring match", "Hannover", []string{"ann"}, []string{"ann"}},
 	}

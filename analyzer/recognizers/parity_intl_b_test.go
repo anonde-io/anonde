@@ -221,7 +221,7 @@ func TestParityIntlB_EngineNegatives(t *testing.T) {
 		for _, text := range intlbFPTexts {
 			for _, f := range intlbAnalyze(t, eng, lang, text) {
 				if intlbLaneEntities[f.EntityType] || f.RecognizerName == "ZAPhoneRecognizer" {
-					t.Errorf("%s %q: lane finding %s %q (%s)", lang, text, f.EntityType, text[f.Start:f.End], f.RecognizerName)
+					t.Errorf("%s %q: ParityIntlB finding %s %q (%s)", lang, text, f.EntityType, text[f.Start:f.End], f.RecognizerName)
 				}
 			}
 		}

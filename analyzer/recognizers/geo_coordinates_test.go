@@ -11,7 +11,8 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// Coordinates are arbitrary points chosen for their shape.
+// Coordinates in these tests are arbitrary points chosen for their shape
+// (precision, sign, notation); none is tied to a person.
 
 func genTestGeoSpans(t *testing.T, text string) []string {
 	t.Helper()
@@ -195,7 +196,8 @@ func TestGeo_KeyedPairs(t *testing.T) {
 	})
 }
 
-// TestGeo_MultibyteOffsets checks spans land on UTF-8 boundaries.
+// TestGeo_MultibyteOffsets checks that spans land on the coordinates and on
+// UTF-8 boundaries when the text and the notation contain multibyte runes.
 func TestGeo_MultibyteOffsets(t *testing.T) {
 	const want = "52°31′12″N 13°24′18″"
 	text := "Übergabe in Köln → " + want + "E ✓"
@@ -226,8 +228,11 @@ func TestGeo_NoContextBoost(t *testing.T) {
 	}
 }
 
-// TestGeo_KeyedPairsLinear: 4x the keys must take well under 16x as long
-// (best of three runs per size).
+// TestGeo_KeyedPairsLinear: pairing keyed values must stay linear in the
+// number of keys, or a large JSON body full of lat/lon keys stalls a request.
+// Four times the keys must take well under sixteen times as long (the
+// quadratic ratio). Best of three runs per size, so a scheduler hiccup or the
+// race detector's constant slowdown does not decide the outcome.
 func TestGeo_KeyedPairsLinear(t *testing.T) {
 	input := func(n int) string {
 		var b strings.Builder
@@ -245,7 +250,8 @@ func TestGeo_KeyedPairsLinear(t *testing.T) {
 			start := time.Now()
 			got := genGeoKeyed(text)
 			d := time.Since(start)
-			// Only the keys at the lat/lon seam are within the pairing window.
+			// Only the keys at the seam (the last lats, the first lons) are
+			// within the pairing window of each other.
 			if len(got) == 0 || len(got) > 40 {
 				t.Fatalf("%d paired values", len(got))
 			}
@@ -263,8 +269,8 @@ func TestGeo_KeyedPairsLinear(t *testing.T) {
 
 // TestGeo_LosesToNERSpans replays how GLiNER labels coordinates: often each
 // number of the pair as its own LOCATION, or the pair with a bracket in
-// front. The pair must never beat one of those spans and leave the other
-// number in clear text.
+// front. The pair must never beat one of those spans, and keeps only the
+// bytes no GLiNER span covers.
 func TestGeo_LosesToNERSpans(t *testing.T) {
 	const text = "Standort: [48.7731, 9.1829] laut Protokoll"
 	ps := strings.Index(text, "48.7731")
@@ -274,10 +280,15 @@ func TestGeo_LosesToNERSpans(t *testing.T) {
 	bracket := analyzer.RecognizerResult{Start: ps - 1, End: pair.End, Score: 0.41, EntityType: "LOCATION", RecognizerName: "GLiNERRecognizer"}
 	// An ORGANIZATION span through GLiNER's 0.30 per-class floor.
 	org := analyzer.RecognizerResult{Start: 0, End: ps + 7, Score: 0.31, EntityType: "ORGANIZATION", RecognizerName: "GLiNERRecognizer"}
-	for _, ner := range [][]analyzer.RecognizerResult{{lat, lon}, {bracket}, {org}} {
-		got := analyzer.RemoveConflicts(append([]analyzer.RecognizerResult{pair}, ner...))
-		if !reflect.DeepEqual(got, ner) {
-			t.Errorf("NER %+v: kept %+v", ner, got)
+	rest := func(s, e int) analyzer.RecognizerResult { p := pair; p.Start, p.End = s, e; return p }
+	for _, c := range []struct{ ner, want []analyzer.RecognizerResult }{
+		{[]analyzer.RecognizerResult{lat, lon}, []analyzer.RecognizerResult{lat, rest(lat.End, lon.Start), lon}},
+		{[]analyzer.RecognizerResult{bracket}, []analyzer.RecognizerResult{bracket}},
+		{[]analyzer.RecognizerResult{org}, []analyzer.RecognizerResult{org, rest(org.End, pair.End)}},
+	} {
+		got := analyzer.RemoveConflicts(append([]analyzer.RecognizerResult{pair}, c.ner...))
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("NER %+v: kept %+v, want %+v", c.ner, got, c.want)
 		}
 	}
 }

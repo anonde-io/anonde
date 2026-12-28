@@ -287,11 +287,12 @@ type AnalyzerOptions struct {
 	// deny_list, so a term in both is NOT redacted. At most 256 entries of at most 256 bytes each; over either limit is
 	// InvalidArgument (HTTP 400).
 	AllowList []string `protobuf:"bytes,6,rep,name=allow_list,json=allowList,proto3" json:"allow_list,omitempty"`
-	// deny_list forces a finding for every occurrence of each value, even where no recognizer fires.
-	// Matching is case-insensitive substring ("ann" hits "Hannover") and sees through ANSI escapes;
-	// blank and duplicate entries are ignored. Matches report as DENY_LIST, score 1.0, recognizer
-	// DenyListScanner; inside another finding that one stays, partial overlaps merge into one span.
-	// Same limits as allow_list, plus at most 100000 matches per request (InvalidArgument, HTTP 400).
+	// deny_list forces a finding for every occurrence of each value, even where no recognizer fires:
+	// case-insensitive substring ("ann" hits "Hannover"), through ANSI escapes; blank and duplicate
+	// entries are ignored. Matches report as DENY_LIST, score 1.0, recognizer DenyListScanner; inside
+	// another finding that one stays, partial overlaps merge into one span. Same limits as allow_list,
+	// plus at most 100000 findings (overlapping matches of one term count once, touching ones apart),
+	// else InvalidArgument (HTTP 400). Logs/ndjson match within a line, JSON within one string value.
 	DenyList []string `protobuf:"bytes,7,rep,name=deny_list,json=denyList,proto3" json:"deny_list,omitempty"`
 }
 
@@ -1712,7 +1713,9 @@ type AnonymizePDFRequest struct {
 	DisableVisualHeuristic bool `protobuf:"varint,13,opt,name=disable_visual_heuristic,json=disableVisualHeuristic,proto3" json:"disable_visual_heuristic,omitempty"`
 	// allow_list / deny_list: same semantics and limits as AnalyzerOptions, applied to the text the
 	// PDF pipeline extracts (OCR words in visual mode). Over REST pass them as repeated query
-	// parameters: ?allow_list=ACME%20GmbH&allow_list=... They add to any server-side default list.
+	// parameters: ?allow_list=ACME%20GmbH&allow_list=... Query strings are often logged, so for
+	// sensitive terms use Connect or gRPC, where lists travel in the body. They add to any
+	// server-side default list.
 	AllowList []string `protobuf:"bytes,14,rep,name=allow_list,json=allowList,proto3" json:"allow_list,omitempty"`
 	DenyList  []string `protobuf:"bytes,15,rep,name=deny_list,json=denyList,proto3" json:"deny_list,omitempty"`
 }

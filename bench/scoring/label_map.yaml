@@ -296,6 +296,8 @@ anonde:
   KR_RRN: ID
   MEDICAL_LICENSE: ID
   DE_STEUER_ID: ID
+  SECRET: SECRET
+  DENY_LIST: ~
   # Presidio country recognizers (recognizers.Parity*). The canonical vocabulary has no vehicle class, so plates map to ID.
   DE_ID_CARD: ID
   DE_PASSPORT: ID
@@ -308,10 +310,46 @@ anonde:
   DE_KFZ: ID
   DE_HANDELSREGISTER: ID
   DE_FUEHRERSCHEIN: ID
-  SECRET: SECRET
-  DENY_LIST: ~
+  UK_PASSPORT: ID
+  UK_DRIVING_LICENCE: ID
+  UK_VEHICLE_REGISTRATION: ID
+  ABA_ROUTING_NUMBER: ID
+  US_HEALTH_INSURANCE_MEMBER_ID: ID
+  US_PRIOR_AUTHORIZATION_NUMBER: ID
+  US_CLAIM_NUMBER: ID
+  US_PRESCRIPTION_NUMBER: ID
+  US_REFERRAL_NUMBER: ID
+  US_PROVIDER_TAX_ID: ID
+  CA_SIN: ID
+  SE_PERSONNUMMER: ID
+  SE_ORGANISATIONSNUMMER: ID
+  TR_NATIONAL_ID: ID
+  TR_LICENSE_PLATE: ID
+  TH_TNIN: ID
+  ES_PASSPORT: ID
+  IN_GSTIN: ID
+  KR_BRN: ID
+  KR_FRN: ID
+  KR_DRIVER_LICENSE: ID
+  KR_PASSPORT: ID
+  NG_NIN: ID
+  NG_VEHICLE_REGISTRATION: ID
+  PH_PASSPORT: ID
+  PH_TIN: ID
+  PH_UMID: ID
+  ZA_ID_NUMBER: ID
+  ZA_PASSPORT: ID
+  ZA_INCOME_TAX_NUMBER: ID
+  ZA_VAT_NUMBER: ID
+  ZA_DRIVER_LICENSE: ID
+  ZA_COMPANY_REGISTRATION: ID
+  ZA_TRAFFIC_REGISTER_NUMBER: ID
+  ZA_LICENSE_PLATE: ID
+  # ai4privacy gold labels coordinates LOCATION. UUID is dropped: it is detect-only by default, so a finding is not coverage.
+  GEO_COORDINATES: LOCATION
+  UUID: ~
 
-# Microsoft Presidio entity labels (see runner_presidio.py output).
+# Presidio entity labels (see runner_presidio.py output).
 presidio:
   PERSON: PERSON
   LOCATION: LOCATION
@@ -347,6 +385,20 @@ presidio:
   IN_VOTER: ID
   IN_PASSPORT: ID
   MEDICAL_LICENSE: ID
+  # Recognizers Presidio ships disabled. UK_POSTCODE is anonde's POSTAL_CODE.
+  UK_POSTCODE: ADDRESS
+  UK_PASSPORT: ID
+  UK_DRIVING_LICENCE: ID
+  UK_VEHICLE_REGISTRATION: ID
+  ABA_ROUTING_NUMBER: ID
+  US_HEALTH_INSURANCE_MEMBER_ID: ID
+  US_PRIOR_AUTHORIZATION_NUMBER: ID
+  US_CLAIM_NUMBER: ID
+  US_PRESCRIPTION_NUMBER: ID
+  US_REFERRAL_NUMBER: ID
+  US_PROVIDER_TAX_ID: ID
+  # Dropped, as in the anonde section.
+  UUID: ~
 
 # Python sidecar GLiNER PII output (see bench/runners/gliner.py).
 # Already canonicalised at runner level; pass-through with anonde-style

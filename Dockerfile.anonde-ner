@@ -1,7 +1,6 @@
 # Dockerfile.anonde-ner — anonde server with the GLiNER NER backend
-# baked in. Larger image (~770 MB with the FP32 ONNX; ~530 MB with the
-# INT8 build — see GLINER_QUANT below) but self-contained: no model
-# download at startup, no outbound network needed, deterministic cold
+# baked in. Large image (sizes in docs/DEPLOYMENT.md) but self-contained:
+# no model download at startup, no outbound network, deterministic cold
 # start.
 #
 # For lighter deployments serving only structured German clinical text
@@ -18,10 +17,10 @@
 #     yalue/onnxruntime_go, which is a CGO binding to libonnxruntime. The
 #     gomlx/onnx-gomlx pure-Go ONNX path was tried but cannot lower
 #     GLiNER's `NonZero` op (data-dependent shape).
-#   - Runtime base switched from distroless/static to distroless/cc so
-#     the dynamic linker (ld-linux) is present for libonnxruntime.
-#   - libonnxruntime.so.1 (~14 MB) is fetched from the Microsoft release
-#     tarball at build time and COPYed into the runtime image.
+#   - Runtime base is debian:bookworm-slim: glibc and ld-linux for
+#     libonnxruntime, plus poppler and tesseract for the PDF endpoint.
+#   - libonnxruntime.so.1 comes from the Microsoft.ML.OnnxRuntime NuGet
+#     package, checked against a pinned SHA-256.
 #   - The English-trained PII model (`knowledgator/gliner-pii-base-v1.0`,
 #     ~370 MB FP32 ONNX) is downloaded during the build stage and baked
 #     into /models in the runtime image. The matrix proved FP32 leaks
@@ -29,9 +28,9 @@
 #     corpora × 5 languages); INT8 quantization uniformly depresses
 #     GLiNER's sigmoid logits ~0.18, pushing a band of true spans below
 #     the threshold on multilingual legal / clinical text. Memory-
-#     constrained deployments can swap back to INT8 by rebuilding with
-#     `GLINER_ONNX_FILE=onnx/model_quint8.onnx` (saves ~240 MB image
-#     size). The multilingual variant was tried first but its sigmoid
+#     constrained deployments can swap back to INT8 by setting
+#     `GLINER_ONNX_FILE=onnx/model_quint8.onnx` in both ENV blocks below
+#     (an ENV, not a build argument). The multilingual variant was tried first but its sigmoid
 #     scores ran 4-5x lower than the English base on identical text
 #     (e.g. PERSON@0.17 vs 0.80 on "Elena Rossi"), making per-deployment
 #     threshold tuning brittle.
@@ -148,10 +147,7 @@ RUN mkdir -p /models/signature && \
 # buildx multi-arch story from the distroless variant carries over via
 # $TARGETPLATFORM.
 #
-# Image size (signature model is always baked):
-#   SIGNATURE_QUANT=fp32 (default) → ~1.13 GB
-#   SIGNATURE_QUANT=fp16           → ~960 MB
-#   SIGNATURE_QUANT=int8           → ~870 MB
+# The signature model is always baked; SIGNATURE_QUANT (above) trades size for recall.
 FROM debian:bookworm-slim
 ARG TARGETARCH
 

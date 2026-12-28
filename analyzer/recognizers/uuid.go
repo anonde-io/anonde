@@ -18,10 +18,9 @@ import (
 // genUUIDScore is the fixed score of every UUID finding: 0.30, the server's
 // default threshold; a threshold above it yields no UUIDs.
 //
-// A higher score would replace an overlapping URL, email, SECRET or GLiNER span
-// and leave the rest in clear text; at 0.30 every other passing span scores at
-// least as much. A higher-scoring pattern sub-span evicts the UUID
-// (TestUUIDEngine_NoCoverageLoss).
+// RemoveConflicts never lets a UUID displace an overlapping finding, so URL,
+// email, SECRET and GLiNER spans keep their bytes. A higher-scoring pattern
+// sub-span takes its own bytes (TestUUIDEngine_NoCoverageLoss).
 const genUUIDScore = 0.30
 
 // genUUIDCandidateRE finds 8-4-4-4-12 hex groups. Boundaries, version and

@@ -3,7 +3,7 @@ name: docker-build
 # Build-only CI for the two image variants the repo ships:
 #
 #   - Dockerfile.anonde             patterns only, pure Go,    ~12 MB
-#   - Dockerfile.anonde-ner         BASE GLiNER, CGO,          ~770 MB
+#   - Dockerfile.anonde-ner         BASE GLiNER, CGO
 #
 # No push to any registry — this workflow's job is to catch Dockerfile
 # regressions early, not to publish artifacts. Releasing images is a

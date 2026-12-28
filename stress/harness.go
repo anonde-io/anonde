@@ -47,9 +47,7 @@ type Variant struct {
 	Env        map[string]string // Container env overrides on top of the Dockerfile defaults.
 	HasNER     bool              // Pool / NER-dependent cases gate on this.
 	HasPDF     bool              // PDF redaction cases (the raw-bytes endpoint) gate on this.
-	// BuildTimeout caps the FromDockerfile build. NER variants pull
-	// 770 MB+ of model weights at build time and can run 5-10 min cold
-	// on a slow link; patterns is sub-30s.
+	// BuildTimeout caps the FromDockerfile build; NER variants download model weights.
 	BuildTimeout time.Duration
 }
 

@@ -47,7 +47,6 @@ func (r *USBankRecognizer) Analyze(_ context.Context, text string, _ []string, _
 	if text == "" {
 		return nil, nil
 	}
-	lower := strings.ToLower(text)
 	n := len(text)
 	var out []analyzer.RecognizerResult
 	for _, m := range usBankRE.FindAllStringIndex(text, -1) {
@@ -60,8 +59,9 @@ func (r *USBankRecognizer) Analyze(_ context.Context, text string, _ []string, _
 		if windowEnd > n {
 			windowEnd = n
 		}
-		before := lower[windowStart:start]
-		after := lower[end:windowEnd]
+		// Lower-case after cutting: ToLower(text) offsets drift ("İ" -> "i").
+		before := strings.ToLower(text[windowStart:start])
+		after := strings.ToLower(text[end:windowEnd])
 		if !hasContextKeyword(before, usBankContextKeywords) && !hasContextKeyword(after, usBankContextKeywords) {
 			continue
 		}

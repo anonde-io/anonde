@@ -179,9 +179,9 @@ func (r *intlbTieredRecognizer) Analyze(ctx context.Context, text string, entiti
 	return out, nil
 }
 
-// intlbGuarded drops findings that are only part of a longer token. RemoveConflicts keeps or
-// drops a finding whole, so an outscoring partial match (a TIN inside a phone number) would
-// evict the wider finding and expose its remainder. Only its own findings are dropped.
+// intlbGuarded drops findings that are only part of a longer token (a TIN inside a phone
+// number, an ID at the end of a URL path), which would otherwise split the wider finding in
+// two types. Only its own findings are dropped.
 type intlbGuarded struct{ analyzer.EntityRecognizer }
 
 // ContextKeywords forwards the wrapped keywords (ZAPhoneRecognizer hides them on purpose).
@@ -211,7 +211,8 @@ func (g intlbGuarded) Analyze(ctx context.Context, text string, entities []strin
 // the tail of a phone number or the head of a longer number (directly or
 // across one separator; across a space only inside a phone number), five
 // digits followed by a town name ("NE 68501 Lincoln") in a German request,
-// or a span in a URL or e-mail.
+// or a span inside a URL or e-mail. A partial overlap is kept so the phone in
+// "030 1234567-anna@praxis.de" is not left in clear text.
 //
 // \b already rejects adjacent letters and digits; this catches what it lets through.
 func intlbEmbedded(text string, start, end int, language string, links *intlbLinks) bool {
@@ -243,7 +244,7 @@ func intlbEmbedded(text string, start, end int, language string, links *intlbLin
 	if !links.found && !intlbNearLinkMarker(text, start, end) {
 		return false
 	}
-	return links.overlaps(start, end)
+	return links.contain(start, end)
 }
 
 // intlbPhoneReach bounds the walk around a span for a phone number; phoneRE
@@ -301,8 +302,8 @@ type intlbLinks struct {
 	spans [2][][]int // urlRE and emailRE matches, each in text order
 }
 
-// overlaps reports whether a URL or e-mail overlaps text[s:e].
-func (l *intlbLinks) overlaps(s, e int) bool {
+// contain reports whether a URL or e-mail contains text[s:e].
+func (l *intlbLinks) contain(s, e int) bool {
 	if !l.found {
 		l.found = true
 		l.spans[0] = urlRE.FindAllStringIndex(l.text, -1)
@@ -310,7 +311,7 @@ func (l *intlbLinks) overlaps(s, e int) bool {
 	}
 	for _, sp := range l.spans {
 		i := sort.Search(len(sp), func(i int) bool { return sp[i][1] > s })
-		if i < len(sp) && sp[i][0] < e {
+		if i < len(sp) && sp[i][0] <= s && e <= sp[i][1] {
 			return true
 		}
 	}

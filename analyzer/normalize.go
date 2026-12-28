@@ -4,7 +4,6 @@ import (
 	"log"
 	"sort"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 )
 
@@ -354,7 +353,8 @@ func clampSpans(src string, findings []RecognizerResult) []RecognizerResult {
 // backfillFindings adds to kept whatever the shadow findings cover and kept
 // does not (both in cleanText offsets). With resolved, the result must stay
 // overlap-free, so each shadow finding adds only its stretches outside every
-// kept span. Without it, shadow findings are added whole unless identical.
+// kept span; a kept UUID or GEO_COORDINATES finding does not count as
+// covering. Without it, shadow findings are added whole unless identical.
 func backfillFindings(src string, kept, shadow []RecognizerResult, resolved bool) []RecognizerResult {
 	if len(shadow) == 0 {
 		return kept
@@ -386,34 +386,65 @@ func backfillFindings(src string, kept, shadow []RecognizerResult, resolved bool
 		return kept
 	}
 
-	covered := coveredIntervals(kept)
-	added := false
-	for _, r := range shadow {
-		pos := r.Start
-		k := sort.Search(len(covered), func(i int) bool { return covered[i][1] > r.Start })
-		for pos < r.End {
-			if k < len(covered) && covered[k][0] <= pos {
-				pos = covered[k][1] // inside a kept span: skip to its end
-				k++
-				continue
-			}
-			gapEnd := r.End
-			if k < len(covered) && covered[k][0] < gapEnd {
-				gapEnd = covered[k][0]
-			}
-			if hasVisibleRune(src[pos:gapEnd]) {
-				piece := r
-				piece.Start, piece.End = pos, gapEnd
-				kept = append(kept, piece)
-				added = true
-			}
-			pos = gapEnd
+	// UUID and GEO_COORDINATES findings are detect-only (the server leaves
+	// them verbatim), so they are not coverage: place other findings first,
+	// then these fill what is left.
+	var hard, soft, shadowSoft []RecognizerResult
+	for _, r := range kept {
+		if neverEvicts(r) {
+			soft = append(soft, r)
+		} else {
+			hard = append(hard, r)
 		}
 	}
-	if added {
-		SortResults(kept)
+	covered := coveredIntervals(hard)
+	out := hard
+	for _, r := range shadow {
+		if neverEvicts(r) {
+			shadowSoft = append(shadowSoft, r)
+			continue
+		}
+		out = appendUncovered(src, out, r, covered)
 	}
-	return kept
+	for _, group := range [][]RecognizerResult{soft, shadowSoft} {
+		if len(group) == 0 {
+			continue
+		}
+		covered = coveredIntervals(out)
+		for _, r := range group {
+			out = appendUncovered(src, out, r, covered)
+		}
+	}
+	if len(out) != len(kept) || len(soft) > 0 {
+		SortResults(out)
+	}
+	return out
+}
+
+// appendUncovered appends r's stretches outside the covered intervals (sorted,
+// disjoint). As in the resolver, a stretch with nothing to hide is skipped
+// and edge white space with a line break is trimmed.
+func appendUncovered(src string, out []RecognizerResult, r RecognizerResult, covered [][2]int) []RecognizerResult {
+	pos := r.Start
+	k := sort.Search(len(covered), func(i int) bool { return covered[i][1] > r.Start })
+	for pos < r.End {
+		if k < len(covered) && covered[k][0] <= pos {
+			pos = covered[k][1] // inside a covered span: skip to its end
+			k++
+			continue
+		}
+		gapEnd := r.End
+		if k < len(covered) && covered[k][0] < gapEnd {
+			gapEnd = covered[k][0]
+		}
+		if ps, pe := trimLineBreakEdges(src, pos, gapEnd); ps < pe && leftoverHides(src, ps, pe) {
+			piece := r
+			piece.Start, piece.End = ps, pe
+			out = append(out, piece)
+		}
+		pos = gapEnd
+	}
+	return out
 }
 
 // coveredIntervals returns the union of the findings' spans as sorted,
@@ -437,21 +468,6 @@ func coveredIntervals(findings []RecognizerResult) [][2]int {
 		out = append(out, sp)
 	}
 	return out
-}
-
-// hasVisibleRune reports whether s holds anything but whitespace and the
-// invisible characters the normalizer removes or may remove.
-func hasVisibleRune(s string) bool {
-	for _, r := range s {
-		if unicode.IsSpace(r) {
-			continue
-		}
-		if c := classifyNormRune(r); c == ncRemove || c == ncJoiner {
-			continue
-		}
-		return true
-	}
-	return false
 }
 
 // normalizeTerms normalizes allow- and deny-list entries for comparison with

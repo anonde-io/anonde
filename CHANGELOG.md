@@ -9,21 +9,328 @@ each such change is called out under a **Changed** or **Removed** heading.
 
 ## [Unreleased]
 
+Adds a Presidio-compatible API, a detection-only endpoint, per-request
+allow and deny lists, a YAML recognizer config, 51 new pattern
+recognizers, text normalization, a salted hash operator, the
+`anonde-scan` CLI and a Helm chart. Presidio here is the
+community-maintained project at `data-privacy-stack/presidio`.
+
+Measured on the bench corpora (`bench/corpora`, scored with the bench
+runner `bench/runners/anonde.go`) against `main` before this work
+(commit `8acd7a6`). A span counts as leaked when no byte of it is
+covered by a finding:
+
+- **Patterns-only engine** (no NER), score threshold 0.3, each corpus
+  in its own language, on 32 corpora (30,855 documents; 30 corpora with
+  gold annotations, 223,422 gold spans): leaked spans fall from 126,674
+  to 123,593 and partly covered spans from 138,808 to 134,811. No gold
+  byte that was covered before is uncovered now, on any corpus.
+  Findings rise from 130,036 to 135,523, partly because a span can now
+  be reported as several findings; on the two corpora without gold
+  (`pmc_de`, `wiki_de`) they rise from 16,044 to 16,297.
+- **NER image backend** (GLiNER `knowledgator/gliner-pii-base-v1.0`,
+  FP32 ONNX, threshold 0.40, the bench's per-corpus label sets) on 16
+  of those corpora (13,309 documents, 96,419 gold spans: `openmed`,
+  `synth_clinical`, `synth_clinical_en`, `legal_de`, `finance_de`,
+  `synth_finance_de`, `synth_logs`, `germeval_14`, `adversarial_de`,
+  `wikiann_de`, `mapa_de`, `mapa_en`, `conll2003_en`, `wnut_17`,
+  `ai4privacy_de`, `ai4privacy_en`): leaked spans fall from 10,215 to
+  9,923 and partly covered spans from 18,269 to 16,668, with no newly
+  leaked or newly partial span. The only bytes no longer covered are
+  outside gold spans: line breaks, and three `PERSON` findings on
+  common German words such as "Teammitglied".
+
+### Upgrading from 0.2.0
+
+- **New findings by default.** The 51 new recognizers and text
+  normalization are on by default, so traffic that produced no finding
+  before can now produce one. To turn a recognizer off, list its name
+  under `disable` in a recognizer config file (see below); to turn
+  normalization off, set `ANONDE_TEXT_NORMALIZATION=off`.
+- **New built-in recognizer names.** Go library: a recognizer you register
+  with `Registry.Add` under one of these names now runs next to the
+  built-in one, and `Registry.Remove(name)` removes both. In the new
+  `ANONDE_RECOGNIZERS_CONFIG` file, a custom recognizer with the name of
+  a built-in is rejected and the server refuses to boot. The names added
+  in this release:
+  `DEIDCardRecognizer`, `DEPassportRecognizer`,
+  `DESocialSecurityRecognizer`, `DEHealthInsuranceRecognizer`,
+  `DEVATIDRecognizer`, `DELANRRecognizer`, `DEBSNRRecognizer`,
+  `DETaxNumberRecognizer`, `DEKFZRecognizer`,
+  `DEHandelsregisterRecognizer`, `DEFuehrerscheinRecognizer`,
+  `UKPostcodeRecognizer`, `UKVehicleRegistrationRecognizer`,
+  `UKPassportRecognizer`, `UKDrivingLicenceRecognizer`,
+  `USABARoutingRecognizer`, `USHealthInsuranceMemberIDRecognizer`,
+  `USPriorAuthorizationRecognizer`, `USClaimNumberRecognizer`,
+  `USPrescriptionNumberRecognizer`, `USReferralNumberRecognizer`,
+  `USProviderTaxIDRecognizer`, `CASINRecognizer`,
+  `CAPostalCodeRecognizer`, `SEPersonnummerRecognizer`,
+  `SEOrganisationsnummerRecognizer`, `TRNationalIDRecognizer`,
+  `TRLicensePlateRecognizer`, `THTNINRecognizer`, `ESPassportRecognizer`,
+  `INGSTINRecognizer`, `KRBRNRecognizer`, `KRFRNRecognizer`,
+  `KRDriverLicenseRecognizer`, `KRPassportRecognizer`, `NGNINRecognizer`,
+  `NGVehicleRegistrationRecognizer`, `PHPassportRecognizer`,
+  `PHTINRecognizer`, `PHUMIDRecognizer`, `ZAIDNumberRecognizer`,
+  `ZAPassportRecognizer`, `ZAIncomeTaxNumberRecognizer`,
+  `ZAVATNumberRecognizer`, `ZADriverLicenseRecognizer`,
+  `ZACompanyRegistrationRecognizer`, `ZATrafficRegisterNumberRecognizer`,
+  `ZALicensePlateRecognizer`, `ZAPhoneRecognizer`, `UUIDRecognizer`,
+  `GeoCoordinatesRecognizer`.
+- **New routes on the API port.** `POST /v1/analyses`, `GET /v1/entities`
+  and the Presidio-compatible routes under `/presidio/` (`analyze`,
+  `anonymize`, `deanonymize`, `recognizers`, `supportedentities`,
+  `anonymizers`, `deanonymizers`, `health`) are served on the same port
+  as the rest of the API, as are the Connect and gRPC methods
+  `/anonde.v1.Service/AnalyzeContent` and `/anonde.v1.Service/ListEntities`,
+  always on and, like the rest, with no authentication of their own. A gateway that blocks a list of known paths, rather than
+  allowing one, exposes them after the upgrade.
+- **`POST /v1/anonymizations`: findings and tokens no longer pair one to
+  one.** UUIDs are reported in `findings` and counted in
+  `detected_entity_size` but get no token. A client that matches
+  `findings` to `tokens` by position, or expects `detected_entity_size`
+  to equal the number of tokens, has to match them by span instead.
+  Separately, one entity can now yield several findings, each with its
+  own token, where a finding that loses an overlap keeps a part of its
+  own (see Changed).
+- **Go library: `operators.Hash` values can no longer be compared with
+  `==`.** The new `Salt []byte` field makes the struct incomparable, so
+  code that compares two `Hash` values (or uses one as a map key) no
+  longer compiles. Compare pointers or fields instead.
+- **Go library: `recognizers.NewEmailRecognizer()` returns
+  `*recognizers.EmailRecognizer`**, not `*recognizers.PatternRecognizer`.
+  The new type embeds `*PatternRecognizer` and has the same methods, so
+  code that only calls them, or adds the recognizer to a registry, is
+  unaffected; code that declares a `*PatternRecognizer` variable or
+  field for it no longer compiles.
+- **Go library: `DefaultAnalyzerEngine()` now reports `UUID` and
+  `GEO_COORDINATES` findings,** and the anonymizer applies whatever
+  operator your map gives them. The server keeps UUIDs in the text by
+  default; to do the same, see
+  [`docs/OPERATORS.md`](docs/OPERATORS.md#uuids-are-detect-only-on-the-server).
+- **Go library: `gopkg.in/yaml.v3` is now a direct dependency** of the
+  module, through the new `config` package.
+
 ### Added
 
+- **Presidio-compatible REST API under `/presidio/`.** `analyze`,
+  `anonymize`, `deanonymize`, `recognizers`, `supportedentities`,
+  `health`, `anonymizers` and `deanonymizers` accept Presidio's requests
+  and return Presidio's responses, so a Presidio client (an LLM gateway
+  guardrail, a pipeline, a script) switches by changing its base URL.
+  Offsets are code points, as in Python; ad-hoc recognizers take
+  Python regex syntax, run on RE2; `encrypt` / `decrypt` and `hash` with
+  a salt produce the same bytes as Presidio's. The surface is stateless
+  (no vault, no tokens), always on (there is no switch to turn it
+  off), and shares the port, body cap
+  (`MAX_CONTENT_BYTES`) and concurrency limit of `/v1/`. Like the rest
+  of the API it has no authentication of its own. Presidio's
+  `UK_POSTCODE`, `CA_POSTAL_CODE` and `DE_PLZ` are accepted for
+  `POSTAL_CODE`, and `DE_TAX_ID` for `DE_STEUER_ID`. What is tested and
+  what differs: `docs/PRESIDIO_COMPAT.md`.
+- **Detection only: `POST /v1/analyses`.** Runs the same detection as
+  `/v1/anonymizations` and returns only the findings: no tenant, nothing
+  stored, no tokens. Offsets are exact byte offsets into the submitted
+  content, mapped back through JSON string escapes, ANSI sequences and
+  UTF-8 repair. Accepts `text`, `json`, `ndjson`, `logs` and `auto`;
+  `pdf` is rejected with 400.
+- **`GET /v1/entities?language=`** lists the entity types the running
+  server can detect, with the recognizers behind each, read from the live
+  recognizer registry (so it reflects the build and the config file).
+- **Per-request allow and deny lists.** `options.allow_list` drops
+  findings whose text equals a term (case-insensitive, trimmed);
+  `options.deny_list` reports every case-insensitive occurrence of a term
+  as `DENY_LIST` (score 1.0), and adding a term never redacts less. A
+  term on both lists is not redacted. On `/v1/anonymizations`,
+  `/v1/synthesize` and `/v1/analyses`, and as repeated query parameters
+  on `POST /v1/anonymizations/pdf`. At most 256 entries of at most 256
+  bytes per list and 100,000 deny-list findings per request
+  (overlapping occurrences of a term count once); more is a 400.
+- **Recognizer config file: `ANONDE_RECOGNIZERS_CONFIG`.** A YAML file
+  (`version: 1`) adds custom regex and deny-list recognizers, with
+  context words and per-language scope, and turns built-in recognizers
+  off, without writing Go. It is read once at boot for every
+  `ANALYZER_BACKEND`; any problem stops the boot with every error listed
+  by `file:line`. The loader is the public Go package
+  `github.com/anonde-io/anonde/config`. The telemetry heartbeat counts
+  custom findings under `CUSTOM`, so your type names never leave the
+  host. Schema and examples: `docs/CONFIG.md`, `examples/config/`.
+- **51 new pattern recognizers, on by default** (127 in total). Entity
+  types use Presidio's names. To keep false positives down, most report
+  only next to a context word, even when the number passes its checksum;
+  `DE_ID_CARD`, `DE_SOCIAL_SECURITY`, `DE_HEALTH_INSURANCE` and
+  `ZA_ID_NUMBER` are among the few that need none. Per-recognizer rules:
+  `docs/RECOGNIZERS.md`.
+  - Germany: `DE_ID_CARD`, `DE_PASSPORT`, `DE_SOCIAL_SECURITY`,
+    `DE_HEALTH_INSURANCE`, `DE_VAT_ID`, `DE_LANR`, `DE_BSNR`,
+    `DE_TAX_NUMBER`, `DE_KFZ`, `DE_HANDELSREGISTER`, `DE_FUEHRERSCHEIN`.
+  - UK and US: UK postcodes (as `POSTAL_CODE`),
+    `UK_VEHICLE_REGISTRATION`, `UK_PASSPORT`, `UK_DRIVING_LICENCE`,
+    `ABA_ROUTING_NUMBER`, and the US healthcare administration numbers
+    `US_HEALTH_INSURANCE_MEMBER_ID`, `US_PRIOR_AUTHORIZATION_NUMBER`,
+    `US_CLAIM_NUMBER`, `US_PRESCRIPTION_NUMBER`, `US_REFERRAL_NUMBER`,
+    `US_PROVIDER_TAX_ID`.
+  - Canada, Sweden, Turkey, Thailand, Spain, India: `CA_SIN`, Canadian
+    postal codes (as `POSTAL_CODE`), `SE_PERSONNUMMER`,
+    `SE_ORGANISATIONSNUMMER`, `TR_NATIONAL_ID`, `TR_LICENSE_PLATE`,
+    `TH_TNIN`, `ES_PASSPORT`, `IN_GSTIN`.
+  - Korea, Nigeria, Philippines, South Africa: `KR_BRN`, `KR_FRN`,
+    `KR_DRIVER_LICENSE`, `KR_PASSPORT`, `NG_NIN`,
+    `NG_VEHICLE_REGISTRATION`, `PH_PASSPORT`, `PH_TIN`, `PH_UMID`,
+    `ZA_ID_NUMBER`, `ZA_PASSPORT`, `ZA_INCOME_TAX_NUMBER`,
+    `ZA_VAT_NUMBER`, `ZA_DRIVER_LICENSE`, `ZA_COMPANY_REGISTRATION`,
+    `ZA_TRAFFIC_REGISTER_NUMBER`, `ZA_LICENSE_PLATE`, and South African
+    phone numbers (as `PHONE_NUMBER`).
+- **UUIDs and geographic coordinates.** `UUID` (RFC 9562 version and
+  variant checked; the nil and max UUIDs are skipped) and
+  `GEO_COORDINATES` (decimal, hemisphere, degrees-minutes-seconds,
+  `geo:` URIs and keyed lat/lon; a bare decimal pair needs a context
+  word). Both score `0.30`, the server's default threshold, and never
+  displace another finding. UUIDs are detect-only on
+  `POST /v1/anonymizations`, `POST /v1/synthesize` and the
+  OpenAI-compatible proxy (`POST /v1/chat/completions`): they are found
+  but stay in the text, with no token and no vault entry, so logs full
+  of request IDs do not fill the vault. On the first two, naming `UUID`
+  in the request's `entities`, next to the other types to redact,
+  tokenizes them (on `/v1/synthesize`, replaces them with fakes), and a
+  request `deny_list` term inside a UUID redacts that UUID only; the
+  proxy has no such option and forwards UUIDs verbatim. The PDF endpoint
+  redacts UUIDs, `/presidio/anonymize` applies the operators the caller
+  sends, and `/v1/analyses` and `/presidio/analyze` report them. See
+  `docs/OPERATORS.md`.
+- **Text normalization before detection.** Zero-width characters
+  (U+200B, U+2060, U+FEFF, the soft hyphen, …) are removed and full-width
+  letters, digits and identifier symbols folded to ASCII, so an e-mail
+  split by an invisible character or an IBAN typed with a full-width
+  input method is detected. Findings keep offsets into the original
+  text, and a second pass on the original text guarantees normalization
+  only adds coverage. On the server it covers `/v1/anonymizations`,
+  `/v1/synthesize`, `/v1/analyses`, the PDF endpoint, the
+  OpenAI-compatible proxy and `/presidio/analyze`; `ANONDE_TEXT_NORMALIZATION=off` turns it off for
+  all of them at once (there is no per-request switch). In Go, set
+  `AnalysisConfig.DisableTextNormalization`. `anonde-scan` always
+  normalizes.
+- **Salted hash operator.** `operators.Hash` gains `Salt`: the digest is
+  `hex(H(text || salt))`, the same as Presidio's hash operator with a
+  caller-supplied salt. A nil salt keeps the old output byte for byte; a
+  non-nil salt shorter than `operators.MinHashSaltBytes` (16) is
+  rejected, and `Validate()` reports that at configuration time. See
+  `docs/OPERATORS.md` for why unsalted hashes of low-entropy IDs are not
+  anonymous.
+- **`anonde-scan`, a PII scanner for files and CI.** Scans files,
+  directories or standard input offline with the patterns engine and
+  fails the run on findings. Output as text, JSON, GitHub annotations or
+  SARIF; exit codes `0` clean, `1` findings, `2` bad arguments or a
+  missing or invalid `--config` file, `3` incomplete scan. `--config` loads a
+  recognizer config file in the server's format, and its custom entity
+  types work with `--entities` and `--list-entities`.
+  `make build-scan` builds it to `bin/anonde-scan` with
+  `CGO_ENABLED=0`. See `docs/CLI.md`.
+- **Helm chart** in `deploy/helm/anonde` for either image, with a
+  memory plan derived from the concurrency cap, body cap and pool size,
+  probes, optional bbolt persistence, a metrics Service,
+  `recognizersConfig`, a preStop drain window and an optional
+  NetworkPolicy. `make helm-lint` lints and renders it with its
+  defaults and every `ci/*.yaml` values file, and checks that eight value
+  sets the chart must refuse fail with their own error; without `helm`
+  installed it prints that it skipped and exits 0.
+- **Metrics.** The gauge `anonde_config_recognizers` reports how many
+  recognizers the `ANONDE_RECOGNIZERS_CONFIG` file added (0 without
+  one); `anonde_custom_recognizers` still reports the size of the whole
+  recognizer registry. The `operation` label gains `analyze`,
+  `list_entities`, `presidio_analyze`, `presidio_anonymize` and
+  `presidio_deanonymize`. Findings of `/presidio/analyze` ad-hoc
+  recognizers are recorded as entity type `CUSTOM`, recognizer
+  `PresidioAdHocRecognizer`, so a request cannot create new label
+  values.
 - **Nano (XNO) wallet addresses are detected as `CRYPTO`.** The crypto
   recognizer matches `nano_` addresses (and the legacy `xrb_` prefix). A
   match with a valid Blake2b-40 checksum scores 1.0; one with a bad
   checksum is still redacted, at 0.85.
 
+### Changed
+
+- **Losing an overlap no longer un-redacts text.** When two findings
+  overlap, the winner still decides the type of the shared text, but
+  the part of the loser it does not cover is now kept as a finding of
+  the loser's type and score, instead of being dropped with it. A custom
+  or high-scoring finding inside a URL, a name or an address no longer
+  leaves the rest of that span in clear. Results can therefore hold
+  several findings where one wider finding used to be. A leftover part
+  with no letter or digit and at most one other visible character (a
+  lone space, line break or `.`) is not reported, so it is not replaced by a token of its own, a leftover
+  part does not take a line break at its edge, and a line break left
+  between two findings of different types stays in the text. (Two
+  findings of the same type that only white space separates, line
+  breaks included, are still joined into one token, as before.)
+  Ties between overlapping findings are now broken by
+  a fixed order (start, score, length, validated recognizer, entity
+  type, recognizer name), so the same input always gives the same
+  labels. The engine, `anonymizer.Anonymize`, `anonde-scan` and
+  `/presidio/analyze` all resolve overlaps this way; where
+  `/presidio/analyze` merges a request's ad-hoc results with the
+  engine's, or after its second run without conflict resolution, only a
+  leftover part that is all white space is dropped. Go library:
+  `analyzer.SortResults` is now a stable sort with that order;
+  `RemoveConflicts` has no text, so it returns every leftover part,
+  and the new `RemoveConflictsInText` /
+  `RemoveConflictsInTextWithCallback(text, …)` drop the parts with no
+  letter or digit and at most one other visible character.
+- **Go library: `AnalysisConfig.DenyList` reports overlapping
+  occurrences and joins them.** Every case-insensitive occurrence of a
+  term is covered, overlapping ones included (`aa` in `aaa` used to
+  leave the last `a` in clear), and hits that overlap or touch, of one
+  term or of several, come back as one `DENY_LIST` finding over their
+  union. The hits of one term are joined while the text is scanned, so
+  a periodic term (`aa` in a long run of `a`) takes one entry, not one
+  per hit. There is no hit limit,
+  since a limit would leave the hits past it in clear. The allow list
+  now runs before the deny-list scan: a term that is also on
+  `AnalysisConfig.AllowList` is not searched, so a term on both lists is
+  not redacted, as with the server's request lists, and a deny-list
+  finding is never dropped by the allow list. The server's request
+  `deny_list` keeps its limit: past 100,000 findings, where overlapping
+  occurrences of a term count once, the request is rejected.
+
 ### Fixed
 
+- **Offsets no longer drift after letters whose case forms differ in
+  length.** Some code lower-cased the whole text and then cut it with
+  offsets from the original, which go wrong after a letter such as the
+  Turkish dotted capital `İ` or the capital `ẞ`. Such text could make
+  the US bank number recognizer (`KİMLİK NUMARASI: 12345678950`), the
+  German bare postal code recognizer and the German year and partial
+  date recognizer panic; the engine caught the panic, so that
+  recognizer found nothing in the whole text. A Go-library
+  `AnalysisConfig.DenyList` match after a `ẞ` landed a byte early, so the
+  term's last letter stayed in clear. The context-word window around a
+  finding was misaligned in such text, so a context word next to the
+  finding could be missed.
 - **A wallet address inside a URL or secret no longer exposes the rest of
   it.** The higher-scoring `CRYPTO` match replaced the wider `URL` or
   `SECRET` span, so only the address was redacted. The rest of that span
   is now redacted too, as its own `URL` or `SECRET` findings, so a URL
   left as is still hides the address. Affects Bitcoin, Ethereum and Nano
   addresses.
+- **E-mail addresses with non-ASCII letters are redacted whole.** For
+  `aurélien@…` the finding started after the accented letter, so `auré`
+  stayed in clear, and an address with a non-ASCII domain label
+  (`jan@müller.de`) was not found. The e-mail recognizer now also
+  matches internationalised addresses: an RFC 6531 local part of
+  letters, marks and digits of any script, a domain of IDNA U-labels,
+  and an ASCII top-level domain. In scripts written without spaces
+  between words, such as Chinese, Japanese kana or Thai, a local part
+  that ends in that script (`王伟@example.com`) takes the whole run
+  before `@`, up to 64 characters, so words glued in front are redacted
+  with it; letters of those scripts in front of an ASCII local part
+  (`我的邮箱是abc@qq.com`) stay outside the address. ASCII addresses
+  give the same spans as before.
+- **Labelled German practice and insurance numbers that fail their
+  checksum are still redacted.** A number of at least seven digits
+  after `LANR`, `KVNR`, `BSNR`, `RVNR`, `Arztnummer` / `Arzt-Nr.` or
+  `Betriebsstättennummer` / `Betriebsstätten-Nr.` is redacted as `ID`
+  even when its check digit is wrong.
+- **`make proto` finds `buf` in `$(go env GOPATH)/bin`** without adding
+  that directory to `PATH`, also with the `make` 3.81 that macOS ships.
 - **IBANs written in groups of four are detected.** The IBAN recognizer
   only matched the unspaced form, so the usual printed form
   `DE89 3704 0044 0532 0130 00` was never seen as an IBAN. Other

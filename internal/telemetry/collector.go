@@ -5,6 +5,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/anonde-io/anonde/internal/metrics"
 )
 
 // latencyRingSize bounds the in-memory sample used to compute the
@@ -29,6 +31,8 @@ type Collector struct {
 	requestCount uint64
 	errorCount   uint64
 	entityCounts map[string]uint64
+	// knownTypes, when set, is the closed set of names the heartbeat may carry.
+	knownTypes map[string]bool
 
 	// Ring buffer of request durations in seconds. Older samples are
 	// overwritten by newer ones; we sort a copy at snapshot time to
@@ -86,7 +90,23 @@ func (c *Collector) RecordEntity(entityType string) {
 		return
 	}
 	c.mu.Lock()
+	if c.knownTypes != nil && !c.knownTypes[entityType] {
+		entityType = metrics.CustomEntityType
+	}
 	c.entityCounts[entityType]++
+	c.mu.Unlock()
+}
+
+// KnownEntityTypes limits heartbeat entity names to types; RecordEntity counts
+// any other under metrics.CustomEntityType, so operator- or request-made names
+// stay on the host. Call once at boot, before the recognizer config applies.
+func (c *Collector) KnownEntityTypes(types []string) {
+	known := make(map[string]bool, len(types))
+	for _, t := range types {
+		known[t] = true
+	}
+	c.mu.Lock()
+	c.knownTypes = known
 	c.mu.Unlock()
 }
 

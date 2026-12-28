@@ -1,6 +1,12 @@
 package analyzer
 
-import "sort"
+import (
+	"container/heap"
+	"slices"
+	"sort"
+	"unicode"
+	"unicode/utf8"
+)
 
 // RecognizerResult represents a detected PII entity span.
 type RecognizerResult struct {
@@ -95,6 +101,20 @@ var validatedStructuredRecognizers = map[string]bool{
 	"USNPIRecognizer": true,
 	"USDEARecognizer": true,
 	"USMBIRecognizer": true,
+	// Presidio-parity recognizers: each emits a finding only when its
+	// checksum passes (the guard test proves it).
+	"DESocialSecurityRecognizer":      true,
+	"DEHealthInsuranceRecognizer":     true,
+	"DELANRRecognizer":                true,
+	"USABARoutingRecognizer":          true,
+	"CASINRecognizer":                 true,
+	"SEPersonnummerRecognizer":        true,
+	"SEOrganisationsnummerRecognizer": true,
+	"TRNationalIDRecognizer":          true,
+	"THTNINRecognizer":                true,
+	"INGSTINRecognizer":               true,
+	"ZAIDNumberRecognizer":            true,
+	"ZAIncomeTaxNumberRecognizer":     true,
 }
 
 // isValidatedStructured reports whether r came from a checksum/validator-
@@ -116,6 +136,19 @@ func IsValidatedStructuredName(name string) bool {
 // the allowlist has no stray keys beyond the constructed set.
 func ValidatedStructuredRecognizerCount() int {
 	return len(validatedStructuredRecognizers)
+}
+
+// neverEvictEntities never displace an overlapping finding in
+// RemoveConflicts: UUID is detect-only (operator Keep), and both score at the
+// server threshold, so they could win ties or, at a lower threshold, more.
+var neverEvictEntities = map[string]bool{
+	"UUID":            true,
+	"GEO_COORDINATES": true,
+}
+
+// neverEvicts reports whether r's type never displaces another finding.
+func neverEvicts(r RecognizerResult) bool {
+	return neverEvictEntities[r.EntityType]
 }
 
 // isNERRecognizer reports whether r came from an NER recognizer.
@@ -146,116 +179,365 @@ func (r RecognizerResult) Overlaps(other RecognizerResult) bool {
 }
 
 // SortResults sorts results by start position, then by score descending,
-// then by length descending.
+// then by length descending, then validated-structured first, EntityType and
+// RecognizerName ascending, so the order is deterministic.
 //
 // The length tiebreaker is what lets RemoveConflicts merge a full date
 // like "12.08.2025" with two same-score partials emitted on overlapping
 // offsets ("12.08." + "2025"); the longer span sorts first and the
-// shorter overlapping ones get dropped. Without the tiebreaker, sort
-// order on tied scores is non-deterministic and the shorter span can
-// win, leaving two adjacent fragments in the output.
+// shorter overlapping ones get dropped.
+//
+// The last three keys only break ties between identical spans. Recognizers
+// run concurrently, so without them an exact tie would get a different label
+// from run to run.
 func SortResults(results []RecognizerResult) {
-	sort.Slice(results, func(i, j int) bool {
-		if results[i].Start != results[j].Start {
-			return results[i].Start < results[j].Start
-		}
-		if results[i].Score != results[j].Score {
-			return results[i].Score > results[j].Score
-		}
-		return (results[i].End - results[i].Start) > (results[j].End - results[j].Start)
-	})
+	sort.SliceStable(results, func(i, j int) bool { return resultLess(results[i], results[j]) })
 }
 
-// RemoveConflicts removes overlapping results.
+// resultLess is the SortResults order.
+func resultLess(a, b RecognizerResult) bool {
+	if a.Start != b.Start {
+		return a.Start < b.Start
+	}
+	if a.Score != b.Score {
+		return a.Score > b.Score
+	}
+	if la, lb := spanLen(a), spanLen(b); la != lb {
+		return la > lb
+	}
+	if va, vb := isValidatedStructured(a), isValidatedStructured(b); va != vb {
+		return va
+	}
+	if a.EntityType != b.EntityType {
+		return a.EntityType < b.EntityType
+	}
+	return a.RecognizerName < b.RecognizerName
+}
+
+// RemoveConflicts removes overlapping results without uncovering any byte an
+// input finding covered.
 //
-// Resolution rule:
-//  1. For entity types in nerPreferredEntities (PERSON, ORGANIZATION,
-//     LOCATION, AGE, PROFESSION, NRP); when an NER finding overlaps a
-//     pattern finding, the NER finding wins regardless of score. Pattern
-//     scores for these types come from heuristic recognizers like
-//     DEAnomalyRecognizer (anomaly-based PERSON detection on German
-//     clinical text) that produce deterministic constants (0.85, 1.0);
-//     NER sigmoid outputs (0.40 – 0.85) would always lose under pure
-//     score comparison, wasting the NER's contextual judgement.
-//  2. Otherwise (structured entity types like IBAN, PHONE, DATE, …, or
-//     two findings of the same recognizer class); keep the
-//     higher-scoring span. This preserves the regex+checksum precision
-//     win on shapes patterns match exactly.
+// Resolution:
+//  1. For nerPreferredEntities types, an NER finding beats an overlapping
+//     pattern finding regardless of score (heuristic pattern scores are constants).
+//  2. Otherwise the higher score wins, keeping regex+checksum precision.
+//  3. A UUID or GEO_COORDINATES finding never displaces another (neverEvicts).
 //
-// Note: the resolver only compares against the LAST kept finding in the
-// scan, not every prior. With the sort by (start, score desc, length
-// desc) this is the documented anonde behavior; flagged here so future
-// maintainers don't expect optimal-cover behavior.
+// A loser is not dropped whole: stretches no kept finding covers come back with
+// the loser's type, score and recognizer (deny-list "Anna" must not expose
+// "Schulz" of PERSON "Anna Schulz"). The scan is O(n log n); a kept UUID or
+// GEO_COORDINATES finding ranks last in the sweep. Without text every stretch
+// is returned; see RemoveConflictsInText.
 func RemoveConflicts(results []RecognizerResult) []RecognizerResult {
-	return RemoveConflictsWithCallback(results, nil)
+	return removeConflicts(results, nil, "", false)
 }
 
-// RemoveConflictsWithCallback is RemoveConflicts with an optional
-// per-conflict observer. The callback fires once per overlapping
-// pair the resolver examines, passing the winner (kept) and loser
-// (discarded) findings in that order. nil cb is identical to
-// RemoveConflicts.
-//
-// Wired through the analyzer engine's metrics Recorder so
-// anonde_conflicts_resolved_total tracks NER-vs-pattern arbitration
-// in production; tests pass nil and ignore the surface.
+// RemoveConflictsWithCallback is RemoveConflicts with an optional observer
+// called with (winner, loser) per overlapping pair, not for the leftover sweep.
+// A nil cb is identical to RemoveConflicts.
 func RemoveConflictsWithCallback(results []RecognizerResult, cb func(winner, loser RecognizerResult)) []RecognizerResult {
+	return removeConflicts(results, cb, "", false)
+}
+
+// RemoveConflictsInText is RemoveConflicts for findings on text. A leftover
+// stretch with nothing to hide (leftoverHides) is dropped, and white space at a piece's
+// edge that holds a line break is trimmed (trimLineBreakEdges), so layout
+// stays in the text. Every letter and digit an input finding covered stays
+// covered.
+func RemoveConflictsInText(text string, results []RecognizerResult) []RecognizerResult {
+	return removeConflicts(results, nil, text, true)
+}
+
+// RemoveConflictsInTextWithCallback is RemoveConflictsInText with the observer
+// of RemoveConflictsWithCallback.
+func RemoveConflictsInTextWithCallback(text string, results []RecognizerResult, cb func(winner, loser RecognizerResult)) []RecognizerResult {
+	return removeConflicts(results, cb, text, true)
+}
+
+// removeConflicts implements the RemoveConflicts family. With haveText, a
+// leftover stretch is dropped when it has nothing to hide (leftoverHides).
+func removeConflicts(results []RecognizerResult, cb func(winner, loser RecognizerResult), text string, haveText bool) []RecognizerResult {
 	if len(results) == 0 {
 		return results
 	}
 	SortResults(results)
-	kept := []RecognizerResult{results[0]}
-	var outers []RecognizerResult
-	for _, r := range results[1:] {
+	kept, losers := resolveScan(results, cb)
+	if len(losers) == 0 {
+		return kept
+	}
+	// Kept UUID/GEO findings compete in the sweep rather than count as coverage.
+	if slices.ContainsFunc(kept, neverEvicts) {
+		hard := make([]RecognizerResult, 0, len(kept))
+		for _, k := range kept {
+			if neverEvicts(k) {
+				losers = append(losers, k)
+			} else {
+				hard = append(hard, k)
+			}
+		}
+		kept = hard
+	}
+	pieces := leftoverStretches(kept, losers, text, haveText)
+	if len(pieces) == 0 {
+		return kept
+	}
+	kept = append(kept, pieces...)
+	SortResults(kept)
+	return kept
+}
+
+// resolveScan splits sorted findings into non-overlapping kept ones and
+// losers, comparing each finding with the last kept one only (not an optimal
+// cover).
+func resolveScan(sorted []RecognizerResult, cb func(winner, loser RecognizerResult)) (kept, losers []RecognizerResult) {
+	kept = make([]RecognizerResult, 0, len(sorted))
+	kept = append(kept, sorted[0])
+	for _, r := range sorted[1:] {
 		last := kept[len(kept)-1]
 		if !r.Overlaps(last) {
 			kept = append(kept, r)
 			continue
 		}
-		winner, loser := last, r
 		if shouldReplace(last, r) {
-			winner, loser = r, last
+			if cb != nil {
+				cb(r, last)
+			}
 			kept[len(kept)-1] = r
-		}
-		if cb != nil {
-			cb(winner, loser)
-		}
-		if isCryptoInside(winner, loser) {
-			outers = append(outers, loser)
+			losers = append(losers, last)
+		} else {
+			if cb != nil {
+				cb(last, r)
+			}
+			losers = append(losers, r)
 		}
 	}
-	return addRemainders(kept, outers)
+	return kept, losers
 }
 
-// addRemainders adds back the parts of each outer span that no kept finding
-// covers, as findings of the outer span's type.
-func addRemainders(kept, outers []RecognizerResult) []RecognizerResult {
-	for _, o := range outers {
-		var add []RecognizerResult
-		piece := func(start, end int) {
-			if start < end {
-				p := o
-				p.Start, p.End = start, end
-				add = append(add, p)
-			}
-		}
-		pos := o.Start
-		for _, k := range kept {
-			if k.End > pos && k.Start < o.End {
-				piece(pos, k.Start)
-				pos = k.End
-			}
-		}
-		piece(pos, o.End)
-		kept = append(kept, add...)
-		SortResults(kept)
+// leftoverLess orders losers strongest first: UUID/GEO last (as in
+// shouldReplace), then score, length and the SortResults keys. It is total, so
+// input order does not matter.
+func leftoverLess(a, b RecognizerResult) bool {
+	if na, nb := neverEvicts(a), neverEvicts(b); na != nb {
+		return nb
 	}
-	return kept
+	if a.Score != b.Score {
+		return a.Score > b.Score
+	}
+	if la, lb := spanLen(a), spanLen(b); la != lb {
+		return la > lb
+	}
+	if va, vb := isValidatedStructured(a), isValidatedStructured(b); va != vb {
+		return va
+	}
+	if a.EntityType != b.EntityType {
+		return a.EntityType < b.EntityType
+	}
+	if a.RecognizerName != b.RecognizerName {
+		return a.RecognizerName < b.RecognizerName
+	}
+	if a.Start != b.Start {
+		return a.Start < b.Start
+	}
+	return a.End < b.End
+}
+
+// rankHeap is a min-heap of indexes into losers sorted by leftoverLess; the top
+// is the strongest loser.
+type rankHeap []int
+
+func (h rankHeap) Len() int           { return len(h) }
+func (h rankHeap) Less(i, j int) bool { return h[i] < h[j] }
+func (h rankHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *rankHeap) Push(x any)        { *h = append(*h, x.(int)) }
+func (h *rankHeap) Pop() any {
+	old := *h
+	x := old[len(old)-1]
+	*h = old[:len(old)-1]
+	return x
+}
+
+// leftoverStretches returns the stretches some loser covers and no kept
+// finding covers, each owned by the strongest loser over it. One sweep over
+// span boundaries with a heap of open losers. With haveText, a stretch with
+// nothing to hide (leftoverHides) is dropped.
+func leftoverStretches(kept, losers []RecognizerResult, text string, haveText bool) []RecognizerResult {
+	ls := make([]RecognizerResult, 0, len(losers))
+	for _, l := range losers {
+		if l.Start < l.End {
+			ls = append(ls, l)
+		}
+	}
+	if len(ls) == 0 {
+		return nil
+	}
+	sort.Slice(ls, func(i, j int) bool { return leftoverLess(ls[i], ls[j]) })
+	byStart := make([]int, len(ls)) // ranks, by start
+	for i := range byStart {
+		byStart[i] = i
+	}
+	sort.Slice(byStart, func(i, j int) bool { return ls[byStart[i]].Start < ls[byStart[j]].Start })
+
+	covered := make([][2]int, 0, len(kept))
+	for _, k := range kept {
+		if k.Start < k.End {
+			covered = append(covered, [2]int{k.Start, k.End})
+		}
+	}
+	sort.Slice(covered, func(i, j int) bool { return covered[i][0] < covered[j][0] })
+	merged := covered[:0]
+	for _, c := range covered {
+		if n := len(merged); n > 0 && c[0] <= merged[n-1][1] {
+			if c[1] > merged[n-1][1] {
+				merged[n-1][1] = c[1]
+			}
+			continue
+		}
+		merged = append(merged, c)
+	}
+	covered = merged
+
+	points := make([]int, 0, 2*len(ls)+2*len(covered))
+	for _, l := range ls {
+		points = append(points, l.Start, l.End)
+	}
+	for _, c := range covered {
+		points = append(points, c[0], c[1])
+	}
+	sort.Ints(points)
+	points = slices.Compact(points)
+
+	var out []RecognizerResult
+	emit := func(rank, s, e int) {
+		if haveText {
+			s, e = trimLineBreakEdges(text, s, e)
+			if s >= e || !leftoverHides(text, s, e) {
+				return
+			}
+		}
+		piece := ls[rank]
+		piece.Start, piece.End = s, e
+		out = append(out, piece)
+	}
+
+	// Between consecutive points each loser and covered interval spans the
+	// whole stretch or none of it.
+	open := &rankHeap{}
+	next, ci := 0, 0
+	run, runStart, runEnd := -1, 0, 0
+	for k := 0; k+1 < len(points); k++ {
+		lo, hi := points[k], points[k+1]
+		for next < len(byStart) && ls[byStart[next]].Start <= lo {
+			heap.Push(open, byStart[next])
+			next++
+		}
+		for open.Len() > 0 && ls[(*open)[0]].End <= lo {
+			heap.Pop(open)
+		}
+		for ci < len(covered) && covered[ci][1] <= lo {
+			ci++
+		}
+		owner := -1
+		if open.Len() > 0 && !(ci < len(covered) && covered[ci][0] <= lo) {
+			owner = (*open)[0]
+		}
+		if owner >= 0 && owner == run && runEnd == lo {
+			runEnd = hi
+			continue
+		}
+		if run >= 0 {
+			emit(run, runStart, runEnd)
+		}
+		run, runStart, runEnd = owner, lo, hi
+	}
+	if run >= 0 {
+		emit(run, runStart, runEnd)
+	}
+	return out
+}
+
+// trimLineBreakEdges narrows [start, end) past edge white space that holds a
+// line break: a line break between findings is layout, and covering it would
+// make the anonymized text lose the line. Edge white space without a line
+// break stays covered.
+func trimLineBreakEdges(text string, start, end int) (int, int) {
+	if start < 0 || end > len(text) || start >= end {
+		return start, end
+	}
+	i, brk := start, false
+	for i < end {
+		r, n := utf8.DecodeRuneInString(text[i:end])
+		if !unicode.IsSpace(r) {
+			break
+		}
+		brk = brk || isLineBreak(r)
+		i += n
+	}
+	if brk {
+		start = i
+	}
+	j, brk := end, false
+	for j > start {
+		r, n := utf8.DecodeLastRuneInString(text[start:j])
+		if !unicode.IsSpace(r) {
+			break
+		}
+		brk = brk || isLineBreak(r)
+		j -= n
+	}
+	if brk {
+		end = j
+	}
+	return start, end
+}
+
+// isLineBreak reports whether r ends a line.
+func isLineBreak(r rune) bool {
+	switch r {
+	case '\n', '\r', '\v', '\f', 0x85, 0x2028, 0x2029:
+		return true
+	}
+	return false
+}
+
+// leftoverHides reports whether a leftover stretch text[start:end] can hold
+// something to hide: a letter or digit, or two or more other visible
+// characters (the "!#%&*$" tail of a password). A lone space, line break or
+// "." cannot. Out-of-range spans and undecodable bytes count as holding
+// something, so they are never dropped.
+func leftoverHides(text string, start, end int) bool {
+	if start < 0 || end > len(text) || start > end {
+		return true
+	}
+	visible := 0
+	for s := text[start:end]; s != ""; {
+		r, n := utf8.DecodeRuneInString(s)
+		if r == utf8.RuneError && n == 1 {
+			return true
+		}
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return true
+		}
+		if unicode.IsGraphic(r) && !unicode.IsSpace(r) {
+			if visible++; visible > 1 {
+				return true
+			}
+		}
+		s = s[n:]
+	}
+	return false
 }
 
 // shouldReplace decides whether `candidate` should displace `kept` when
 // they overlap. Implements the NER-preference rule from RemoveConflicts.
 func shouldReplace(kept, candidate RecognizerResult) bool {
+	// UUID defaults to operator Keep, so winning an overlap would leave the
+	// bytes it took in clear text; GEO must not win either. They keep only
+	// what the other finding does not cover (coverage rule).
+	if neverEvicts(candidate) != neverEvicts(kept) {
+		return neverEvicts(kept)
+	}
+
 	// Validated-structured carve-out. When a fuzzy NER span overlaps a finding
 	// from a checksum/validator-backed structured recognizer, the validated
 	// pattern wins regardless of score, in both overlap orderings (GLiNER

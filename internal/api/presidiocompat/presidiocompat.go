@@ -25,40 +25,55 @@ import (
 	"github.com/anonde-io/anonde/internal/metrics"
 )
 
-// Analyzer runs detection.
+// Analyzer runs detection. *analyzer.AnalyzerEngine satisfies it.
 type Analyzer interface {
 	Analyze(ctx context.Context, text string, cfg analyzer.AnalysisConfig) ([]analyzer.RecognizerResult, error)
 }
 
-// Deps is what the compat handlers read from the running server.
+// Deps is what the compat handlers read from the running server; cmd/anonde
+// fills it and passes it to api.HTTPServer.SetPresidioCompat.
 type Deps struct {
-	// Analyzer is nil when SetPresidioCompat was never called; handlers must
-	// then answer an error, never an empty result.
+	// Analyzer is the live engine. Nil when built without SetPresidioCompat;
+	// handlers must then answer an error, never an empty result.
+	//
+	// An *analyzer.AnalyzerEngine runs through a per-call view that records no
+	// per-finding metrics: the handler records each returned finding once on
+	// Metrics (see analyzeText).
 	Analyzer Analyzer
 
-	// Recognizers snapshots the live registry at call time. New defaults it to nil.
+	// Recognizers returns a snapshot of the live recognizer registry, read at
+	// call time. New substitutes a func returning nil when unset.
 	Recognizers func() []analyzer.EntityRecognizer
 
-	// DefaultScoreThreshold applies when a request sends none.
+	// DefaultScoreThreshold is used when a request sends none; cmd/anonde sets
+	// the native API's 0.3.
 	DefaultScoreThreshold float64
 
-	// DisableNER is the NER-off default; Presidio's API has no per-request switch.
+	// DisableNER is the server's NER-off default: Presidio's API has no
+	// per-request NER switch.
 	DisableNER bool
 
-	// Logger defaults to slog.Default().
+	// DisableTextNormalization turns off zero-width / full-width normalization,
+	// like the native API (ANONDE_TEXT_NORMALIZATION).
+	DisableTextNormalization bool
+
 	Logger *slog.Logger
 
-	// Metrics is the server's Recorder; handlers should open a Request span
-	// per call. Defaults to metrics.NewNoop().
+	// Metrics is the server's Recorder. /analyze records each returned finding
+	// once; ad-hoc findings use metrics.CustomEntityType so a request cannot
+	// create label values. New substitutes metrics.NewNoop() when nil.
 	Metrics metrics.Recorder
 
-	// AnalyzerBackend is the label passed to RequestSpan.AnalyzeDuration.
+	// AnalyzerBackend names the booted backend, the label for
+	// RequestSpan.AnalyzeDuration; empty when unknown.
 	AnalyzerBackend string
 
-	// Ready is the /healthz signal. Defaults to true.
+	// Ready reports whether the boot gates have passed (as /healthz); New
+	// substitutes a func returning true when nil.
 	Ready func() bool
 
-	// RequestID returns the audit middleware's request id, or "".
+	// RequestID returns the audit middleware's request id, or ""; New
+	// substitutes a func returning "" when nil.
 	RequestID func(context.Context) string
 }
 
@@ -173,7 +188,7 @@ func newAPIError(status int, msg string) *apiError {
 	return &apiError{status: status, msg: msg}
 }
 
-// writeError writes Presidio's {"error": "<message>"} body.
+// writeError writes Presidio's error body shape, {"error": "<message>"}.
 func writeError(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

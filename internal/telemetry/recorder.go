@@ -16,6 +16,13 @@ import (
 // (cmd/anonde/main) don't have to special-case the
 // metrics-disabled-but-telemetry-enabled combination.
 func WrapRecorder(inner metrics.Recorder, c *Collector) metrics.Recorder {
+	return WrapRecorderCustom(inner, c, nil)
+}
+
+// WrapRecorderCustom is WrapRecorder where custom names the config-file
+// recognizers: the heartbeat counts their findings as metrics.CustomEntityType
+// whatever type they emit; inner still sees the real names.
+func WrapRecorderCustom(inner metrics.Recorder, c *Collector, custom map[string]bool) metrics.Recorder {
 	if inner == nil {
 		inner = metrics.NewNoop()
 	}
@@ -25,12 +32,13 @@ func WrapRecorder(inner metrics.Recorder, c *Collector) metrics.Recorder {
 		// pointless tee.
 		return inner
 	}
-	return &teeRecorder{inner: inner, collector: c}
+	return &teeRecorder{inner: inner, collector: c, custom: custom}
 }
 
 type teeRecorder struct {
 	inner     metrics.Recorder
 	collector *Collector
+	custom    map[string]bool // recognizer names counted as CUSTOM
 }
 
 func (t *teeRecorder) Request(op string) metrics.RequestSpan {
@@ -44,6 +52,9 @@ func (t *teeRecorder) Request(op string) metrics.RequestSpan {
 
 func (t *teeRecorder) EntityDetected(entityType, recognizer string, score float64) {
 	t.inner.EntityDetected(entityType, recognizer, score)
+	if t.custom[recognizer] {
+		entityType = metrics.CustomEntityType
+	}
 	t.collector.RecordEntity(entityType)
 }
 

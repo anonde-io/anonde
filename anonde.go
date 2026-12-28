@@ -1,5 +1,5 @@
 // Package anonde provides a Go implementation of the PII detection and
-// anonymization pipeline inspired by Microsoft Presidio.
+// anonymization pipeline inspired by Presidio.
 package anonde
 
 import (
@@ -137,7 +137,8 @@ func patternRecognizers() []analyzer.EntityRecognizer {
 	}
 
 	// Per-region hooks (analyzer/recognizers/parity_*.go). Registration order
-	// must not decide exact ties: recognizers run concurrently.
+	// must not decide exact ties: recognizers run concurrently and SortResults
+	// breaks them by validated-structured first, then entity type, then name.
 	recs = append(recs, recognizers.ParityDE()...)
 	recs = append(recs, recognizers.ParityUKUS()...)
 	recs = append(recs, recognizers.ParityIntlA()...)

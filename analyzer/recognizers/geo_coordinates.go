@@ -22,9 +22,9 @@ import (
 // genGeoScore is the fixed score of every geo finding: 0.30, the server's
 // default threshold (see genUUIDScore).
 //
-// A higher score would beat a GLiNER LOCATION span and leave part of the pair
-// in clear text (TestGeo_LosesToNERSpans). A higher-scoring pattern sub-span
-// evicts the geo finding (TestGeoEngine_ZipInFraction).
+// RemoveConflicts never lets a geo finding displace an overlapping one, so
+// GLiNER LOCATION spans keep their type (TestGeo_LosesToNERSpans). A
+// higher-scoring pattern sub-span takes its own bytes and geo covers the rest.
 const genGeoScore = 0.30
 
 const (

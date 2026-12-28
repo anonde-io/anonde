@@ -35,6 +35,7 @@ type gaugesCollector struct {
 	vaultStats   func() Stats
 	storeStats   func() Stats
 	customRecogs func() int
+	configRecogs func() int
 	nerEnabled   func() bool
 	build        BuildInfo
 
@@ -43,6 +44,7 @@ type gaugesCollector struct {
 	descStoreEntries *prometheus.Desc
 	descStoreBytes   *prometheus.Desc
 	descCustomRecogs *prometheus.Desc
+	descConfigRecogs *prometheus.Desc
 	descNERFlag      *prometheus.Desc
 	descBuildInfo    *prometheus.Desc
 }
@@ -53,9 +55,12 @@ type gaugesCollector struct {
 // omits the corresponding metric; useful for tests and for backends
 // that can't cheaply report their state.
 type GaugesConfig struct {
-	Vault             func() Stats
-	Store             func() Stats
+	Vault func() Stats
+	Store func() Stats
+	// CustomRecognizers backs anonde_custom_recognizers; it counts the whole registry, built-ins included.
 	CustomRecognizers func() int
+	// ConfigRecognizers backs anonde_config_recognizers: recognizers added by ANONDE_RECOGNIZERS_CONFIG.
+	ConfigRecognizers func() int
 	NEREnabled        func() bool
 	Build             BuildInfo
 }
@@ -70,6 +75,7 @@ func RegisterGauges(reg *prometheus.Registry, cfg GaugesConfig) prometheus.Colle
 		vaultStats:   cfg.Vault,
 		storeStats:   cfg.Store,
 		customRecogs: cfg.CustomRecognizers,
+		configRecogs: cfg.ConfigRecognizers,
 		nerEnabled:   cfg.NEREnabled,
 		build:        cfg.Build,
 
@@ -96,6 +102,11 @@ func RegisterGauges(reg *prometheus.Registry, cfg GaugesConfig) prometheus.Colle
 		descCustomRecogs: prometheus.NewDesc(
 			"anonde_custom_recognizers",
 			"Number of recognizers currently registered (the recognizer registry size).",
+			nil, nil,
+		),
+		descConfigRecogs: prometheus.NewDesc(
+			"anonde_config_recognizers",
+			"Number of custom recognizers added by the recognizer config file (ANONDE_RECOGNIZERS_CONFIG); 0 without one.",
 			nil, nil,
 		),
 		descNERFlag: prometheus.NewDesc(
@@ -126,6 +137,9 @@ func (c *gaugesCollector) Describe(ch chan<- *prometheus.Desc) {
 	}
 	if c.customRecogs != nil {
 		ch <- c.descCustomRecogs
+	}
+	if c.configRecogs != nil {
+		ch <- c.descConfigRecogs
 	}
 	if c.nerEnabled != nil {
 		ch <- c.descNERFlag
@@ -158,6 +172,9 @@ func (c *gaugesCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 	if c.customRecogs != nil {
 		ch <- prometheus.MustNewConstMetric(c.descCustomRecogs, prometheus.GaugeValue, float64(c.customRecogs()))
+	}
+	if c.configRecogs != nil {
+		ch <- prometheus.MustNewConstMetric(c.descConfigRecogs, prometheus.GaugeValue, float64(c.configRecogs()))
 	}
 	if c.nerEnabled != nil {
 		v := 0.0

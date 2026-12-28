@@ -24,7 +24,7 @@ Fields sent:
 | `uptime_seconds` | `86400` |
 | `request_count` | `1245` |
 | `error_count` | `3` |
-| `entity_counts` | `{"PERSON": 412, "EMAIL_ADDRESS": 89}` |
+| `entity_counts` | `{"PERSON": 412, "EMAIL_ADDRESS": 89}`. Only the entity types of the built-in recognizers are sent by name. Findings of your own recognizers (from `ANONDE_RECOGNIZERS_CONFIG`, whatever type they emit, or ad-hoc recognizers sent to `/presidio/analyze`), and any other type that is not built in, are counted under `CUSTOM`, so type names you or a client made up never leave the host. Local Prometheus metrics keep the real names of config-file recognizers; ad-hoc `/presidio/analyze` findings are recorded there as `CUSTOM` too. |
 | `p95_latency_ms` | `42.1` |
 | `activated_anonymize` | `true` once any create-anonymization request has succeeded since the process started |
 | `activated_reveal` | `true` once any reveal request has succeeded since the process started |

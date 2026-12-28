@@ -7,11 +7,15 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/anonde-io/anonde/internal/metrics"
+	"github.com/anonde-io/anonde/internal/textscan"
 )
 
 // ansiEscapeRE matches ANSI SGR / CSI sequences that real-world log
@@ -117,10 +121,10 @@ type AnalysisConfig struct {
 	// suppress known false positives like fixture emails.
 	AllowList []string
 	allow     *allowTerms // AllowList prepared by PrepareAllowList
-	// DenyList forces findings for the given strings even if no recognizer
-	// fired. Matches are emitted with EntityType="DENY_LIST" and score 1.0.
-	// Use sparingly; for code-names / brand strings that must always be
-	// redacted regardless of recognizer coverage.
+	// DenyList forces DENY_LIST findings (score 1.0) for the given strings
+	// even if no recognizer fired. Matching is case-insensitive and by
+	// substring; overlapping or touching hits merge. A term also on AllowList
+	// is not matched. Use sparingly, for code-names and brand strings.
 	DenyList []string
 
 	// ContextEnhancement overrides defaults for the context-keyword score
@@ -241,7 +245,7 @@ func NewAnalyzerEngine(registry *RecognizerRegistry) *AnalyzerEngine {
 //  4. Merge results.
 //  5. Apply context-keyword score boost (so a weak pattern hit can clear a
 //     score threshold when "phone:" / "ssn:" / etc. appears nearby).
-//  6. Apply DenyList (forced findings) and AllowList (drop false positives).
+//  6. Apply AllowList (drop false positives) and DenyList (forced findings).
 //  7. Filter below ScoreThreshold.
 //  8. Resolve span conflicts (keep highest score, then longest).
 //  9. Map offsets back to the caller's text. If normalization changed the
@@ -269,10 +273,10 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 	if allow == nil {
 		allow = newAllowTerms(cfg.AllowList)
 	}
-	denyList, allowSet := cfg.DenyList, allow.rawSet
+	denyList, allowList, allowSet := cfg.DenyList, allow.raw, allow.rawSet
 	if !cfg.DisableTextNormalization {
 		norm = normalizeText(cleanText)
-		denyList, allowSet = normalizeTerms(denyList), allow.normalizedSet
+		denyList, allowList, allowSet = normalizeTerms(denyList), allow.normalized, allow.normalizedSet
 	}
 	text = norm.text
 
@@ -517,7 +521,7 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 	conflictCB := func(winner, loser RecognizerResult) {
 		rec.ConflictResolved(conflictKind(winner), conflictKind(loser))
 	}
-	all, allowedHits := refineFindings(text, all, candidates, cfg, denyList, allowSet, nil, conflictCB)
+	all, allowedHits := refineFindings(text, all, candidates, cfg, denyList, allowList, allowSet, nil, conflictCB)
 
 	// 9a. Normalized text -> cleanText.
 	all = norm.findingsToSource(all)
@@ -530,7 +534,7 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 	// pass allowed are dropped, so a raw surface cannot bring it back.
 	if norm.changed {
 		srcAll = append(clampSpans(cleanText, srcAll), norm.findingsToSource(nerAll)...)
-		shadow, _ := refineFindings(cleanText, srcAll, candidates, cfg, cfg.DenyList, allow.rawSet, norm.findingsToSource(allowedHits), nil)
+		shadow, _ := refineFindings(cleanText, srcAll, candidates, cfg, cfg.DenyList, allow.raw, allow.rawSet, norm.findingsToSource(allowedHits), nil)
 		all = backfillFindings(cleanText, all, shadow, cfg.RemoveConflicts)
 	}
 
@@ -551,7 +555,7 @@ func (e *AnalyzerEngine) Analyze(ctx context.Context, text string, cfg AnalysisC
 // refineFindings applies pipeline steps 5 to 8 to findings on text. Findings
 // inside a span of allowedSpans are dropped with the allow-listed ones, which
 // it also returns.
-func refineFindings(text string, all []RecognizerResult, candidates []EntityRecognizer, cfg AnalysisConfig, denyList []string, allowSet map[string]struct{}, allowedSpans []RecognizerResult, conflictCB func(winner, loser RecognizerResult)) (kept, allowed []RecognizerResult) {
+func refineFindings(text string, all []RecognizerResult, candidates []EntityRecognizer, cfg AnalysisConfig, denyList, allowList []string, allowSet map[string]struct{}, allowedSpans []RecognizerResult, conflictCB func(winner, loser RecognizerResult)) (kept, allowed []RecognizerResult) {
 	// 5. Context-keyword score enhancement.
 	if !cfg.DisableContextEnhancement && len(all) > 0 {
 		ctxCfg := cfg.ContextEnhancement
@@ -562,12 +566,13 @@ func refineFindings(text string, all []RecognizerResult, candidates []EntityReco
 		all = EnhanceWithContext(text, all, keywords, ctxCfg)
 	}
 
-	// 6. DenyList (forced redaction) and AllowList (drop false positives).
-	if len(denyList) > 0 {
-		all = append(all, scanDenyList(text, denyList)...)
-	}
+	// 6. AllowList, then DenyList. The deny scan skips terms that are also
+	// allowed, so a term on both lists is not redacted.
 	if (len(allowSet) > 0 || len(allowedSpans) > 0) && len(all) > 0 {
 		all, allowed = applyAllowList(text, all, allowSet, allowedSpans)
+	}
+	if len(denyList) > 0 {
+		all = append(all, scanDenyList(text, denyList, allowList)...)
 	}
 
 	// 7. ScoreThreshold filter.
@@ -581,9 +586,10 @@ func refineFindings(text string, all []RecognizerResult, candidates []EntityReco
 		all = filtered
 	}
 
-	// 8. Conflict resolution.
+	// 8. Conflict resolution. The text-aware resolver drops leftover stretches
+	// with nothing to hide, so a lone "\n" is not tokenized.
 	if cfg.RemoveConflicts {
-		all = RemoveConflictsWithCallback(all, conflictCB)
+		all = RemoveConflictsInTextWithCallback(text, all, conflictCB)
 	} else {
 		SortResults(all)
 	}
@@ -611,38 +617,154 @@ func analyzeSourcePass(ctx context.Context, r EntityRecognizer, src string, cfg 
 	return res, true
 }
 
-// scanDenyList returns RecognizerResult for every case-insensitive occurrence
-// of any denylisted string in text. Each finding lands at score 1.0 and is
-// tagged DENY_LIST so callers can route it to a default operator.
-func scanDenyList(text string, deny []string) []RecognizerResult {
-	if text == "" {
+// scanDenyList returns DENY_LIST findings (score 1.0) over every
+// case-insensitive occurrence of a deny term; overlapping or touching hits
+// merge into one finding. A term also on the allow list is skipped. No hit cap:
+// a cap would leave later occurrences in clear text.
+func scanDenyList(text string, deny, allow []string) []RecognizerResult {
+	if text == "" || len(deny) == 0 {
 		return nil
 	}
-	lower := strings.ToLower(text)
+	skip := make(map[string]struct{}, len(deny)+len(allow))
+	for _, a := range allow {
+		skip[strings.ToLower(strings.TrimSpace(a))] = struct{}{}
+	}
+	lower, m := lowerWithOffsets(text)
 	var out []RecognizerResult
+	emit := func(start, end int) {
+		s, e := m.span(start, end)
+		out = append(out, RecognizerResult{
+			Start:          s,
+			End:            e,
+			Score:          1.0,
+			EntityType:     "DENY_LIST",
+			RecognizerName: "DenyListScanner",
+		})
+	}
+	needles := 0
 	for _, raw := range deny {
 		needle := strings.ToLower(strings.TrimSpace(raw))
 		if needle == "" {
 			continue
 		}
-		idx := 0
-		for idx < len(lower) {
-			i := strings.Index(lower[idx:], needle)
-			if i < 0 {
-				break
+		if _, dup := skip[needle]; dup {
+			continue // a duplicate, or also allowed
+		}
+		skip[needle] = struct{}{}
+		needles++
+		runStart, runEnd := -1, -1 // the current merged run, in lower offsets
+		textscan.OverlapRuns(lower, needle, func(start, end int) bool {
+			if runEnd >= start {
+				runEnd = end // touches the run
+				return true
 			}
-			pos := idx + i
-			out = append(out, RecognizerResult{
-				Start:          pos,
-				End:            pos + len(needle),
-				Score:          1.0,
-				EntityType:     "DENY_LIST",
-				RecognizerName: "DenyListScanner",
-			})
-			idx = pos + len(needle)
+			if runEnd >= 0 {
+				emit(runStart, runEnd)
+			}
+			runStart, runEnd = start, end
+			return true
+		})
+		if runEnd >= 0 {
+			emit(runStart, runEnd)
 		}
 	}
-	return out
+	if needles < 2 || len(out) < 2 {
+		return out
+	}
+	// Runs of different terms can overlap or touch too.
+	sort.Slice(out, func(i, j int) bool { return out[i].Start < out[j].Start })
+	merged := out[:1]
+	for _, r := range out[1:] {
+		last := &merged[len(merged)-1]
+		if r.Start <= last.End {
+			if r.End > last.End {
+				last.End = r.End
+			}
+			continue
+		}
+		merged = append(merged, r)
+	}
+	return merged
+}
+
+// lowerEdit maps bytes [dst, dst+dstLen) of a lower-cased copy to bytes
+// [src, src+srcLen) of its source, where the lengths differ.
+type lowerEdit struct{ dst, dstLen, src, srcLen int }
+
+// lowerMap maps offsets in strings.ToLower(s) back to s. It lists only the
+// length-changing runes, in order; nil is the identity.
+type lowerMap []lowerEdit
+
+// lowerChangesLength reports whether strings.ToLower(s) moves any byte offset,
+// including via an invalid byte, which becomes the three-byte U+FFFD.
+func lowerChangesLength(s string) bool {
+	for i := 0; i < len(s); {
+		if s[i] < utf8.RuneSelf {
+			i++
+			continue
+		}
+		r, w := utf8.DecodeRuneInString(s[i:])
+		if utf8.RuneLen(unicode.ToLower(r)) != w {
+			return true
+		}
+		i += w
+	}
+	return false
+}
+
+// lowerWithOffsets returns strings.ToLower(s) and the map back to s.
+func lowerWithOffsets(s string) (string, lowerMap) {
+	if !lowerChangesLength(s) {
+		return strings.ToLower(s), nil
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 8)
+	var m lowerMap
+	for i := 0; i < len(s); {
+		if c := s[i]; c < utf8.RuneSelf {
+			if 'A' <= c && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			b.WriteByte(c)
+			i++
+			continue
+		}
+		r, w := utf8.DecodeRuneInString(s[i:])
+		d := b.Len()
+		b.WriteRune(unicode.ToLower(r))
+		if n := b.Len() - d; n != w {
+			m = append(m, lowerEdit{dst: d, dstLen: n, src: i, srcLen: w})
+		}
+		i += w
+	}
+	return b.String(), m
+}
+
+// span maps [start, end) of the lower-cased copy to source bytes, widening an
+// edge inside a changed rune to the whole rune.
+func (m lowerMap) span(start, end int) (int, int) {
+	return m.offset(start, false), m.offset(end-1, true)
+}
+
+// offset maps byte x of the lower-cased copy to the start of its source rune,
+// or its end when past is set.
+func (m lowerMap) offset(x int, past bool) int {
+	i := sort.Search(len(m), func(k int) bool { return m[k].dst > x }) - 1
+	src, dst := 0, 0 // the last position before x where both copies align
+	if i >= 0 {
+		e := m[i]
+		if x < e.dst+e.dstLen {
+			if past {
+				return e.src + e.srcLen
+			}
+			return e.src
+		}
+		src, dst = e.src+e.srcLen, e.dst+e.dstLen
+	}
+	if past {
+		return src + (x - dst) + 1
+	}
+	return src + (x - dst)
 }
 
 // PrepareAllowList normalizes AllowList once, for a config reused across many
@@ -653,13 +775,16 @@ func (c *AnalysisConfig) PrepareAllowList() {
 }
 
 // allowTerms is AllowList as given (the shadow pass) and normalized like the
-// text (normalizeTerms), each as a trimmed, lower-cased set.
+// text (normalizeTerms), each with its trimmed, lower-cased set.
 type allowTerms struct {
+	raw, normalized       []string
 	rawSet, normalizedSet map[string]struct{}
 }
 
 func newAllowTerms(list []string) *allowTerms {
-	return &allowTerms{rawSet: normalizeAllowList(list), normalizedSet: normalizeAllowList(normalizeTerms(list))}
+	t := &allowTerms{raw: list, normalized: normalizeTerms(list), rawSet: normalizeAllowList(list)}
+	t.normalizedSet = normalizeAllowList(t.normalized)
+	return t
 }
 
 func normalizeAllowList(allow []string) map[string]struct{} {

@@ -53,7 +53,7 @@
     },
     "/v1/anonymizations": {
       "post": {
-        "summary": "CreateAnonymization analyzes content, mints tokens for every\ndetected entity, persists the (token → cleartext) map in the\nvault, and stores the anonymization keyed by (tenant_id, id).",
+        "summary": "CreateAnonymization analyzes content, mints a token for each\ndetected entity, persists the (token → cleartext) map in the\nvault, and stores the anonymization keyed by (tenant_id, id).\nUUIDs are reported but not tokenized, unless entities names UUID\nor a deny_list term lies inside one.",
         "description": "REST: POST /v1/anonymizations   (tenant_id + optional id in body)",
         "operationId": "Service_CreateAnonymization",
         "responses": {
@@ -204,7 +204,7 @@
           },
           {
             "name": "allowList",
-            "description": "allow_list / deny_list: same semantics and limits as AnalyzerOptions, applied to the text the\nPDF pipeline extracts (OCR words in visual mode). Over REST pass them as repeated query\nparameters: ?allow_list=ACME%20GmbH\u0026allow_list=... They add to any server-side default list.",
+            "description": "allow_list / deny_list: same semantics and limits as AnalyzerOptions, applied to the text the\nPDF pipeline extracts (OCR words in visual mode). Over REST pass them as repeated query\nparameters: ?allow_list=ACME%20GmbH\u0026allow_list=... Query strings are often logged, so for\nsensitive terms use Connect or gRPC, where lists travel in the body. They add to any\nserver-side default list.",
             "in": "query",
             "required": false,
             "type": "array",
@@ -654,7 +654,7 @@
           "items": {
             "type": "string"
           },
-          "description": "deny_list forces a finding for every occurrence of each value, even where no recognizer fires.\nMatching is case-insensitive substring (\"ann\" hits \"Hannover\") and sees through ANSI escapes;\nblank and duplicate entries are ignored. Matches report as DENY_LIST, score 1.0, recognizer\nDenyListScanner; inside another finding that one stays, partial overlaps merge into one span.\nSame limits as allow_list, plus at most 100000 matches per request (InvalidArgument, HTTP 400)."
+          "description": "deny_list forces a finding for every occurrence of each value, even where no recognizer fires:\ncase-insensitive substring (\"ann\" hits \"Hannover\"), through ANSI escapes; blank and duplicate\nentries are ignored. Matches report as DENY_LIST, score 1.0, recognizer DenyListScanner; inside\nanother finding that one stays, partial overlaps merge into one span. Same limits as allow_list,\nplus at most 100000 findings (overlapping matches of one term count once, touching ones apart),\nelse InvalidArgument (HTTP 400). Logs/ndjson match within a line, JSON within one string value."
         }
       },
       "description": "AnalyzerOptions are optional overrides for the analyzer pipeline.\nEmpty values fall back to service defaults."

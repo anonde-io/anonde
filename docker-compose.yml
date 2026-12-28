@@ -1,7 +1,7 @@
 # anonde local stack — pick a profile that matches the image variant you want.
 #
 #   docker compose --profile patterns  up    # ~12 MB,    patterns only, text/JSON only
-#   docker compose --profile ner       up    # ~1.13 GB,  GLiNER base + PDF + metrics
+#   docker compose --profile ner       up    # GLiNER base + PDF + metrics
 #
 # Profiles are mutually exclusive: only one runs per `docker compose up`.
 # Both publish the API on the host port set by ANONDE_PORT (default 8081).

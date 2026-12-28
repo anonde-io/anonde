@@ -1,0 +1,27 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "anonde.fullname" . }}
+  labels:
+    {{- include "anonde.labels" . | nindent 4 }}
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  {{- /* Each pod has its own in-memory vault: keep a client on one pod. */}}
+  {{- $affinity := .Values.service.sessionAffinity | default (ternary "ClientIP" "None" (gt (int .Values.replicaCount) 1)) }}
+  sessionAffinity: {{ $affinity }}
+  {{- if eq $affinity "ClientIP" }}
+  sessionAffinityConfig:
+    clientIP:
+      timeoutSeconds: {{ include "anonde.affinityTimeoutSeconds" . }}
+  {{- end }}
+  ports:
+    - name: http
+      port: {{ int .Values.service.port }}
+      targetPort: http
+      protocol: TCP
+  selector:
+    {{- include "anonde.selectorLabels" . | nindent 4 }}

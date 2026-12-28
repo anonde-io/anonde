@@ -21,6 +21,8 @@ From a checkout of this repository:
 go build -o anonde-scan ./cmd/anonde-scan
 ```
 
+`make build-scan` builds it to `bin/anonde-scan` with `CGO_ENABLED=0`.
+
 Or with `go install`, from a release that includes `anonde-scan`:
 
 ```bash
@@ -70,7 +72,8 @@ is read as a path and not as a flag.
 | `--format FORMAT` | `text` | `text`, `json`, `github` or `sarif` (see [Output formats](#output-formats)). |
 | `--entities LIST` | all | Only report these entity types. Comma-separated, repeatable, case-insensitive. An entity type that no recognizer for `--language` can emit is an error (exit 2), so a typo cannot turn the gate into a silent no-op. |
 | `--language LIST` | `en` | Recognizer language(s), comma-separated. Region suffixes are dropped (`en-US` and `en_US` mean `en`). With several, the engine runs once per language and the results are merged, with overlaps resolved once. A language with no language-specific recognizer is a warning: only the language-independent recognizers run for it. Many national ID types are registered under `en` only, so for German text use `--language en,de`, not `de` alone (compare the two `--list-entities` outputs). |
-| `--threshold SCORE` | `0.3` | Minimum score, from 0 to 1. The default is the anonde server's default score floor. |
+| `--threshold SCORE` | `0.3` | Minimum score, from 0 to 1. The default is the anonde server's default score threshold (a test keeps the two equal). |
+| `--config PATH` | none | A recognizer config file in the server's `ANONDE_RECOGNIZERS_CONFIG` format ([CONFIG.md](CONFIG.md)): adds its custom recognizers and turns off the built-ins it lists under `disable`. Their entity types work with `--entities` and `--list-entities`. The file is validated as the server validates it: a missing or invalid file is an error (exit 2), and every problem in an invalid file is printed with its file and, where known, its line and column (`file:line:col:`). A custom recognizer whose score is below `--threshold` and that has no context words is a warning, `anonde-scan: warning: <path>:<line>:<col>: ...`. |
 | `--allow VALUE` | none | Never report a match equal to `VALUE` (case-insensitive, surrounding spaces ignored). Repeatable, one value per flag, so values may contain commas. |
 | `--exclude GLOB` | none | Skip files and directories whose base name or slash-separated path matches `GLOB` ([`path/filepath.Match`](https://pkg.go.dev/path/filepath#Match) syntax; no `**`). Repeatable. A matching directory is not entered, and a file named on the command line is skipped when one of its parent directories below the working directory matches. |
 | `--max-file-bytes N` | `10485760` | Do not read text files larger than `N` bytes. Such a file makes the scan incomplete (exit 3): raise `N` or `--exclude` the file. The default is the server's default request cap (`MAX_CONTENT_BYTES`, 10 MiB). |
@@ -86,7 +89,7 @@ is read as a path and not as a flag.
 |---|---|
 | `0` | The scan completed, and there were no findings, or fewer than `--fail-on`, or `--fail-on 0`. |
 | `1` | The scan completed with at least `--fail-on` findings. |
-| `2` | Invalid flags or arguments (unknown flag, bad value, unknown entity type, no paths). Nothing was scanned. |
+| `2` | Invalid flags or arguments (unknown flag, bad value, unknown entity type, no paths), or a `--config` file that is missing or invalid. Nothing was scanned. |
 | `3` | The scan is incomplete: at least one path could not be read or analyzed (a recognizer failed on it, for example), a text file was over `--max-file-bytes`, or the report could not be written. `3` wins over `1`. Findings from the files that were scanned are still reported. |
 
 A text file that was not scanned may hold PII, so it never lets the gate
@@ -126,7 +129,9 @@ are skipped without changing the exit code.
   Excel "Unicode Text" export) is decoded from UTF-16 and scanned; its
   `start_byte` and `end_byte` still point into the UTF-16 file. UTF-16
   without a byte order mark, and UTF-32, are skipped as binary: convert them
-  to UTF-8 first. A leading byte order mark does not count as a column.
+  to UTF-8 first. A leading byte order mark is not passed to the analyzer
+  and does not count as a column; `start_byte` and `end_byte` still count
+  its bytes, so they stay offsets into the file.
   Each invalid UTF-8 byte (in a Latin-1 or Windows-1252 file, say) is
   analyzed as `?`, so context words stay aligned with the text, and counts
   as one column; `--show-values` prints the file's own bytes.
@@ -355,6 +360,10 @@ any run exited non-zero; treat any non-zero exit as a failure.
   `CREDIT_CARD` shape, and some pass the Luhn check, so even a higher
   `--threshold` does not silence them all. The CI recipes above exclude
   both files.
+- `UUID` and `GEO_COORDINATES` findings score exactly `0.3`, which the
+  default `--threshold 0.3` keeps, so request IDs, object IDs and
+  coordinates in source trees, logs and fixtures are reported. Leave them
+  out with an `--entities` list, or raise `--threshold` above `0.3`.
 - Names, organizations and places come only from heuristic pattern
   recognizers, because there is no NER model. Their recall is limited, and
   together with the format-only ID types they produce most of the false
@@ -369,11 +378,11 @@ matter for your repository, then use `--allow` for known test values and
 | | presidio-cli | anonde-scan |
 |---|---|---|
 | Engine | Presidio analyzer with spaCy NER | anonde patterns engine, no NER |
-| Configuration | `.presidiocli` YAML file, `-c`, `-d` | flags only |
+| Configuration | `.presidiocli` YAML file, `-c`, `-d` | flags, plus `--config` for custom recognizers ([CONFIG.md](CONFIG.md)) |
 | Formats | `standard`, `colored`, `parsable`, `github`, `auto` | `text`, `json`, `github`, `sarif` |
 | Analysis unit | one line at a time | the whole file |
 | Values in output | never printed | omitted unless `--show-values` |
 | Annotation level | `error` only when score is 1.0 | `error` when the findings fail the run |
-| Exit codes | `0` none, `1` findings or bad config, `2` bad arguments | `0`, `1` findings, `2` bad arguments, `3` incomplete scan |
+| Exit codes | `0` none, `1` findings or bad config, `2` bad arguments | `0`, `1` findings, `2` bad arguments or bad `--config`, `3` incomplete scan |
 | Binary detection | skips files that are not valid UTF-8, or that have control bytes in the first 1024 bytes | skips files with a NUL byte in the first 8000 bytes (git's rule); other files, including non-UTF-8 text and UTF-16 with a byte order mark, are scanned |
 | Size cap | none | `--max-file-bytes`; an unread text file fails the scan (exit 3) |

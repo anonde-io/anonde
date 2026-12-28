@@ -81,9 +81,11 @@ const (
 
 // ServiceClient is a client for the anonde.v1.Service service.
 type ServiceClient interface {
-	// CreateAnonymization analyzes content, mints tokens for every
+	// CreateAnonymization analyzes content, mints a token for each
 	// detected entity, persists the (token → cleartext) map in the
 	// vault, and stores the anonymization keyed by (tenant_id, id).
+	// UUIDs are reported but not tokenized, unless entities names UUID
+	// or a deny_list term lies inside one.
 	//
 	// REST: POST /v1/anonymizations   (tenant_id + optional id in body)
 	CreateAnonymization(context.Context, *connect.Request[v1.CreateAnonymizationRequest]) (*connect.Response[v1.CreateAnonymizationResponse], error)
@@ -320,9 +322,11 @@ func (c *serviceClient) RevealPDF(ctx context.Context, req *connect.Request[v1.R
 
 // ServiceHandler is an implementation of the anonde.v1.Service service.
 type ServiceHandler interface {
-	// CreateAnonymization analyzes content, mints tokens for every
+	// CreateAnonymization analyzes content, mints a token for each
 	// detected entity, persists the (token → cleartext) map in the
 	// vault, and stores the anonymization keyed by (tenant_id, id).
+	// UUIDs are reported but not tokenized, unless entities names UUID
+	// or a deny_list term lies inside one.
 	//
 	// REST: POST /v1/anonymizations   (tenant_id + optional id in body)
 	CreateAnonymization(context.Context, *connect.Request[v1.CreateAnonymizationRequest]) (*connect.Response[v1.CreateAnonymizationResponse], error)

@@ -67,7 +67,7 @@ func TestParityUKUS_ConstructsAll(t *testing.T) {
 		}
 		// No engine context boost, so scores are fixed.
 		if _, ok := r.(analyzer.ContextProvider); ok {
-			t.Errorf("%s implements ContextProvider; L6 scores are meant to be fixed", r.Name())
+			t.Errorf("%s implements ContextProvider; UK/US scores are meant to be fixed", r.Name())
 		}
 	}
 }

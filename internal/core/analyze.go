@@ -71,6 +71,8 @@ func (s *Service) analysisConfigFor(o analyzerOverrides, analyzable string) (ana
 		Entities:        o.Entities,
 		DisableNER:      o.DisableNER,
 		AllowList:       o.AllowList,
+		// Server-wide (ANONDE_TEXT_NORMALIZATION), never per request.
+		DisableTextNormalization: s.disableTextNormalization,
 	}
 	if o.ScoreThreshold == 0 {
 		cfg.ScoreThreshold = s.defaultScore
@@ -110,7 +112,8 @@ func dropAllowed(text string, findings []analyzer.RecognizerResult, allow map[st
 }
 
 // Analyze runs detection only, on the same segmenting, ANSI strip, UTF-8 repair and merges as
-// Ingest, so its spans are the ones Ingest tokenizes. It never touches the vault or the store.
+// Ingest, so its spans are the ones Ingest reports (it tokenizes all but detect-only types).
+// It never touches the vault or the store.
 //
 // Unlike Ingest, whose offsets are approximate past a JSON escape or ANSI sequence, Analyze maps
 // every span to EXACT byte offsets in req.Content; a span inside an escape is widened to cover it.

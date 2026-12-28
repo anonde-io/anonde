@@ -95,8 +95,8 @@ runs map your label onto a canonical type.
 
 Full pipeline + conflict-resolution rules (NER beats patterns for
 PERSON/ORG/LOC/AGE/PROFESSION/NRP regardless of score) live in
-[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). The full
-70-recognizer table is in [`docs/RECOGNIZERS.md`](docs/RECOGNIZERS.md).
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). The table of all
+127 pattern recognizers is in [`docs/RECOGNIZERS.md`](docs/RECOGNIZERS.md).
 
 ## PR conventions
 
@@ -147,7 +147,14 @@ there's a deliberate reason.
 
 ## Releases
 
-Releases are tagged from `main` by maintainers. If your PR is
+Releases are tagged from `main` by maintainers. Before tagging, a
+maintainer sets `appVersion` in `deploy/helm/anonde/Chart.yaml` to the
+new version, so a default chart install runs the release it documents,
+and checks the `semverCompare` bound of the `recognizersConfig` guard in
+`deploy/helm/anonde/templates/_helpers.tpl`: it must name the last
+release without `ANONDE_RECOGNIZERS_CONFIG` support.
+
+If your PR is
 user-visible, add an entry under `## [Unreleased]` in
 [`CHANGELOG.md`](CHANGELOG.md) under the appropriate Keep-a-Changelog
 heading (Added / Changed / Deprecated / Removed / Fixed / Security).

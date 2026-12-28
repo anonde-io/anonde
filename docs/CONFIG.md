@@ -76,7 +76,14 @@ the container.
 
 **Kubernetes:** the Helm chart in `deploy/helm/anonde` has a
 `recognizersConfig` value that writes the file to a ConfigMap, mounts it
-at `/etc/anonde/recognizers` and sets the variable.
+at `/etc/anonde/recognizers` and sets the variable. Images up to 0.2.0
+do not read the variable, so set `image.tag` to a newer release; the
+chart refuses to render with an older tag
+([chart README](../deploy/helm/anonde/README.md#custom-recognizers)).
+
+**anonde-scan:** `anonde-scan --config anonde-config/recognizers.yaml`
+applies the same file to an offline scan of files or stdin, with the
+same validation ([CLI.md](CLI.md)).
 
 ## Schema reference
 
@@ -203,41 +210,35 @@ every request.
 
 ### Overlapping findings
 
-When a custom finding overlaps another finding, the higher score wins.
-For `PERSON`, `ORGANIZATION`, `LOCATION`, `AGE`, `PROFESSION` and `NRP`,
-an NER finding of the same type wins over a pattern finding, unless the
-pattern span strictly contains it.
+When a custom finding overlaps another finding, the higher score decides
+which type labels the shared text. For `PERSON`, `ORGANIZATION`,
+`LOCATION`, `AGE`, `PROFESSION` and `NRP`, an NER finding of the same
+type wins over a pattern finding, unless the pattern span strictly
+contains it. The full rules are in
+[ARCHITECTURE.md](ARCHITECTURE.md#conflict-resolution-the-non-obvious-part).
 
-The winner replaces the loser entirely; the two spans are not merged.
-So if your finding sits inside a wider finding, or starts where it
-starts, and scores higher, the rest of the wider span is no longer
-redacted. Two examples:
+Losing a conflict never un-redacts text. The part of the losing finding
+that the winner does not cover stays a finding, with the loser's type
+and score; only parts without a letter or digit and with at most one
+other visible character (a lone separator, space or line break) are
+dropped. Two examples:
 
-- `deny_list: [Bluebird]` at the default score `1.0`: the URL
-  `https://bluebird.example.org/patients/4711` used to be one URL
-  finding (score `0.6`); now only `bluebird` is replaced and the rest of
-  the URL stays in clear.
+- `deny_list: [Bluebird]` at the default score `1.0` on the URL
+  `https://bluebird.example.org/patients/4711` (a URL finding, score
+  `0.6`): `bluebird` is reported under your type, and the rest of the
+  URL stays redacted as `URL`, in two pieces (`https://` and
+  `.example.org/patients/4711`).
 - A deny list of first names with `supported_entity: PERSON` at `1.0`:
-  in "Die Patientin Anna Schulz wurde aufgenommen." the built-in finding
-  `Anna Schulz` (score `0.85`) loses to `Anna`, and `Schulz` stays in
-  clear.
+  in "Die Patientin Anna Schulz wurde aufgenommen." `Anna` comes back as
+  your finding and ` Schulz` (with its leading space) as the rest of the
+  built-in `PERSON` finding.
 
-The same holds for a pattern that matches inside a URL, a name, an
-address, a file path or a longer ID, and for a finding that only partly
-overlaps a lower-scoring one.
-
-So:
-
-- Keep custom scores no higher than the findings your values can sit
-  inside. A score equal to or below the wider finding's score leaves the
-  wider finding in place (the URL recognizer scores `0.6`).
-- Context words lift a score by `0.35`, and they apply per entity type,
-  including context words from other recognizers of the same type. A
-  context word next to a value can therefore push a score you kept low
-  over the wider finding's score.
-- Run sample text from your own traffic through
-  `POST /v1/anonymizations` and check `findings` before you rely on a
-  custom recognizer.
+What a high custom score can change is the label: the shared text is
+reported, and tokenized, under the winner's type, so one wider finding
+can come back as several. Run sample text from your own
+traffic through `POST /v1/analyses` (detection only, nothing stored) and
+check `findings` before you rely on a custom recognizer. `anonde-scan
+--config` runs the same check on files offline ([CLI.md](CLI.md)).
 
 Custom recognizers are pattern recognizers: the per-request
 `disable_ner` option does not skip them.
@@ -245,9 +246,12 @@ Custom recognizers are pattern recognizers: the per-request
 ### Metrics and telemetry
 
 The local Prometheus metrics (`METRICS_BIND`) label custom findings with
-your entity type and recognizer name. The anonymous telemetry heartbeat
-(see [`TELEMETRY.md`](TELEMETRY.md)) counts them under the single type
-`CUSTOM`: your type and recognizer names never leave the host.
+your entity type and recognizer name, and the gauge
+`anonde_config_recognizers` reports how many recognizers the file added
+(0 without a file). The anonymous telemetry heartbeat (see
+[`TELEMETRY.md`](TELEMETRY.md)) counts custom findings under the single
+type `CUSTOM`, even when a custom recognizer emits a built-in type such
+as `PHONE_NUMBER`: your type and recognizer names never leave the host.
 
 ## Turning built-in recognizers off
 
@@ -301,7 +305,8 @@ rejects:
   NER recognizer;
 - a missing, unreadable or over-16-MiB file.
 
-Every problem is reported at once, with its file, line and column:
+Every problem is reported at once, with its file and, where known, its
+line and column:
 
 ```text
 ANONDE_RECOGNIZERS_CONFIG: recognizer config bad.yaml is invalid (3 problems):

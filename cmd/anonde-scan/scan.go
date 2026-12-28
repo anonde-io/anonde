@@ -337,9 +337,19 @@ func (s *scanner) scanTarget(ctx context.Context, t target) ([]finding, *skipEnt
 		return nil, &skipEntry{Path: t.path, Reason: skipBinary, Size: int64(len(data))}, nil
 	}
 	text := src.text
-	results, err := s.analyze(ctx, text)
+	// Analyze past a leading BOM (the normalizer strips U+FEFF and would then run
+	// an extra pass), then shift spans back so offsets cover the whole text.
+	bom := 0
+	if strings.HasPrefix(text, utf8BOM) {
+		bom = len(utf8BOM)
+	}
+	results, err := s.analyze(ctx, text[bom:])
 	if err != nil {
 		return nil, nil, err
+	}
+	for i := range results {
+		results[i].Start += bom
+		results[i].End += bom
 	}
 	// Sorted, non-overlapping results keep the line index cursor linear.
 	idx := newLineIndex(text)
@@ -464,5 +474,6 @@ func (s *scanner) analyze(ctx context.Context, text string) ([]analyzer.Recogniz
 		kept = append(kept, r)
 	}
 	all = kept
-	return analyzer.RemoveConflicts(all), nil
+	// The text-aware resolver drops stretches with no letter or digit.
+	return analyzer.RemoveConflictsInText(text, all), nil
 }

@@ -1,0 +1,257 @@
+# Default values for the anonde chart.
+#
+# anonde has NO built-in authentication. Keep the Service internal
+# (ClusterIP) and put your own gateway / mTLS in front of it. The
+# reveal endpoints return the original cleartext. See SECURITY.md.
+
+# -- Image variant. patterns: regex + checksum recognizers only, small.
+# ner: adds GLiNER detection and PDF redaction/OCR; ~4.9 GiB RAM by
+# default, ~2.4 GiB with pdf.enabled=false (see "resources").
+variant: patterns
+
+image:
+  repositories:
+    patterns: ghcr.io/anonde-io/anonde
+    ner: ghcr.io/anonde-io/anonde-ner
+  # Empty = the chart's appVersion. Release tags carry no "v" prefix.
+  tag: ""
+  # Optional digest pin (sha256:...). Wins over tag when set.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# -- Number of pods. Each pod has its own vault, so a token reveals only
+# on the pod that minted it; with more than one replica the Service uses
+# ClientIP affinity. Must be 1 with persistence (bbolt is single-writer).
+replicaCount: 1
+
+# -- Deployment strategy. {} = Recreate with persistence (bbolt file lock),
+# otherwise RollingUpdate with maxSurge 0 and maxUnavailable 1: a rollout
+# empties the in-memory vault either way, and a surge pod would need a
+# second full memory slot on the node. With persistence only Recreate is
+# accepted.
+strategy: {}
+
+serviceAccount:
+  create: true
+  # Empty = the release fullname.
+  name: ""
+  annotations: {}
+  # anonde never calls the Kubernetes API.
+  automountServiceAccountToken: false
+
+podAnnotations: {}
+podLabels: {}
+
+# The images run as root by default; 65532 is the distroless "nonroot"
+# user. fsGroup makes the data and /tmp volumes writable for it.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+# Read-only root filesystem; only the data dir and /tmp (PDF/OCR scratch)
+# are writable.
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+# Port the server listens on (ANONDE_ADDR); REST, Connect and gRPC share it.
+containerPort: 8080
+
+service:
+  # ClusterIP keeps the unauthenticated API inside the cluster.
+  type: ClusterIP
+  port: 8080
+  annotations: {}
+  # Empty = "None" for one replica, "ClientIP" for more than one.
+  sessionAffinity: ""
+  # -- ClientIP affinity timeout in seconds (1 to 86400). "" = 86400, the
+  # Kubernetes maximum. A client idle for longer, or one whose IP changes,
+  # can reach another pod, whose vault does not hold its tokens.
+  sessionAffinityTimeoutSeconds: ""
+
+config:
+  # -- ANONDE_MAX_CONCURRENT_REQUESTS; over-cap requests get HTTP 429.
+  # "" = 16 for patterns, ceil(1.5 x gliner.poolSize) for ner
+  # (docs/DEPLOYMENT.md). 0 = unlimited, which needs your own "resources".
+  maxConcurrentRequests: ""
+  # -- MAX_CONTENT_BYTES body cap in bytes (an integer, not "10Mi").
+  # "" = 1 MiB for patterns, 10 MiB for ner. Larger values raise the
+  # automatic memory. 0 = no cap, which needs your own "resources".
+  maxContentBytes: ""
+  # -- ANONDE_VAULT_TTL (Go duration, e.g. 30m). "" = no expiry; see
+  # retainedMemoryMiB for the memory cost.
+  vaultTTL: ""
+  # -- ANONDE_STORE_TTL (Go duration). "" = no expiry.
+  storeTTL: ""
+
+# Settings for variant=ner. Ignored for patterns.
+gliner:
+  # -- GLINER_POOL_SIZE. One inference per instance, ~900 MiB each (FP32).
+  # The automatic memory and concurrency cap grow with it. Minimum 1.
+  poolSize: 1
+  # -- WARMUP_ON_START=1: load the model before the pod is ready, so the
+  # first request does not pay the cold start.
+  warmupOnStart: true
+
+pdf:
+  # -- ANONDE_PDF_ENABLED: mounts POST /v1/anonymizations/pdf and loads the
+  # signature detector. "" = on for ner, off for patterns (true + patterns fails).
+  enabled: ""
+
+# -- Persistent vault: STORE_BACKEND=bbolt on a PVC at /var/lib/anonde.
+# false = in-memory vault, lost on pod restart. Forces replicaCount 1 and
+# the Recreate strategy (bbolt file lock).
+persistence:
+  enabled: false
+  # Use an existing claim instead of creating one.
+  existingClaim: ""
+  # "" = cluster default StorageClass. "-" = no class (storageClassName: "").
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 1Gi
+  annotations: {}
+
+vault:
+  encryptionKey:
+    # -- Secret holding ANONDE_VAULT_KEY, a base64 32-byte key (AES-256-GCM
+    # at rest). Required with persistence unless allowPlaintext. Create:
+    #   kubectl create secret generic anonde-vault-key \
+    #     --from-literal=ANONDE_VAULT_KEY="$(openssl rand -base64 32)"
+    existingSecret: ""
+    secretKey: ANONDE_VAULT_KEY
+  # -- Store the vault unencrypted. Test clusters only: it holds the original PII.
+  allowPlaintext: false
+
+# -- Custom recognizer config (ANONDE_RECOGNIZERS_CONFIG), format in
+# docs/CONFIG.md. Needs an image that supports it; older ones ignore it.
+recognizersConfig:
+  enabled: false
+  # Use an existing ConfigMap instead of the inline content below.
+  existingConfigMap: ""
+  # Key inside the ConfigMap that holds the YAML file.
+  key: recognizers.yaml
+  # Mount directory; the env var points at <mountPath>/<key>.
+  mountPath: /etc/anonde/recognizers
+  # Inline YAML written verbatim to the ConfigMap; needs a top-level
+  # "version: 1". Read once at boot: restart the pod after editing an
+  # existingConfigMap.
+  content: ""
+
+metrics:
+  # -- Start the Prometheus listener (METRICS_BIND) on its own port and
+  # ClusterIP Service, apart from the API. Implied by serviceMonitor.enabled.
+  enabled: false
+  port: 9090
+  service:
+    annotations: {}
+  serviceMonitor:
+    # -- Create a ServiceMonitor (needs the Prometheus Operator CRDs).
+    enabled: false
+    # "" = the release namespace.
+    namespace: ""
+    labels: {}
+    interval: 30s
+    scrapeTimeout: 10s
+
+telemetry:
+  # -- Anonymous 24 h heartbeat (docs/TELEMETRY.md); false sets ANONDE_TELEMETRY=off.
+  enabled: true
+  # -- ANONDE_OFFLINE=1: block the server's own outbound calls (today: telemetry).
+  offline: false
+
+probes:
+  # Startup uses GET /healthz: 503 while the model gates run. Without a
+  # readiness probe the pod turns ready once startup passes.
+  startup:
+    enabled: true
+    periodSeconds: 5
+    timeoutSeconds: 3
+    # "" = 12 for patterns; 132 for ner (5 min verification + 5 min
+    # warmup + 1 min, docs/DEPLOYMENT.md).
+    failureThreshold: ""
+  # GET /healthz. Off by default: after startup it fails (429) only when
+  # the concurrency cap is full, which takes a busy pod out of the Service
+  # and sends its clients to a pod that cannot reveal their tokens.
+  # Enable it when the startup probe is off.
+  readiness:
+    enabled: false
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  liveness:
+    enabled: true
+    # tcp: TCP connect to the API port (default).
+    # http: GET /v1/health. It counts against the concurrency cap, so under
+    # saturation (e.g. long PDF jobs) it returns 429 and the kubelet
+    # restarts a busy pod, losing an in-memory vault.
+    type: tcp
+    periodSeconds: 20
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+# -- Memory (MiB) reserved for vault and store entries and the bbolt cache.
+# "" = 256 for patterns, 512 for ner. The in-memory store is unbounded and
+# a TTL only drops old entries: raise this to match traffic x TTL, or
+# enable persistence.
+retainedMemoryMiB: ""
+
+# -- Container resources. With no memory request or limit set here, the chart
+# plans memory and sets GOMEMLIMIT (0.2.0 images):
+#   in-flight  = 64 + bodyMiB x (40 + 20 x (cap - 1)), x1.5 with persistence
+#   GOMEMLIMIT = in-flight + retainedMemoryMiB + 32 (patterns) / 256 (ner)
+#   limit      = GOMEMLIMIT x 10/9 (patterns: min 512Mi)
+#   ner adds 900 per gliner.poolSize; PDF adds 840 + 1100 + 550 per extra request.
+# CPU request 250m (patterns) / 1 (ner), no CPU limit. Keys set here are merged
+# over the plan; setting a memory request or limit turns the plan off.
+resources: {}
+
+# /tmp emptyDir size limit (PDF rasterisation scratch). "" = no limit.
+tmpSizeLimit: ""
+
+# -- Seconds the pod keeps serving after Kubernetes starts taking it out of
+# the Service. The server does not drain on SIGTERM, so a request still
+# running when the sleep ends is cut off: raise it to cover your longest
+# request (PDF/OCR jobs). Needs Kubernetes 1.30+ (the image has no shell
+# for an exec hook); skipped on older clusters. 0 = off.
+preStopSleepSeconds: 10
+# -- "" = preStopSleepSeconds + 30. Must be larger than preStopSleepSeconds.
+terminationGracePeriodSeconds: ""
+
+# -- NetworkPolicy for the pod. ClusterIP is not an access boundary: any
+# pod in the cluster can call the reveal endpoints. Needs a network plugin
+# that enforces NetworkPolicy.
+networkPolicy:
+  enabled: false
+  # NetworkPolicyPeer list allowed to reach the API port. [] = pods in the
+  # release namespace.
+  from: []
+  # Peers allowed to reach the metrics port. [] = pods in the release namespace.
+  metricsFrom: []
+
+# Extra env vars, appended after the chart's own. Use for any knob in
+# docs/DEPLOYMENT.md the chart does not model, e.g. GLINER_THRESHOLD or
+# ANONDE_ORT_INTRA_OP_THREADS. A variable the chart sets itself is refused:
+# set its value instead. Secrets belong in extraEnvFrom or valueFrom.
+extraEnv: []
+extraEnvFrom: []
+extraVolumes: []
+extraVolumeMounts: []
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+priorityClassName: ""

@@ -106,11 +106,11 @@ func (r *DEDateContextRecognizer) Analyze(_ context.Context, text string, _ []st
 	if text == "" {
 		return nil, nil
 	}
-	lower := strings.ToLower(text)
 	var out []analyzer.RecognizerResult
 
 	tryEmit := func(start, end int, score float64) {
-		window := lower[max(start-deDateContextWindow, 0):start]
+		// Lower-case after cutting: ToLower(text) offsets drift ("ẞ" -> "ß").
+		window := strings.ToLower(text[max(start-deDateContextWindow, 0):start])
 		// Pass 1: explicit date-related triggers (highest confidence).
 		for _, trig := range deDateContextTriggers {
 			if strings.Contains(window, trig) {

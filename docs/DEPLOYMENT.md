@@ -2,10 +2,17 @@
 
 anonde ships two Docker variants of the same `cmd/anonde` HTTP service. Pick per workload.
 
-| File | What it ships | Image size | When to use |
+| File | What it ships | Image size (compressed) | When to use |
 |---|---|---:|---|
 | `Dockerfile.anonde` | Pure Go binary, no NER, no CGO | ~12 MB | patterns-only deployments; max throughput |
-| `Dockerfile.anonde-ner` | Same binary + libonnxruntime + baked GLiNER BASE model | ~770 MB | production: detects PERSON/ORG/etc. via GLiNER. Bench Σ ALL ≈ 12.9% leak rate across 30 corpora. |
+| `Dockerfile.anonde-ner` | Same binary + libonnxruntime + baked GLiNER BASE model, plus tesseract, poppler and the signature model for the PDF endpoint | 1.19 GB | production: detects PERSON/ORG/etc. via GLiNER. Bench Σ ALL ≈ 12.9% leak rate across 30 corpora. |
+
+Image sizes are those of the published 0.2.0 linux/arm64 images
+(`ghcr.io/anonde-io/anonde:0.2.0` and `ghcr.io/anonde-io/anonde-ner:0.2.0`)
+as Docker 29 reports them: the compressed size is what `docker pull`
+downloads (12.4 MB and 1.19 GB). With Docker's containerd image store,
+the NER image then takes 2.66 GB of disk. No build instruction in either
+Dockerfile has changed since 0.2.0; the amd64 images were not measured.
 
 ## Running a variant
 
@@ -19,14 +26,16 @@ Two peer entry points; both build the same image you'd ship.
 
 Compose profiles are mutually exclusive: only one runs per `docker compose up`. Both publish the API on `${ANONDE_PORT:-8081}`; the NER profile additionally exposes Prometheus on `${METRICS_PORT:-9090}`. No volumes; models are baked into the NER image; persist the vault with a bbolt path (see "Vault + request limits" below) if you need state across restarts.
 
+For Kubernetes, see [Kubernetes (Helm)](#kubernetes-helm).
+
 ## NER image internals
 
-- Uses `gcr.io/distroless/cc-debian12` (needs glibc for libonnxruntime).
-- Downloads `libonnxruntime.so.1.26.0` from Microsoft's release tarball at build time and copies it to `/usr/lib/x86_64-linux-gnu/libonnxruntime.so.1`.
-- Bakes the GLiNER ONNX + tokenizer into `/models/` so first-request startup needs no outbound network.
-- Warms the recognizer at process start via `WARMUP_ON_START=1` so the first user request doesn't pay the model-init cost.
+- Runtime base is `debian:bookworm-slim` (glibc for libonnxruntime, plus `poppler-utils` and `tesseract-ocr` for the PDF endpoint). The patterns-only image runs on `gcr.io/distroless/static-debian12`.
+- At build time, fetches onnxruntime 1.26.0 (`ARG ONNXRUNTIME_VERSION`) from the `Microsoft.ML.OnnxRuntime` NuGet package, checks the library against a pinned SHA256 per architecture (amd64, arm64), and installs it at `/lib/libonnxruntime.so.1` (`ORT_SO_PATH`).
+- Bakes the GLiNER FP32 ONNX (`GLINER_ONNX_FILE=onnx/model.onnx`) and tokenizer, and the YOLOS signature model, into `/models/`, so startup needs no outbound network.
+- At boot the server verifies that the model loads and detects (fail-closed, see `ANONDE_ALLOW_NER_FALLBACK` below). The image does not set `WARMUP_ON_START`; set `WARMUP_ON_START=1` to also prime every pool instance before the first request.
 
-First request after a cold NER deploy is slow (5–30 s) because the ONNX session loads into memory on first inference. Subsequent calls are ~10–100 ms each.
+The boot verification runs the NER recognizer once, which loads its ONNX session before `/healthz` reports ready (the listener is already up, so route traffic on `/healthz`). With a pool (`GLINER_POOL_SIZE` ≥ 2), set `WARMUP_ON_START=1` so every instance is loaded before traffic; otherwise the first requests that reach a cold instance can take 5–30 s. Warm calls take ~10–100 ms each.
 
 In-memory vault and store are cleared on each redeploy, so a token issued under one variant cannot be revealed after switching to the other.
 
@@ -38,7 +47,7 @@ In-memory vault and store are cleared on each redeploy, so a token issued under 
 
 | Value | What it does | Build requirement |
 |---|---|---|
-| `patterns` | No NER. 70 regex/checksum pattern recognizers only. | default Go build |
+| `patterns` | No NER. 127 regex/checksum pattern recognizers only. | default Go build |
 | `gliner` | One GLiNER PII recognizer (span decoder, BASE model). | `-tags ner` + CGO |
 | `gliner-flat` | One GLiNER recognizer with the flat / token decoder (LARGE-style 4-input BIO ONNX exports). | `-tags ner` + CGO |
 
@@ -55,7 +64,7 @@ ORT_SO_PATH=/lib/libonnxruntime.so.1    # arch-neutral path; image is multi-arch
 
 > **Model default note.** The bare `-tags ner` binary's `gliner` backend defaults to the multilingual `onnx-community/gliner_multi_pii-v1` when `GLINER_MODEL` is unset. The shipped NER images and the recommended production config pin `knowledgator/gliner-pii-base-v1.0` via `GLINER_MODEL` (the documented production default) — set it explicitly if you run your own binary.
 
-Memory-constrained deployments can opt back into INT8 at runtime with `GLINER_QUANT=int8` — it auto-resolves the correct per-repo quantized filename (`onnx/model_quint8.onnx` for knowledgator, `onnx/model_quantized.onnx` for onnx-community) without a rebuild. INT8 saves ~240 MB image size at the cost of ~6pp Σ ALL leak rate on multilingual legal / clinical text (measured in the bench matrix). For a smaller pre-built image, rebuild with the INT8 ONNX baked in; runtime `GLINER_QUANT` is the cheaper flip when the FP32 file is already on disk.
+Memory-constrained deployments can opt back into INT8 at runtime with `GLINER_QUANT=int8` — it auto-resolves the correct per-repo quantized filename (`onnx/model_quint8.onnx` for knowledgator, `onnx/model_quantized.onnx` for onnx-community) without a rebuild. INT8 is a smaller model file at the cost of ~6pp Σ ALL leak rate on multilingual legal / clinical text (measured in the bench matrix). For a smaller pre-built image, rebuild with the INT8 ONNX baked in; runtime `GLINER_QUANT` is the cheaper flip when the FP32 file is already on disk.
 
 | Var | Default | What |
 |---|---|---|
@@ -70,26 +79,25 @@ Each `GLiNERRecognizer` serialises its `Analyze()` calls on an internal mutex (t
 | `GLINER_POOL_SIZE` | 1 (single recognizer) | Integer ≥ 2 → builds an N-instance pool for the BASE recognizer (`gliner`) or the FLAT recognizer (`gliner-flat`). |
 | `WARMUP_ON_START` | unset | `1` fires a startup Analyze + pre-warms every pool instance in parallel, so the first user requests don't pay 5–30 s cold init per instance. |
 
-Memory cost is the binding constraint: ~500 MB per BASE instance, ~1.4 GB per LARGE (flat) instance. Sample sizings:
-
-- 2 GB VM, gliner: `GLINER_POOL_SIZE=2` ≈ 1 GB BASE + ~500 MB overhead ≈ 1.5 GB peak.
-- 4 GB VM, gliner-flat: `GLINER_POOL_SIZE=2` ≈ 2.8 GB FLAT + ~500 MB overhead ≈ 3.3 GB peak.
+Memory cost is the binding constraint: about 900 MiB per FP32 BASE instance (measured on the 0.2.0 image; a LARGE flat instance needs more and was not measured), on top of the server's own memory and the in-flight requests below. The Helm chart's [memory plan](../deploy/helm/anonde/README.md#sizing) adds these terms up, with factors measured on the 0.2.0 images; its formula works for any host.
 
 ### HTTP concurrency budget
 
 **The default is unlimited. Set `ANONDE_MAX_CONCURRENT_REQUESTS` on any
 internet-facing or memory-constrained deployment.** With no cap, a burst of
 concurrent requests fans out to a goroutine per candidate recognizer per
-request, so live goroutines scale as `requests × recognizers`, and each
-in-flight request can hold up to `MAX_CONTENT_BYTES` (10 MiB default) of
-buffered body. A memory ceiling worth internalising:
+request, so live goroutines scale as `requests × recognizers`, and a
+request holds many times its body size in memory. Measured on the 0.2.0 images with PII-dense input
+(an entity every few bytes), the worst case is
 
 ```
-peak in-flight memory ≈ ANONDE_MAX_CONCURRENT_REQUESTS × MAX_CONTENT_BYTES
+peak in-flight memory ≈ 64 MiB + body MiB × (40 + 20 × (cap − 1))
 ```
 
-At the 10 MiB default body cap, 32 concurrent requests can pin ~320 MiB before
-any NER model is loaded — enough to OOM a 512 MiB host on its own.
+where `body` is `MAX_CONTENT_BYTES` and `cap` is
+`ANONDE_MAX_CONCURRENT_REQUESTS`; multiply by 1.5 with the bbolt store.
+At the 10 MiB default body cap, a cap of 16 can pin
+64 + 10 × (40 + 20 × 15) = 3,464 MiB before any NER model is loaded.
 
 | Var | Default | What |
 |---|---|---|
@@ -102,10 +110,11 @@ Recommended starting points:
 | Patterns-only | `8 × vCPU` (e.g. `16` on a 2-vCPU box) | Regex fan-out is CPU-bound and sub-millisecond; concurrency is limited by cores, not by a model. |
 | NER (GLiNER) | `1.5 × GLINER_POOL_SIZE` | GLiNER pool instances serialise their inference; a little headroom over the pool lets a burst get a fast 429 instead of a deep mutex queue. Memory-bound, not CPU-bound. |
 
-Hard ceiling on any host: keep `ANONDE_MAX_CONCURRENT_REQUESTS ≤ available_RAM
-/ MAX_CONTENT_BYTES` so a burst of maximum-size bodies can't OOM the process.
-On a 256–512 MiB VM at the 10 MiB body cap that ceiling is ~16–32; lower
-`MAX_CONTENT_BYTES` if you need more concurrency than the ceiling allows.
+Hard ceiling on any host: pick the cap and `MAX_CONTENT_BYTES` so the formula
+above, plus the server's own memory and any NER model instances, fits in the
+RAM you have. On a small VM, lower `MAX_CONTENT_BYTES` rather than the cap:
+the Helm chart's patterns default is a 1 MiB body cap with a cap of 16,
+which the formula puts at 404 MiB of in-flight memory.
 
 ### ORT session tuning
 
@@ -137,13 +146,34 @@ These knobs change detection behaviour and output, not just performance. Default
 | `ANONDE_NER_VERIFY_TIMEOUT` | `5m` | Timeout for the boot-time fail-closed NER verification (above). Raise on slow disks / cold model caches; lower for a tighter boot SLA. |
 | `ANONDE_WARMUP_TIMEOUT` | `5m` | Timeout for the `WARMUP_ON_START` priming call. |
 
+### Detection (both variants)
+
+| Var | Default | What |
+|---|---|---|
+| `ANONDE_RECOGNIZERS_CONFIG` | unset | Path to a YAML file that adds custom recognizers (regex or deny list) and turns built-in ones off, without a rebuild. Read once at boot; the server exits with `file:line` errors if anything in it is invalid. The boot log lists what it added and disabled, and the `anonde_config_recognizers` gauge reports how many recognizers it added. Schema and examples: [CONFIG.md](CONFIG.md). |
+| `ANONDE_TEXT_NORMALIZATION` | on | Before detection, zero-width characters are removed and full-width letters, digits and symbols are folded, so an e-mail split by a zero-width space or an IBAN typed in full-width digits is still found; findings keep offsets into the original text. `off`, `0`, `false` or `no` turns it off, `on`, `1`, `true` or `yes` keeps it on (case-insensitive); any other value is logged and ignored, and normalization stays on. It is set for the whole server, never per request, and covers every surface that analyzes text: `/v1/anonymizations`, `/v1/synthesize`, `/v1/analyses`, `POST /v1/anonymizations/pdf`, `POST /v1/chat/completions` and `/presidio/analyze`. Turning it off is logged at boot. (`anonde-scan` always normalizes.) |
+
+The Presidio-compatible API under `/presidio/` is always mounted, on the
+same port, body cap and concurrency limit as `/v1/`, and with no
+authentication of its own: see [PRESIDIO_COMPAT.md](PRESIDIO_COMPAT.md).
+The boot log says so:
+
+```text
+presidio-compatible REST enabled at /presidio/ (stateless: no vault or store writes, no tokens)
+```
+
+Every surface shares one default score threshold, `0.3`, used when a
+request sends none: `/v1/`, `/presidio/analyze`, the PDF endpoint, and the
+boot warnings for low-scoring custom recognizers. `anonde-scan` uses the
+same default for `--threshold`.
+
 ### Vault + request limits (both variants)
 
 | Var | Default | What |
 |---|---|---|
 | `ANONDE_VAULT_TTL` | `0` (no expiry) | token ↔ cleartext retention. `0` means entries never auto-expire — they live until you `DELETE` them or the process restarts (in-memory backend) / are evicted. Set e.g. `30m` to bound retention. |
 | `ANONDE_STORE_TTL` | `0` (no expiry) | anonymized-document retention. Same `0` = no auto-expiry semantics as above. |
-| `MAX_CONTENT_BYTES` | 10 MiB | request body cap |
+| `MAX_CONTENT_BYTES` | 10 MiB | request body cap. `0` turns the cap off, and then nothing bounds the memory one request can take. |
 
 ### Persistent data directory
 
@@ -172,6 +202,33 @@ Library users and bare-binary deployments see no behaviour change —
 without the anchor, install_id falls back to
 `$XDG_DATA_HOME/anonde/install_id` (or `~/.local/share/anonde/install_id`)
 and bbolt to CWD-relative `anonde.db`, as before.
+
+## Kubernetes (Helm)
+
+The chart in [`deploy/helm/anonde`](../deploy/helm/anonde/README.md) runs
+either image as one Deployment behind a ClusterIP Service:
+
+```bash
+helm install anonde ./deploy/helm/anonde                  # patterns-only
+helm install anonde ./deploy/helm/anonde --set variant=ner
+```
+
+Unless you set `resources` yourself, it derives the pod's memory request,
+limit and `GOMEMLIMIT` from the concurrency cap, body cap and pool size,
+using the measured factors above. It also wires the health probes, an
+optional bbolt volume, the metrics Service and `recognizersConfig` (which
+needs an image newer than 0.2.0). The chart README covers every value.
+Each pod has its own vault, so a reveal has to reach the pod that minted
+the token; with more than one replica the Service defaults to
+`sessionAffinity: ClientIP`, which Kubernetes keeps for at most 86400
+seconds of client inactivity.
+
+`make helm-lint` runs `helm lint` and `helm template` on the chart with
+its defaults and with each `ci/*.yaml` values file, then renders eight
+value sets the chart must refuse and checks that each fails with its own
+error message. Without `helm` it prints
+`helm-lint: SKIPPED: 'helm' is not installed ...` and exits 0; it never
+installs helm. `HELM=/path/to/helm make helm-lint` picks another binary.
 
 ## PDF + OCR
 
@@ -235,7 +292,7 @@ non-zero TTL is set) or deleted.
 |---|---|---|
 | `ANONDE_PDF_ENABLED` | unset | Set to `1` to mount the PDF endpoint pair AND eagerly load the YOLOS signature detector (~500 MB resident). When unset the routes return `501` with a hint pointing at this var. The signature model is always loaded when PDF is enabled; there is no per-deploy way to skip it. |
 | `ANONDE_SIGNATURE_MODEL_PATH` | _(baked path in NER image)_ | Override path to the signature ONNX. The `anonde-ner` image bakes one at `/models/signature/yolos-base-signature-${SIGNATURE_QUANT}.onnx`. |
-| `SIGNATURE_QUANT` | `fp32` | Build arg for `Dockerfile.anonde-ner` selecting the signature ONNX precision baked into the image. `fp32` (~1.13 GB image, recommended), `fp16` (~960 MB), `int8` (~870 MB; measurably worse signature recall, more missed signatures). |
+| `SIGNATURE_QUANT` | `fp32` | Build arg for `Dockerfile.anonde-ner` selecting the signature ONNX precision baked into the image. `fp32` (the default and the published image, recommended), `fp16` or `int8` (a smaller model file and image; `int8` has measurably worse signature recall, more missed signatures). |
 | `SIGNATURE_THRESHOLD` | `0.20` | YOLOS confidence floor. Lower = more aggressive coverage (catches faint logos / stamps the default would miss), higher = fewer false positives. `0.18` is the lowest safe value before the model starts firing on dense text blocks. The default was lowered from the model-published `0.25` to `0.20` after a live test against scanned poprire / real-estate / insurance forms surfaced missed heraldic logos. |
 | `ANONDE_OCR_ENABLED` | _(unset → on if both binaries present)_ | Set to `false` / `0` / `off` to disable the OCR fallback even when the binaries are installed. |
 | `ANONDE_OCR_LANGS` | `eng+deu+fra+spa+ita+ron` | Tesseract language string. Restrict to known-corpus languages (e.g. `eng` alone) for faster OCR; each loaded model costs ~30–50 MB RAM. |
@@ -261,6 +318,7 @@ the `X-Anonde-Tenant` header or `?tenant=<id>`.
 | `mask_char` | `#` | Character used by the `mask` operator. |
 | `ocr_langs` | _(empty → server `ANONDE_OCR_LANGS`)_ | Tesseract languages, plus-separated. URL-encode as `eng%2Bdeu`. |
 | `entities` | _(empty → all)_ | Repeated; detector allow-list, e.g. `entities=PERSON&entities=LOCATION`. |
+| `allow_list` / `deny_list` | _(empty)_ | Repeated; the request allow and deny lists, as `options.allow_list` / `options.deny_list` on `/v1/anonymizations` ([QUICKSTART.md](QUICKSTART.md#8-allow-and-deny-lists)), applied to the text the PDF yields. |
 | `score_threshold` + `score_threshold_set` | analyzer default | Set both to override the boot-time score floor. `score_threshold_set` lets the wire format distinguish "field absent" from "field present and 0". |
 | `disable_ner` | `false` | Skip NER recognizers in the analyzer pipeline for this request. |
 | `dpi` | `200` | Visual-mode rasterisation DPI. |

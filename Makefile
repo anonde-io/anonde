@@ -16,6 +16,9 @@
 GOBIN ?= $(shell go env GOPATH)/bin
 export PATH := $(GOBIN):$(PATH)
 
+# Full path to buf: macOS make 3.81 resolves recipe commands on its own PATH, not the exported one.
+BUF ?= $(firstword $(wildcard $(GOBIN)/buf) buf)
+
 # Single-source values for Docker smoke runs.
 IMAGE      := anonde-smoke
 CONTAINER  := anonde-smoke
@@ -44,12 +47,12 @@ tools: ## Install/refresh protoc-gen-* plugins used by buf generate
 
 .PHONY: proto
 proto: ## Regenerate proto Go code (run after editing proto/)
-	buf generate
+	$(BUF) generate
 	@echo "regenerated gen/; don't forget go test ./internal/..."
 
 .PHONY: proto-lint
 proto-lint: ## buf lint
-	buf lint
+	$(BUF) lint
 
 .PHONY: proto-clean
 proto-clean: ## Wipe gen/ so the next `make proto` is fully fresh
@@ -67,6 +70,10 @@ build: ## go build ./...
 .PHONY: build-ner
 build-ner: ## Build with -tags ner (GLiNER + libonnxruntime required)
 	go build -tags ner ./...
+
+.PHONY: build-scan
+build-scan: ## Build the anonde-scan CLI to bin/anonde-scan (pure Go, CGO_ENABLED=0)
+	CGO_ENABLED=0 go build -o bin/anonde-scan ./cmd/anonde-scan
 
 .PHONY: test
 test: ## Run the whole test suite
@@ -96,6 +103,50 @@ vet: ## go vet ./...
 tidy: ## go mod tidy
 	go mod tidy
 
+##@ Helm chart
+
+HELM       ?= helm
+HELM_CHART := deploy/helm/anonde
+
+# Each must-fail value set has to fail with its own message, not for another reason.
+# Skips (exit 0) without helm.
+.PHONY: helm-lint
+helm-lint: ## helm lint + template the chart (defaults, every ci/*.yaml, must-fail values); skips without helm
+	@if ! command -v $(HELM) >/dev/null 2>&1; then \
+		echo "helm-lint: SKIPPED: '$(HELM)' is not installed or not on PATH. Install Helm 3 to lint $(HELM_CHART) (this target never installs it)."; \
+		exit 0; \
+	fi; \
+	set -e; \
+	echo "helm lint + template: $(HELM_CHART) (values.yaml)"; \
+	$(HELM) lint $(HELM_CHART); \
+	$(HELM) template anonde $(HELM_CHART) >/dev/null; \
+	for f in $(HELM_CHART)/ci/*.yaml; do \
+		echo "helm lint + template: $(HELM_CHART) -f $$f"; \
+		$(HELM) lint $(HELM_CHART) -f "$$f"; \
+		$(HELM) template anonde $(HELM_CHART) -f "$$f" >/dev/null; \
+	done; \
+	fails=0; \
+	must_fail() { \
+		want="$$1"; shift; \
+		if out=$$($(HELM) template anonde $(HELM_CHART) "$$@" 2>&1); then \
+			echo "helm-lint: FAIL: 'helm template $$*' rendered; want an error containing: $$want"; fails=1; \
+		elif ! printf '%s\n' "$$out" | grep -qF -- "$$want"; then \
+			echo "helm-lint: FAIL: 'helm template $$*' failed, but not with: $$want"; printf '%s\n' "$$out"; fails=1; \
+		else \
+			echo "must fail: 'helm template $$*' refused as expected"; \
+		fi; \
+	}; \
+	must_fail "recognizersConfig.enabled needs recognizersConfig.content" --set recognizersConfig.enabled=true; \
+	must_fail "pdf.enabled=true needs variant=ner" --set "variant=patterns,pdf.enabled=true"; \
+	must_fail "persistence.enabled stores the vault" --set persistence.enabled=true; \
+	must_fail "config.maxContentBytes must be a non-negative integer" --set config.maxContentBytes=10Mi; \
+	must_fail "extraEnv sets MAX_CONTENT_BYTES" --set "extraEnv[0].name=MAX_CONTENT_BYTES,extraEnv[0].value=1"; \
+	must_fail "persistence.enabled needs strategy.type Recreate" --set "persistence.enabled=true,vault.allowPlaintext=true,strategy.type=RollingUpdate"; \
+	must_fail "must be larger than preStopSleepSeconds" --set "preStopSleepSeconds=60,terminationGracePeriodSeconds=30"; \
+	must_fail "sessionAffinityTimeoutSeconds must be between 1 and 86400" --set "replicaCount=2,service.sessionAffinityTimeoutSeconds=90000"; \
+	if [ "$$fails" -ne 0 ]; then echo "helm-lint: FAILED"; exit 1; fi; \
+	echo "helm-lint: ok"
+
 ##@ Local run (no Docker)
 
 .PHONY: run
@@ -120,7 +171,7 @@ docker-build: ## Build the patterns-only image ($(IMAGE):patterns)
 	docker build -f Dockerfile.anonde -t $(IMAGE):patterns .
 
 .PHONY: docker-build-ner
-docker-build-ner: ## Build the NER image (~1.13 GB, $(IMAGE):ner, GLiNER base + YOLOS sig + tesseract + poppler)
+docker-build-ner: ## Build the NER image ($(IMAGE):ner; the published 0.2.0 image is 1.19 GB compressed; GLiNER base + YOLOS sig + tesseract + poppler)
 	docker build -f Dockerfile.anonde-ner -t $(IMAGE):ner .
 
 .PHONY: docker-run
