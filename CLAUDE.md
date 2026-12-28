@@ -54,9 +54,10 @@ state.
   model `knowledgator/gliner-pii-base-v1.0` at threshold 0.40, loaded
   from the **FP32** ONNX (`onnx/model.onnx`) by default — the bench
   matrix proved INT8 leaks ~6pp more PII overall (Σ ALL 20.7% FP32 vs
-  26.6% INT8). Memory-constrained deployments can flip back with
-  `GLINER_QUANT=int8` (at the cost of recall on multilingual legal /
-  clinical text). See
+  26.6% INT8). Memory-constrained deployments can rebuild the image with
+  `GLINER_ONNX_FILE=onnx/model_quint8.onnx` (see the Dockerfile header;
+  `GLINER_QUANT=int8` does not override the image's `GLINER_ONNX_FILE`),
+  at the cost of recall on multilingual legal / clinical text. See
   [`bench_findings_2026_05_13.md`](.claude/memory/bench_findings_2026_05_13.md)
   for the model-selection reasoning (multilingual variant rejected for
   score-calibration brittleness).

@@ -24,7 +24,7 @@ Two peer entry points; both build the same image you'd ship.
 | Compose | `docker compose --profile patterns up` | `docker compose --profile ner up` |
 | Raw docker | `docker build -f Dockerfile.anonde -t anonde:patterns . && docker run --rm -p 8081:8080 anonde:patterns` | see [`Dockerfile.anonde-ner`](../Dockerfile.anonde-ner) header |
 
-Compose profiles are mutually exclusive: only one runs per `docker compose up`. Both publish the API on `${ANONDE_PORT:-8081}`; the NER profile additionally exposes Prometheus on `${METRICS_PORT:-9090}`. Each profile mounts a named volume at `/var/lib/anonde`; models are baked into the NER image. To keep the vault across restarts, set `STORE_BACKEND=bbolt` (see "Vault + request limits" below).
+Compose profiles are mutually exclusive: only one runs per `docker compose up`. Both publish the API on `${ANONDE_PORT:-8081}`; the NER profile additionally exposes Prometheus on `${METRICS_PORT:-9090}`. Each profile mounts a named volume at `/var/lib/anonde`; models are baked into the NER image. To keep the vault across restarts, add `STORE_BACKEND: bbolt` and `ANONDE_VAULT_KEY` to the service's `environment:` in `docker-compose.yml` (variables set in your shell are not passed through). Without the key the vault is written in plaintext (see "Vault + request limits" below).
 
 For Kubernetes, see [Kubernetes (Helm)](#kubernetes-helm).
 
@@ -57,14 +57,14 @@ In-memory vault and store are cleared on each redeploy, so a token issued under 
 ANALYZER_BACKEND=gliner
 GLINER_MODELS_DIR=/models
 GLINER_MODEL=knowledgator/gliner-pii-base-v1.0
-GLINER_QUANT=fp32                       # FP32 by default (production)
+GLINER_ONNX_FILE=onnx/model.onnx        # FP32 (production)
 GLINER_THRESHOLD=0.40
 ORT_SO_PATH=/lib/libonnxruntime.so.1    # arch-neutral path; image is multi-arch
 ```
 
 > **Model default note.** The bare `-tags ner` binary's `gliner` backend defaults to the multilingual `onnx-community/gliner_multi_pii-v1` when `GLINER_MODEL` is unset. The shipped NER images and the recommended production config pin `knowledgator/gliner-pii-base-v1.0` via `GLINER_MODEL` (the documented production default) — set it explicitly if you run your own binary.
 
-Memory-constrained deployments can opt back into INT8 at runtime with `GLINER_QUANT=int8`: it auto-resolves the correct per-repo quantized filename (`onnx/model_quint8.onnx` for knowledgator, `onnx/model_quantized.onnx` for onnx-community) without a rebuild. INT8 is a smaller model file at the cost of ~6pp Σ ALL leak rate on multilingual legal / clinical text (measured in the bench matrix). For a smaller pre-built image, rebuild with the INT8 ONNX baked in; runtime `GLINER_QUANT` is the cheaper flip when the FP32 file is already on disk.
+The NER image bakes in only the FP32 file, and its `GLINER_ONNX_FILE` wins over `GLINER_QUANT`, so INT8 on that image needs a rebuild with `GLINER_ONNX_FILE=onnx/model_quint8.onnx` in both ENV blocks of `Dockerfile.anonde-ner`. A binary you run yourself, with `GLINER_ONNX_FILE` unset, picks the per-repo quantized file with `GLINER_QUANT=int8` (`onnx/model_quint8.onnx` for knowledgator, `onnx/model_quantized.onnx` for onnx-community). INT8 is a smaller model file at the cost of ~6pp Σ ALL leak rate on multilingual legal / clinical text (measured in the bench matrix).
 
 | Var | Default | What |
 |---|---|---|
@@ -177,7 +177,7 @@ same default for `--threshold`.
 | `ANONDE_ADDR` | `:8080` | listen address; `$VARS` in it are expanded. Wins over `PORT`. |
 | `PORT` | unset | listen on `:PORT` when `ANONDE_ADDR` is unset. |
 | `STORE_BACKEND` | `memory` | `memory`, or `bbolt` for a vault and store that survive restarts, at `$ANONDE_DATA_DIR/anonde.db` (else `anonde.db` in the working directory). Any other value stops the server. |
-| `ANONDE_VAULT_KEY` | unset | base64 of a 32-byte key. With `bbolt`, vault and store records are sealed with AES-256-GCM; unset, they are stored in plaintext and the server logs a warning. |
+| `ANONDE_VAULT_KEY` | unset | base64 of a 32-byte key. With `bbolt`, records written while the key is set are sealed with AES-256-GCM; unset, they are stored in plaintext and the server logs a warning. Records written before the key was set stay plaintext until they expire or are deleted. Keep the same key once set: a sealed record cannot be read without it. |
 | `ANONDE_VAULT_CACHE_SIZE` | `10000` | entries in the LRU cache in front of the `bbolt` vault; `0` turns it off. |
 
 ### Persistent data directory
