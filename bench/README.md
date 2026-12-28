@@ -16,7 +16,7 @@ bench/
 │   └── ai4privacy_en/       # English PII (ai4privacy/pii-masking-200k; Presidio parity)
 ├── runners/                 # every engine the matrix can score
 │   ├── anonde.go            # unified Go runner — patterns-only / gliner / gliner-flat
-│   ├── presidio.py          # Microsoft Presidio (Python sidecar)
+│   ├── presidio.py          # Presidio (Python sidecar)
 │   ├── gliner.py            # GLiNER PII (Python sidecar, reference for the Go-native build)
 │   └── openai_pf.py         # OpenAI Privacy Filter (Python sidecar)
 ├── probes/                  # diagnostic — not part of the matrix
@@ -54,7 +54,7 @@ The matrix scores these cells:
 |---|---|:---:|:---:|
 | `anonde-patterns` | patterns-only floor (maps to `ghcr.io/anonde-io/anonde`) | ✓ | ✓ |
 | **`anonde-ner`** | **default NER image: patterns + GLiNER (`knowledgator/gliner-pii-base-v1.0`, FP32, threshold 0.40). Maps to `ghcr.io/anonde-io/anonde-ner`.** | ✓ | ✓ |
-| `presidio` | Microsoft Presidio (external baseline competitor) | – | ✓ |
+| `presidio` | Presidio (external baseline competitor) | ✓ | ✓ |
 | `gliner-py` | Python sidecar GLiNER (parity check on the Go-native build) | ✓ | ✓ |
 
 Per-cell output → `bench/corpora/<corpus>/data/anonde_<engine>.jsonl`.

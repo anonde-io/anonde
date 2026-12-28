@@ -21,7 +21,7 @@ parity](#country-and-generic-recognizers-added-for-presidio-parity).
 
 | Region | Recognizers |
 |---|---|
-| Generic / international | `EmailRecognizer` (also internationalised addresses: RFC 6531 local part, IDNA U-label domain, ASCII top-level domain; a local part that ends in Han, Kana or Thai takes the run before `@`) · `PhoneRecognizer` · `CreditCardRecognizer` (Luhn) · `IBANRecognizer` (MOD-97) · `IPAddressRecognizer` · `MACAddressRecognizer` · `URLRecognizer` · `CryptoRecognizer` (Bitcoin/Ethereum/Nano) · `SecretRecognizer` (API keys and tokens) · `DateTimeRecognizer` · `TimeOfDayRecognizer` · `WellKnownOrgRecognizer` (ORGANIZATION gazetteer) · `SocialHandleRecognizer` · `UsernameRecognizer` · `BICRecognizer` · `ISINRecognizer` · `UUIDRecognizer` *new* · `GeoCoordinatesRecognizer` *new* |
+| Generic / international | `EmailRecognizer` (also internationalised addresses: RFC 6531 local part, IDNA U-label domain, ASCII top-level domain; a local part that ends in a script written without spaces (Han, Kana, Thai, Lao, Khmer, Myanmar) takes the run before `@`, up to 64 characters) · `PhoneRecognizer` · `CreditCardRecognizer` (Luhn) · `IBANRecognizer` (MOD-97) · `IPAddressRecognizer` · `MACAddressRecognizer` · `URLRecognizer` · `CryptoRecognizer` (Bitcoin/Ethereum/Nano) · `SecretRecognizer` (API keys and tokens) · `DateTimeRecognizer` · `TimeOfDayRecognizer` · `WellKnownOrgRecognizer` (ORGANIZATION gazetteer) · `SocialHandleRecognizer` · `UsernameRecognizer` · `BICRecognizer` · `ISINRecognizer` · `UUIDRecognizer` *new* · `GeoCoordinatesRecognizer` *new* |
 | English / US | `USSocialSecurityRecognizer` · `USPassportRecognizer` · `USBankRecognizer` · `USDriverLicenseRecognizer` · `USITINRecognizer` · `USZipRecognizer` · `MedicalLicenseRecognizer` · `USNPIRecognizer` (NPI, Luhn + context-gated) · `USDEARecognizer` (DEA, checksum) · `USMBIRecognizer` (Medicare MBI) · `ENAnomalyRecognizer` (clinical-context PERSON) · `ENOrganizationRecognizer` · `ENStreetRecognizer` · `ENPersonRecognizer` · `USABARoutingRecognizer` *new* · `USHealthInsuranceMemberIDRecognizer` *new* · `USPriorAuthorizationRecognizer` *new* · `USClaimNumberRecognizer` *new* · `USPrescriptionNumberRecognizer` *new* · `USReferralNumberRecognizer` *new* · `USProviderTaxIDRecognizer` *new* |
 | United Kingdom | `UKNHSRecognizer` · `UKNINORecognizer` · `UKPostcodeRecognizer` *new* · `UKVehicleRegistrationRecognizer` *new* · `UKPassportRecognizer` *new* · `UKDrivingLicenceRecognizer` *new* |
 | Canada | `CASINRecognizer` *new* · `CAPostalCodeRecognizer` *new* |
@@ -114,7 +114,7 @@ format and checksum come from.
 | `NGNINRecognizer` | `NG_NIN` | 11 digits | required |
 | `NGVehicleRegistrationRecognizer` | `NG_VEHICLE_REGISTRATION` | current and pre-2011 plate formats | required |
 | `PHPassportRecognizer` | `PH_PASSPORT` | current and 2005-2016 formats | required |
-| `PHTINRecognizer` | `PH_TIN` | 9 digits + optional branch code | required |
+| `PHTINRecognizer` | `PH_TIN` | 9 digits + optional branch code of 3 to 5 digits | required |
 | `PHUMIDRecognizer` | `PH_UMID` | CRN format or 12 digits | required |
 | `ZAIDNumberRecognizer` | `ZA_ID_NUMBER` | birth date, citizenship digit, Luhn | not needed |
 | `ZAPassportRecognizer` | `ZA_PASSPORT` | type letter + 8 digits | required |
@@ -126,7 +126,7 @@ format and checksum come from.
 | `ZALicensePlateRecognizer` | `ZA_LICENSE_PLATE` | provincial formats | required |
 | `ZAPhoneRecognizer` | `PHONE_NUMBER` | ICASA numbering plan | not needed for `+27` / `0027` numbers; national forms need a phone word |
 | `UUIDRecognizer` | `UUID` | RFC 9562 version and variant digits; the nil and max UUIDs are not reported | not needed |
-| `GeoCoordinatesRecognizer` | `GEO_COORDINATES` | WGS 84 ranges, five notations (decimal, hemisphere, DMS, `geo:` URI, keyed lat/lon) | only for a bare decimal pair |
+| `GeoCoordinatesRecognizer` | `GEO_COORDINATES` | WGS 84 ranges, five notations (decimal, hemisphere, DMS, `geo:` URI, keyed lat/lon) | only for a bare decimal pair; a pair right after a reported pair in a list (a track) shares its cue |
 
 `UUID` and `GEO_COORDINATES` findings score `0.30`, the server's default
 threshold, so a request with a higher threshold gets none. They never
@@ -239,4 +239,4 @@ handles overlap with existing recognizers automatically; NER preferences
 (PERSON / ORG / LOC / AGE / PROFESSION / NRP) and the full pipeline rules
 live in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-`SupportedLanguages()` returning `"*"` lets the recognizer match any language. NER-named recognizers (name suffix `NERRecognizer`) get auto-skipped under `DisableNER` and under the no-capitals heuristic.
+`SupportedLanguages()` returning `"*"` lets the recognizer match any language. Model-backed recognizers (name suffix `NERRecognizer`, and the GLiNER pool wrappers) are skipped under `DisableNER`.
