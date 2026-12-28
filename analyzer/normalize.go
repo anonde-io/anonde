@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/anonde-io/anonde/internal/textscan"
 )
 
 // Text normalization: Analyze runs recognizers on a copy with zero-width
@@ -486,7 +488,7 @@ func appendUncovered(src string, out []RecognizerResult, r RecognizerResult, cov
 		if k < len(covered) && covered[k][0] < gapEnd {
 			gapEnd = covered[k][0]
 		}
-		if ps, pe := trimLineBreakEdges(src, pos, gapEnd); ps < pe && leftoverHides(src, ps, pe) {
+		if ps, pe := textscan.TrimLineBreakEdges(src, pos, gapEnd); ps < pe && leftoverHides(src, ps, pe) {
 			piece := r
 			piece.Start, piece.End = ps, pe
 			out = append(out, piece)

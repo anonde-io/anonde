@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/anonde-io/anonde/analyzer"
 	"github.com/anonde-io/anonde/internal/metrics"
+	"github.com/anonde-io/anonde/internal/textscan"
 )
 
 // analyzeRequest is Presidio's AnalyzeRequest. Unknown keys are ignored, as
@@ -486,7 +486,7 @@ func mergeFindings(text string, in []finding, b *matchBudget, cb func(winner, lo
 		if onlySpace(text, r.Start, r.End) {
 			continue
 		}
-		r.Start, r.End = trimLineBreakEdges(text, r.Start, r.End)
+		r.Start, r.End = textscan.TrimLineBreakEdges(text, r.Start, r.End)
 		pieces = append(pieces, r)
 	}
 	out = append(out, leftoverSources(in, pieces)...)
@@ -582,51 +582,6 @@ func (h *sourceHeap) Pop() any {
 	x := h.idx[len(h.idx)-1]
 	h.idx = h.idx[:len(h.idx)-1]
 	return x
-}
-
-// trimLineBreakEdges narrows [start, end) past an edge run of white space
-// that holds a line break, as the engine's resolver does: the line break is
-// layout and would be lost when the piece is replaced. Other edge white
-// space stays. The span must not be white space only.
-func trimLineBreakEdges(text string, start, end int) (int, int) {
-	if start < 0 || end > len(text) || start >= end {
-		return start, end
-	}
-	i, brk := start, false
-	for i < end {
-		r, n := utf8.DecodeRuneInString(text[i:end])
-		if !unicode.IsSpace(r) {
-			break
-		}
-		brk = brk || isLineBreak(r)
-		i += n
-	}
-	if brk {
-		start = i
-	}
-	j, brk := end, false
-	for j > start {
-		r, n := utf8.DecodeLastRuneInString(text[start:j])
-		if !unicode.IsSpace(r) {
-			break
-		}
-		brk = brk || isLineBreak(r)
-		j -= n
-	}
-	if brk {
-		end = j
-	}
-	return start, end
-}
-
-// isLineBreak reports whether r ends a line (LF, CR, VT, FF, NEL, Unicode
-// separators).
-func isLineBreak(r rune) bool {
-	switch r {
-	case '\n', '\r', '\v', '\f', 0x85, 0x2028, 0x2029:
-		return true
-	}
-	return false
 }
 
 // onlySpace reports whether text[start:end] is all white space; a span
