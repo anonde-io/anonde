@@ -1,6 +1,6 @@
 # bench/corpora/ai4privacy_en — English PII parity vs Presidio
 
-End-to-end comparison between anonde and Microsoft Presidio on the
+End-to-end comparison between anonde and Presidio on the
 [`ai4privacy/pii-masking-300k`](https://huggingface.co/datasets/ai4privacy/pii-masking-300k)
 corpus. Implements the Presidio parity criteria from
 `PRIVACY_VAULT_PHASED_PLAN.md`.

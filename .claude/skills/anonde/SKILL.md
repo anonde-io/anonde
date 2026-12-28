@@ -15,7 +15,7 @@ allowed-tools: Read, Bash, Edit, Write, Grep, Glob
 |---|---|
 | **Image (NER)** | `Dockerfile.anonde-ner` — `distroless/cc-debian12` base, ~470 MB, CGO=1, libonnxruntime 1.26.0 at `/usr/lib/x86_64-linux-gnu/libonnxruntime.so.1`, GLiNER model baked into `/models/` |
 | **Backend** | `ANALYZER_BACKEND=gliner`, model `knowledgator/gliner-pii-base-v1.0`, ONNX `onnx/model_quint8.onnx`, threshold `0.40` |
-| **Build tag** | `-tags hugot` (historical name — enables both Hugot AND GLiNER recognizers) |
+| **Build tag** | `-tags ner` (enables the GLiNER recognizers) |
 | **Default build** | `Dockerfile.anonde` — pure Go, no CGO, patterns-only (~12 MB) |
 | **Reference-deploy config** | Kept local (gitignored), not part of the OSS surface. |
 
@@ -23,9 +23,9 @@ allowed-tools: Read, Bash, Edit, Write, Grep, Glob
 
 | Concern | File |
 |---|---|
-| Default analyzer + 52-recognizer registry | `anonde.go::patternRecognizers()` |
-| Hugot/GLiNER constructors | `hugot_on.go` (real) / `hugot_off.go` (stub) |
-| Go-native GLiNER recognizer | `analyzer/recognizers/ner_gliner.go` (`-tags hugot`) |
+| Default analyzer + 127-recognizer registry | `anonde.go::patternRecognizers()` |
+| GLiNER constructors | `ner_on.go` (real) / `ner_off.go` (stub) |
+| Go-native GLiNER recognizer | `analyzer/recognizers/ner_gliner.go` (`-tags ner`) |
 | GLiNER config struct | `analyzer/recognizers/gliner_config.go` |
 | GLiNER labels + label→canonical | `gliner_config.go::DefaultPIILabels` / `DefaultLabelToEntity` |
 | Conflict resolver (NER preference) | `analyzer/result.go::shouldReplace` — see `pii-engineer` for the rationale |
@@ -124,7 +124,7 @@ kept local and gitignored — they're not part of the OSS surface.
 
 ```bash
 # 1. Build + verify locally
-go build ./... && go build -tags hugot ./...
+go build ./... && go build -tags ner ./...
 go test ./analyzer/... ./anonymizer/... ./internal/...
 
 # 2. Local Docker smoke (slower on Apple Silicon via Rosetta)

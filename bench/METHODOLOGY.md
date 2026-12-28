@@ -62,13 +62,13 @@ score against the full gold).
 Each competitor runs its standard/recommended config, documented for
 reproducibility:
 
-- **`presidio`** — Microsoft Presidio with the production spaCy models
+- **`presidio`**: Presidio with the production spaCy models
   (`en_core_web_lg`, `de/es/fr/it_core_news_lg`), score threshold 0.5.
-- **`presidio-transformer`** — Presidio's best English config
+- **`presidio-transformer`**: Presidio's best English config
   (`en_core_web_trf`), English corpora only (partial coverage).
-- **`gliner-py`** — the same GLiNER PII model via PyTorch/safetensors; a parity
+- **`gliner-py`**: the same GLiNER PII model via PyTorch/safetensors; a parity
   check for anonde's in-process ONNX path.
-- **`openai-pf`** — OpenAI's privacy/moderation filter on a fixed per-corpus
+- **`openai-pf`**: OpenAI's privacy/moderation filter on a fixed per-corpus
   subsample (rate/cost), marked partial-coverage.
 
 ## Reproducibility
