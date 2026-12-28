@@ -27,7 +27,8 @@ func coverSet(findings []RecognizerResult) map[int]bool {
 }
 
 // legacyScan is the scan without the coverage rule (losers dropped whole); the
-// rule must keep every finding it keeps.
+// rule must keep every finding it keeps. A link beaten by a finding inside it
+// still beats what it would beat in the rest of its span (resolveScan).
 func legacyScan(in []RecognizerResult) []RecognizerResult {
 	if len(in) == 0 {
 		return nil
@@ -35,7 +36,11 @@ func legacyScan(in []RecognizerResult) []RecognizerResult {
 	s := append([]RecognizerResult(nil), in...)
 	SortResults(s)
 	kept := []RecognizerResult{s[0]}
+	var link *RecognizerResult
 	for _, r := range s[1:] {
+		if link != nil && r.Overlaps(*link) && !shouldReplace(*link, r) {
+			continue
+		}
 		last := kept[len(kept)-1]
 		if !r.Overlaps(last) {
 			kept = append(kept, r)
@@ -43,6 +48,11 @@ func legacyScan(in []RecognizerResult) []RecognizerResult {
 		}
 		if shouldReplace(last, r) {
 			kept[len(kept)-1] = r
+			if beatsLink(r, last) {
+				link = &last
+			}
+		} else if beatsLink(last, r) {
+			link = &r
 		}
 	}
 	return kept

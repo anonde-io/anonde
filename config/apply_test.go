@@ -316,7 +316,8 @@ func TestDocsExample(t *testing.T) {
 	}
 }
 
-// TestExample_DenyTermInsideURL: a codename inside a URL must not evict the URL finding.
+// TestExample_DenyTermInsideURL: a codename inside a URL is its own finding at
+// any score; the rest of the URL stays URL.
 func TestExample_DenyTermInsideURL(t *testing.T) {
 	cfg, err := config.LoadRecognizers(filepath.Join("..", "examples", "config", "recognizers.yaml"))
 	if err != nil {
@@ -326,9 +327,12 @@ func TestExample_DenyTermInsideURL(t *testing.T) {
 	if err := cfg.Apply(engine.Registry); err != nil {
 		t.Fatal(err)
 	}
-	const url = "https://bluebird.example.org/patients/4711"
-	if got := entityFindings(t, engine, "Open "+url+" now.", "en", "URL"); !reflect.DeepEqual(got, []string{url}) {
-		t.Fatalf("URL findings = %q, want the whole URL", got)
+	const text = "Open https://bluebird.example.org/patients/4711 now."
+	if got := entityFindings(t, engine, text, "en", "URL"); !reflect.DeepEqual(got, []string{"https://", ".example.org/patients/4711"}) {
+		t.Fatalf("URL findings = %q, want the URL around the codename", got)
+	}
+	if got := entityFindings(t, engine, text, "en", "PROJECT_CODENAME"); !reflect.DeepEqual(got, []string{"bluebird"}) {
+		t.Fatalf("PROJECT_CODENAME findings = %q", got)
 	}
 	if got := entityFindings(t, engine, "Bluebird ships today.", "en", "PROJECT_CODENAME"); !reflect.DeepEqual(got, []string{"Bluebird"}) {
 		t.Fatalf("PROJECT_CODENAME findings = %q", got)

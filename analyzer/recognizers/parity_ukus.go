@@ -64,9 +64,7 @@ func (r *ukusRecognizer) Analyze(_ context.Context, text string, entities []stri
 	}
 	type span struct{ s, e int }
 	best := map[span]float64{}
-	var urls [][]int
-	urlsDone := false
-	widen := entityRequested(entities, "URL")
+	links := &linkSpans{text: text}
 	for _, p := range r.patterns {
 		var cands []ukusCandidate
 		ms := p.re.FindAllStringSubmatchIndex(text, -1)
@@ -77,7 +75,7 @@ func (r *ukusRecognizer) Analyze(_ context.Context, text string, entities []stri
 			}
 			s, e := m[gi], m[gi+1]
 			before, after := ukusSlashListed(text, ms, mi, gi)
-			if ukusFragment(text, s, e, before, after) {
+			if ukusFragment(text, s, e, before, after, links) {
 				continue
 			}
 			if r.valid != nil && !r.valid(text[s:e]) {
@@ -89,12 +87,6 @@ func (r *ukusRecognizer) Analyze(_ context.Context, text string, entities []stri
 			ok := len(p.cues) == 0 || ukusHasCue(text, s, e, p.cues)
 			if !ok && !p.chain {
 				continue
-			}
-			if widen {
-				if !urlsDone {
-					urls, urlsDone = urlSpans(text), true
-				}
-				s, e = widenOver(urls, s, e)
 			}
 			cands = append(cands, ukusCandidate{s: s, e: e, score: p.score, ok: ok})
 		}
@@ -277,15 +269,16 @@ func ukusSlashListed(text string, ms [][]int, mi, gi int) (before, after bool) {
 // span only joins digits, so "Passport No.123456789" stays a label, and a '.' before an
 // upper-case letter ends a sentence), directly after '+', or a digit-leading span after
 // a phone-shaped number group ("+999 123456789", "(0) 123456789"). slashBefore and
-// slashAfter mark a '/' to another match (ukusSlashListed), which is no joiner.
+// slashAfter mark a '/' to another match (ukusSlashListed), which is no joiner, nor is
+// a '/' inside a URL, where it ends a path segment.
 // Dropping it leaves the token whole to the recognizer that matched all of it.
-func ukusFragment(text string, s, e int, slashBefore, slashAfter bool) bool {
+func ukusFragment(text string, s, e int, slashBefore, slashAfter bool, links *linkSpans) bool {
 	if s > 0 {
 		c := text[s-1]
 		if c == '+' {
 			return true
 		}
-		if ukusIsJoiner(c) && s >= 2 && !(c == '/' && slashBefore) {
+		if ukusIsJoiner(c) && s >= 2 && !(c == '/' && (slashBefore || links.contains(s, e))) {
 			p := text[s-2]
 			if (c == '.' && p >= '0' && p <= '9') || (c != '.' && isASCIILetterOrDigit(p)) {
 				return true
@@ -293,7 +286,7 @@ func ukusFragment(text string, s, e int, slashBefore, slashAfter bool) bool {
 		}
 	}
 	if e+1 < len(text) && ukusIsJoiner(text[e]) && isASCIILetterOrDigit(text[e+1]) &&
-		!(text[e] == '/' && slashAfter) && !(text[e] == '.' && text[e+1] >= 'A' && text[e+1] <= 'Z') {
+		!(text[e] == '/' && (slashAfter || links.contains(s, e))) && !(text[e] == '.' && text[e+1] >= 'A' && text[e+1] <= 'Z') {
 		return true
 	}
 	if s >= len(text) || text[s] < '0' || text[s] > '9' {

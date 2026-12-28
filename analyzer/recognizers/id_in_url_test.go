@@ -1,39 +1,9 @@
 package recognizers
 
 import (
-	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/anonde-io/anonde/analyzer"
 )
-
-func TestWidenOver(t *testing.T) {
-	cases := []struct {
-		name, text, sub string
-		want            string // reported text
-	}{
-		{"inside https", "see https://bank.example/routing/019174008 now", "019174008", "https://bank.example/routing/019174008"},
-		{"inside www", "see www.example.com/a/019174008", "019174008", "www.example.com/a/019174008"},
-		{"wrapped www", "Passport scan (www.example.com/p?id=123456789)", "123456789", "www.example.com/p?id=123456789"},
-		{"no URL", "routing number 019174008 now", "019174008", "019174008"},
-		{"URL after", `{"postcode":"SW1A 1AA","profile":"https://example.com/u/1"}`, "SW1A 1AA", "SW1A 1AA"},
-		{"URL after, query", "postcode=SW1A1AA&ref=https://example.com", "SW1A1AA", "SW1A1AA"},
-		// urlRE runs across '","' and stops at the first blank of the value.
-		{"URL eats head", `{"photo":"https://example.com/p/1","dl":"WALKE 803214 JD 9AB"}`,
-			"WALKE 803214 JD 9AB", `https://example.com/p/1","dl":"WALKE 803214 JD 9AB`},
-		{"URL eats all", `{"photo":"https://example.com/p/1","postcode":"SW1A1AA"}`, "SW1A1AA",
-			`https://example.com/p/1","postcode":"SW1A1AA`},
-	}
-	for _, tc := range cases {
-		s := strings.Index(tc.text, tc.sub)
-		urls := urlRE.FindAllStringIndex(tc.text, -1)
-		rs, rend := widenOver(urls, s, s+len(tc.sub))
-		if got := tc.text[rs:rend]; got != tc.want {
-			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
-		}
-	}
-}
 
 func TestEntityRequested(t *testing.T) {
 	for _, tc := range []struct {
@@ -51,19 +21,26 @@ func TestEntityRequested(t *testing.T) {
 	}
 }
 
-// TestWidenFindings: two IDs in one URL give one finding at the higher score;
-// a finding outside every URL is kept as it is.
-func TestWidenFindings(t *testing.T) {
-	text := "see https://x.example/a/111/b/222 and 333"
-	at := func(sub string, score float64) analyzer.RecognizerResult {
-		i := strings.Index(text, sub)
-		return analyzer.RecognizerResult{Start: i, End: i + len(sub), Score: score, EntityType: "ID"}
+// TestLinkSpans_Contains: one URL or e-mail address must cover the whole span.
+func TestLinkSpans_Contains(t *testing.T) {
+	cases := []struct {
+		name, text, sub string
+		want            bool
+	}{
+		{"URL path", "see https://example.org/kunden/Q482073154 now", "Q482073154", true},
+		{"www", "see www.example.com/a/019174008", "019174008", true},
+		{"e-mail local part", "mail Q482073154@example.de", "Q482073154", true},
+		{"IDN e-mail", "mail Q482073154@müller.de", "Q482073154", true},
+		{"URL with an e-mail", "https://x.example/?to=a@b.de&id=Q482073154", "Q482073154", true},
+		{"no link", "ref 2024/123456789", "123456789", false},
+		{"after a URL", "https://example.com/u/1 2024/123456789", "123456789", false},
+		{"across two links", "https://a.example/x mail@b.example", "x mail", false},
 	}
-	urls := urlSpans(text)
-	got := widenFindings([]analyzer.RecognizerResult{at("111", 0.5), at("222", 0.7), at("333", 0.4)},
-		func(s, e int) (int, int) { return widenOver(urls, s, e) })
-	want := []analyzer.RecognizerResult{at("https://x.example/a/111/b/222", 0.7), at("333", 0.4)}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("got %+v, want %+v", got, want)
+	for _, tc := range cases {
+		s := strings.Index(tc.text, tc.sub)
+		l := &linkSpans{text: tc.text}
+		if got := l.contains(s, s+len(tc.sub)); got != tc.want {
+			t.Errorf("%s: contains(%q) = %v, want %v", tc.name, tc.sub, got, tc.want)
+		}
 	}
 }

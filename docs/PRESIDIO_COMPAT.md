@@ -91,10 +91,10 @@ points (the emoji and its skin-tone modifier), exactly as in Python.
 | `correlation_id` | logged | Written to the server log next to anonde's request id when a request fails. Not echoed in the response. |
 | `trace`, any other key | ignored | As in Presidio. |
 
-Detection runs as on `/v1/`: zero-width characters are removed,
-full-width forms folded and a no-break space between digits read as a
-space before the recognizers run, unless the server
-sets `ANONDE_TEXT_NORMALIZATION=off`
+Detection runs as on `/v1/`: zero-width characters are removed and
+full-width forms folded before the recognizers run, and the pattern
+recognizers read a no-break space between digits as a space, unless the
+server sets `ANONDE_TEXT_NORMALIZATION=off`
 ([DEPLOYMENT.md](DEPLOYMENT.md#detection-both-variants)); offsets always
 point into the text you sent.
 
@@ -374,10 +374,12 @@ deliberate differences:
   overlapping stretch, and the parts of a loser outside the winner are
   kept under the loser's type, by the same rules as on `/v1/` (see
   [Response](#response) for the leftover parts that are dropped).
-- **IDs inside a URL**: when `URL` is requested, a country ID found in a
-  URL is one result over the URL, with the ID's type and score, and it
-  wins over the `URL` result; Presidio reports the ID's own span. See
-  [RECOGNIZERS.md](RECOGNIZERS.md#country-and-generic-recognizers-added-for-presidio-parity).
+- **IDs inside a URL or e-mail address**: a country ID, phone number or
+  other structured result over part of a `URL` or `EMAIL_ADDRESS` result
+  wins whatever the scores, and the rest of the link comes back as `URL`
+  or `EMAIL_ADDRESS` results; Presidio returns the ID and the whole link
+  as two overlapping results. See
+  [ARCHITECTURE.md](ARCHITECTURE.md#conflict-resolution-the-non-obvious-part).
 - **Exact allow list** ignores case and surrounding white space;
   Presidio's is case-sensitive, so anonde drops a few findings Presidio
   would keep (`JANE@EXAMPLE.COM` when `jane@example.com` is allowed).

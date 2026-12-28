@@ -415,16 +415,13 @@ func TestDEClinicalID_NumberLabelAnchors(t *testing.T) {
 		}
 	}
 
-	// Inside a URL: over the URL when URL is requested, else the value alone.
+	// Inside a URL: the value alone, whatever the request.
 	for _, tc := range []struct{ text, value string }{
 		{"https://kasse.example.de/u?kvnr=Q482073155&geb=1", "Q482073155"},
 		{"https://praxis.example.de/team#LANR=381624501", "381624501"},
 	} {
 		for _, entities := range [][]string{nil, {"ID"}} {
-			want := tc.text
-			if entities != nil {
-				want = tc.value
-			}
+			want := tc.value
 			res, err := id.Analyze(context.Background(), tc.text, entities, "de")
 			if err != nil {
 				t.Fatal(err)

@@ -25,7 +25,7 @@ covered by a finding:
   gold annotations, 223,422 gold spans): leaked spans fall from 126,674
   to 123,578 and partly covered spans from 138,808 to 134,787. No gold
   byte that was covered before is uncovered now, on any corpus.
-  Findings rise from 130,036 to 135,538, partly because a span can now
+  Findings rise from 130,036 to 135,626, partly because a span can now
   be reported as several findings; on the two corpora without gold
   (`pmc_de`, `wiki_de`) they rise from 16,044 to 16,297.
 - **NER image backend** (GLiNER `knowledgator/gliner-pii-base-v1.0`,
@@ -35,13 +35,10 @@ covered by a finding:
   `synth_finance_de`, `synth_logs`, `germeval_14`, `adversarial_de`,
   `wikiann_de`, `mapa_de`, `mapa_en`, `conll2003_en`, `wnut_17`,
   `ai4privacy_de`, `ai4privacy_en`): leaked spans fall from 10,215 to
-  9,920 and partly covered spans from 18,269 to 16,645, with no newly
-  leaked or newly partial span. Outside gold spans, line breaks, three
-  `PERSON` findings on common German words such as "Teammitglied" and
-  two model findings over plain sentences are no longer covered. Inside
-  one, a doctor's name that was already partly covered, "Prof." and
-  "med." of its title are no longer covered: the model had scored
-  "Prof. Dr. med." 0.41, against its 0.40 threshold.
+  9,920 and partly covered spans from 18,269 to 16,649, with no newly
+  leaked or newly partial span. The only bytes no longer covered are
+  outside gold spans: line breaks, and three `PERSON` findings on
+  common German words such as "Teammitglied".
 
 ### Upgrading from 0.2.0
 
@@ -112,15 +109,17 @@ covered by a finding:
   [`docs/OPERATORS.md`](docs/OPERATORS.md#uuids-are-detect-only-on-the-server).
 - **Go library: `gopkg.in/yaml.v3` is now a direct dependency** of the
   module, through the new `config` package.
-- **Some URLs and e-mail addresses come back under an ID type.** When the
-  request includes `URL`, a URL holding an ID found by a country
-  recognizer is one finding of the ID's type (`CA_SIN`,
-  `DE_HEALTH_INSURANCE`, …), and the same goes for an e-mail address
-  holding a South African, Korean, Nigerian or Philippine ID when it
-  includes `EMAIL_ADDRESS`. A pattern finding of another type that covers
-  a whole `URL` or `EMAIL_ADDRESS` finding now wins it whatever the
-  scores. An operator set for `URL` or `EMAIL_ADDRESS`, such as `Keep`,
-  does not apply to such a finding.
+- **A URL or e-mail address can come back in pieces.** A pattern finding
+  over part of a `URL` or `EMAIL_ADDRESS` finding (a country ID, a phone
+  number, a custom recognizer's match) now wins it whatever the scores,
+  unless its type is `PERSON`, `ORGANIZATION`, `LOCATION`, `AGE`,
+  `PROFESSION` or `NRP`. It keeps its own type, and the rest of the link
+  comes back as `URL` or `EMAIL_ADDRESS` findings, so one link can be
+  several findings and tokens. An operator set for `URL` or
+  `EMAIL_ADDRESS`, such as `Keep`, does not apply to the inner finding. A
+  low-scoring match splits a link too: the most common on the bench
+  corpora is `IT_DRIVER_LICENSE` on a ten-letter name in an e-mail
+  address.
 
 ### Added
 
@@ -511,22 +510,22 @@ covered by a finding:
   five-digit postal code. On the bench corpora this closes 58 phone
   leaks, all in the ai4privacy corpora, and adds no new false-positive
   span: 12 existing false matches, mostly DOI numbers, grow by a group.
-- **IDs in URLs, e-mail addresses and no-break-spaced text are
-  redacted.** The Canadian, Swedish, Turkish, Thai, Spanish and Indian
-  recognizers reported an ID in a URL as `URL`, so a URL left as is
-  (operator `Keep`) showed the ID. The South African, Korean, Nigerian,
-  Philippine and German ID recognizers, and the labelled German practice
-  and insurance numbers, dropped an ID in a URL (and the first four an ID
-  in an e-mail address) whatever the request, so a request without `URL`
-  or `EMAIL_ADDRESS` left it in clear. All now follow the UK and US
-  rule: with `URL` requested, the ID and the URL are one finding of the
-  ID's type and score, which wins over the `URL` finding whatever the
-  scores; without, the ID is reported alone. The four recognizers apply
-  it to e-mail addresses and `EMAIL_ADDRESS` too. Text normalization now
-  reads the no-break spaces U+00A0 and U+202F between digits as spaces,
-  so an ID grouped with them (`SIN 046 454 286` with no-break spaces, a
-  Thai or South African ID) is found by recognizers that accept only a
-  plain space.
+- **IDs in URLs and e-mail addresses, and numbers grouped with no-break
+  spaces, are redacted.** An ID that a country recognizer finds in a URL
+  or e-mail address is reported on its own span, whatever the request's
+  entity list, and wins over the `URL` or `EMAIL_ADDRESS` finding; the
+  rest of the link stays `URL` or `EMAIL_ADDRESS`. Before, some of these
+  recognizers reported the ID as part of a `URL` finding, so a URL left
+  as is (operator `Keep`) showed it, and others dropped it, so a request
+  without `URL` or `EMAIL_ADDRESS` left it in clear. The labelled German
+  practice and insurance numbers follow the same rule.
+  `UKPostcodeRecognizer` no longer fails on two postcodes in one URL. The
+  pattern recognizers now read the no-break spaces U+00A0 and U+202F
+  between digits as spaces, so a phone number or ID grouped with them
+  (`SIN 046 454 286` with no-break spaces, joiners included) is found by
+  patterns that accept only a plain space; NER reads the text as before.
+  On the patterns-only bench this fully covers 24 phone numbers in
+  `adversarial_de`, 15 of which leaked.
 
 ## [0.2.0] - 2026-11-19
 

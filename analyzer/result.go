@@ -224,12 +224,16 @@ func resultLess(a, b RecognizerResult) bool {
 //     pattern finding regardless of score (heuristic pattern scores are constants).
 //  2. Otherwise the higher score wins, keeping regex+checksum precision.
 //  3. A UUID or GEO_COORDINATES finding never displaces another (neverEvicts).
+//  4. A pattern finding of a structured type over part of a URL or
+//     EMAIL_ADDRESS finding beats it regardless of score (beatsLink); in the
+//     rest of its span the link still beats what it would otherwise beat.
 //
 // A loser is not dropped whole: stretches no kept finding covers come back with
 // the loser's type, score and recognizer (deny-list "Anna" must not expose
-// "Schulz" of PERSON "Anna Schulz"). The scan is O(n log n); a kept UUID or
-// GEO_COORDINATES finding ranks last in the sweep. Without text every stretch
-// is returned; see RemoveConflictsInText.
+// "Schulz" of PERSON "Anna Schulz"). The scan is O(n log n); in the sweep a
+// finding that beats a link loser ranks before every other loser, and a kept
+// UUID or GEO_COORDINATES finding ranks last. Without text every stretch is
+// returned; see RemoveConflictsInText.
 func RemoveConflicts(results []RecognizerResult) []RecognizerResult {
 	return removeConflicts(results, nil, "")
 }
@@ -290,11 +294,23 @@ func removeConflicts(results []RecognizerResult, cb func(winner, loser Recognize
 
 // resolveScan splits sorted findings into non-overlapping kept ones and
 // losers, comparing each finding with the last kept one only (not an optimal
-// cover).
+// cover). A URL or EMAIL_ADDRESS finding that lost to a finding inside it
+// (beatsLink) still beats, for the rest of its span, the findings it would
+// beat as the last kept one, so a weaker finding there does not take bytes the
+// link keeps in the sweep.
 func resolveScan(sorted []RecognizerResult, cb func(winner, loser RecognizerResult)) (kept, losers []RecognizerResult) {
 	kept = make([]RecognizerResult, 0, len(sorted))
 	kept = append(kept, sorted[0])
+	var link RecognizerResult // the last link that lost to a finding inside it
+	hasLink := false
 	for _, r := range sorted[1:] {
+		if hasLink && r.Overlaps(link) && !shouldReplace(link, r) {
+			if cb != nil {
+				cb(link, r)
+			}
+			losers = append(losers, r)
+			continue
+		}
 		last := kept[len(kept)-1]
 		if !r.Overlaps(last) {
 			kept = append(kept, r)
@@ -306,30 +322,82 @@ func resolveScan(sorted []RecognizerResult, cb func(winner, loser RecognizerResu
 			}
 			kept[len(kept)-1] = r
 			losers = append(losers, last)
+			if beatsLink(r, last) {
+				link, hasLink = last, true
+			}
 		} else {
 			if cb != nil {
 				cb(last, r)
 			}
 			losers = append(losers, r)
+			if beatsLink(last, r) {
+				link, hasLink = r, true
+			}
 		}
 	}
 	return kept, losers
 }
 
-// leftoverLess orders losers strongest first: UUID/GEO last (as in
-// shouldReplace), then score, length and the SortResults keys. It is total, so
-// input order does not matter.
-func leftoverLess(a, b RecognizerResult) bool {
-	if na, nb := neverEvicts(a), neverEvicts(b); na != nb {
-		return nb
+// leftover is a loser and its leftoverLess tier: 0 for a finding that wins
+// over a link loser it overlaps (beatsLink), so the link never takes its
+// bytes; 2 for UUID/GEO, last as in shouldReplace; 1 otherwise.
+type leftover struct {
+	RecognizerResult
+	tier int
+}
+
+// leftoverTiers returns the non-empty losers with their tiers.
+func leftoverTiers(losers []RecognizerResult) []leftover {
+	var links [][2]int
+	for _, l := range losers {
+		if isLink(l) && l.Start < l.End {
+			links = append(links, [2]int{l.Start, l.End})
+		}
+	}
+	sort.Slice(links, func(i, j int) bool { return links[i][0] < links[j][0] })
+	reach := make([]int, len(links)) // largest end among links[:i+1]
+	for i, l := range links {
+		reach[i] = l[1]
+		if i > 0 {
+			reach[i] = max(reach[i], reach[i-1])
+		}
+	}
+	// inLink reports whether a link has start < x < end. A finding beats a
+	// link it overlaps without covering iff its start or end is such an x.
+	inLink := func(x int) bool {
+		i := sort.Search(len(links), func(i int) bool { return links[i][0] >= x })
+		return i > 0 && reach[i-1] > x
+	}
+	out := make([]leftover, 0, len(losers))
+	for _, l := range losers {
+		if l.Start >= l.End {
+			continue
+		}
+		tier := 1
+		switch {
+		case neverEvicts(l):
+			tier = 2
+		case len(links) > 0 && isStructuredPattern(l) && (inLink(l.Start) || inLink(l.End)):
+			tier = 0
+		}
+		out = append(out, leftover{l, tier})
+	}
+	return out
+}
+
+// leftoverLess orders losers strongest first: by tier, then score, length and
+// the SortResults keys. It is total, so input order does not matter.
+func leftoverLess(a, b leftover) bool {
+	if a.tier != b.tier {
+		return a.tier < b.tier
 	}
 	if a.Score != b.Score {
 		return a.Score > b.Score
 	}
-	if la, lb := spanLen(a), spanLen(b); la != lb {
+	if la, lb := spanLen(a.RecognizerResult), spanLen(b.RecognizerResult); la != lb {
 		return la > lb
 	}
-	if va, vb := isValidatedStructured(a), isValidatedStructured(b); va != vb {
+	if va, vb := isValidatedStructured(a.RecognizerResult), isValidatedStructured(b.RecognizerResult); va != vb {
 		return va
 	}
 	if a.EntityType != b.EntityType {
@@ -364,12 +432,7 @@ func (h *rankHeap) Pop() any {
 // span boundaries with a heap of open losers. A stretch of text with nothing
 // to hide (leftoverHides) is dropped.
 func leftoverStretches(kept, losers []RecognizerResult, text string) []RecognizerResult {
-	ls := make([]RecognizerResult, 0, len(losers))
-	for _, l := range losers {
-		if l.Start < l.End {
-			ls = append(ls, l)
-		}
-	}
+	ls := leftoverTiers(losers)
 	if len(ls) == 0 {
 		return nil
 	}
@@ -398,7 +461,7 @@ func leftoverStretches(kept, losers []RecognizerResult, text string) []Recognize
 		if s >= e || !leftoverHides(text, s, e) {
 			return
 		}
-		piece := ls[rank]
+		piece := ls[rank].RecognizerResult
 		piece.Start, piece.End = s, e
 		out = append(out, piece)
 	}
@@ -477,13 +540,14 @@ func shouldReplace(kept, candidate RecognizerResult) bool {
 		return neverEvicts(kept)
 	}
 
-	// An ID reported over a URL or e-mail (recognizers/id_in_url.go) wins it
-	// at any score, so a URL or e-mail kept in clear never shows the ID. The
-	// winner covers every byte of the loser.
-	if coversLink(candidate, kept) {
+	// A structured pattern finding in a URL or e-mail, or a wallet address in
+	// a SECRET, wins at any score (winsInside). RemoveConflicts adds back the
+	// rest of the outer span under its own type, so a URL kept in clear never
+	// shows the inner value and each operator touches only its own bytes.
+	if winsInside(candidate, kept) {
 		return true
 	}
-	if coversLink(kept, candidate) {
+	if winsInside(kept, candidate) {
 		return false
 	}
 
@@ -525,15 +589,6 @@ func shouldReplace(kept, candidate RecognizerResult) bool {
 		return true
 	}
 
-	// A wallet address inside a URL or SECRET wins, and RemoveConflicts adds
-	// back the rest of the outer span, so a mark-only URL still redacts it.
-	if isCryptoInside(candidate, kept) {
-		return true
-	}
-	if isCryptoInside(kept, candidate) {
-		return false
-	}
-
 	// Both findings target the same entity type AND it's a type where
 	// we prefer NER; NER wins over pattern, otherwise score decides.
 	//
@@ -562,22 +617,34 @@ func shouldReplace(kept, candidate RecognizerResult) bool {
 	return candidate.Score > kept.Score
 }
 
-// coversLink reports whether pattern finding outer, neither a URL nor an
-// e-mail, covers URL or EMAIL_ADDRESS finding link.
-func coversLink(outer, link RecognizerResult) bool {
-	return isLink(link) && !isLink(outer) && !isNERRecognizer(outer) && link.ContainedIn(outer)
+// winsInside reports whether inner wins over outer whatever the scores: a
+// structured pattern finding over part of a URL or EMAIL_ADDRESS finding
+// (beatsLink), or a CRYPTO finding strictly inside a SECRET one.
+func winsInside(inner, outer RecognizerResult) bool {
+	if beatsLink(inner, outer) {
+		return true
+	}
+	return inner.EntityType == "CRYPTO" && outer.EntityType == "SECRET" &&
+		inner.ContainedIn(outer) && spanLen(outer) > spanLen(inner)
+}
+
+// beatsLink reports whether structured pattern finding inner overlaps link, a
+// URL or EMAIL_ADDRESS finding, without covering all of it. An overlap counts,
+// not only containment: the e-mail match in "030 1234567-anna@praxis.de"
+// starts inside the phone number.
+func beatsLink(inner, link RecognizerResult) bool {
+	return isLink(link) && isStructuredPattern(inner) && inner.Overlaps(link) && !link.ContainedIn(inner)
+}
+
+// isStructuredPattern reports whether r is a pattern finding that is not a
+// link, not detect-only and not of an NER-preferred type, where a pattern is a
+// guess (a username read as PERSON).
+func isStructuredPattern(r RecognizerResult) bool {
+	return !isLink(r) && !isNERRecognizer(r) && !neverEvicts(r) && !prefersNERFor(r.EntityType)
 }
 
 func isLink(r RecognizerResult) bool {
 	return r.EntityType == "URL" || r.EntityType == "EMAIL_ADDRESS"
-}
-
-// isCryptoInside reports whether inner is a CRYPTO span strictly inside a
-// URL or SECRET span.
-func isCryptoInside(inner, outer RecognizerResult) bool {
-	return inner.EntityType == "CRYPTO" &&
-		(outer.EntityType == "URL" || outer.EntityType == "SECRET") &&
-		inner.ContainedIn(outer) && spanLen(outer) > spanLen(inner)
 }
 
 func spanLen(r RecognizerResult) int { return r.End - r.Start }

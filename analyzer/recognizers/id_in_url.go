@@ -3,15 +3,11 @@ package recognizers
 import (
 	"sort"
 	"strings"
-
-	"github.com/anonde-io/anonde/analyzer"
 )
 
-// An ID that overlaps a URL is reported over the whole URL, under the ID's own
-// type and score, when the request includes URL: a URL kept in clear (Keep,
-// detect-only) then never shows the ID, and an ID that outscores the URL
-// finding never leaves the rest of the URL bare. A request without URL gets
-// the ID alone; it is never dropped.
+// An ID inside a URL or e-mail address is reported on its own span, whatever
+// the request; the resolver lets it win over the URL or EMAIL_ADDRESS finding
+// (analyzer.RemoveConflicts), and the rest of the link stays that type.
 
 // entityRequested reports whether a request for entities includes entity
 // (none listed means all), compared case-insensitively as the engine selects
@@ -28,6 +24,42 @@ func entityRequested(entities []string, entity string) bool {
 	return false
 }
 
+// linkSpans holds the spans URLRecognizer and EmailRecognizer report in one
+// text, found on first use. A recognizer that reads '/' or '@' as joining a
+// token to a longer one asks it whether the token is inside a link, where they
+// separate a path segment or a local part instead.
+type linkSpans struct {
+	text  string
+	done  bool
+	spans [][2]int // sorted by start
+	reach []int    // largest end among spans[:i+1]
+}
+
+// contains reports whether one URL or e-mail address covers [s,e).
+func (l *linkSpans) contains(s, e int) bool {
+	if !l.done {
+		l.find()
+	}
+	i := sort.Search(len(l.spans), func(i int) bool { return l.spans[i][0] > s })
+	return i > 0 && l.reach[i-1] >= e
+}
+
+func (l *linkSpans) find() {
+	l.done = true
+	for _, m := range urlSpans(l.text) {
+		l.spans = append(l.spans, [2]int{m[0], m[1]})
+	}
+	l.spans = append(l.spans, emailSpans(l.text)...)
+	sort.Slice(l.spans, func(i, j int) bool { return l.spans[i][0] < l.spans[j][0] })
+	l.reach = make([]int, len(l.spans))
+	for i, sp := range l.spans {
+		l.reach[i] = sp[1]
+		if i > 0 {
+			l.reach[i] = max(l.reach[i], l.reach[i-1])
+		}
+	}
+}
+
 // urlSpans returns the spans URLRecognizer reports (urlRE), sorted and
 // disjoint; nil when text has no "://" or "www.".
 func urlSpans(text string) [][]int {
@@ -35,39 +67,4 @@ func urlSpans(text string) [][]int {
 		return nil
 	}
 	return urlRE.FindAllStringIndex(text, -1)
-}
-
-// widenFindings widens each of one recognizer's findings with widen and
-// merges findings that end up on the same span, keeping the higher score.
-// rs is reused.
-func widenFindings(rs []analyzer.RecognizerResult, widen func(s, e int) (int, int)) []analyzer.RecognizerResult {
-	var at map[[2]int]int // widened span -> index in out
-	out := rs[:0]
-	for _, r := range rs {
-		s, e := widen(r.Start, r.End)
-		if s != r.Start || e != r.End {
-			if i, ok := at[[2]int{s, e}]; ok {
-				out[i].Score = max(out[i].Score, r.Score)
-				continue
-			}
-			if at == nil {
-				at = map[[2]int]int{}
-			}
-			at[[2]int{s, e}] = len(out)
-			r.Start, r.End = s, e
-		}
-		out = append(out, r)
-	}
-	return out
-}
-
-// widenOver extends [s,e) over every span it overlaps. spans are sorted and
-// disjoint (FindAllStringIndex output). urlRE's [^\s]* runs across '","' in
-// compact JSON, so a value can be partly covered.
-func widenOver(spans [][]int, s, e int) (int, int) {
-	i := sort.Search(len(spans), func(i int) bool { return spans[i][1] > s })
-	for ; i < len(spans) && spans[i][0] < e; i++ {
-		s, e = min(s, spans[i][0]), max(e, spans[i][1])
-	}
-	return s, e
 }

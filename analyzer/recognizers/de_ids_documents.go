@@ -210,6 +210,7 @@ var deIDsMRZPassportRE = regexp.MustCompile(`([0-9A-Z]{9}[0-9])D<<`)
 func deIDsScanDocuments(text, language string) []deIDsDocHit {
 	var lower string
 	var hits []deIDsDocHit
+	links := &linkSpans{text: text}
 
 	for _, m := range deIDsMRZPassportRE.FindAllStringSubmatchIndex(text, -1) {
 		s, e := m[2], m[3]
@@ -235,7 +236,7 @@ func deIDsScanDocuments(text, language string) []deIDsDocHit {
 			j++
 		}
 		s, e := toks[i][0], toks[j][1]
-		if !deIDsIsolated(text, s, e) {
+		if !deIDsIsolated(text, links, s, e) {
 			i = j
 			continue
 		}

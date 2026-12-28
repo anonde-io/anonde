@@ -297,7 +297,7 @@ func TestDEIDs_Negatives(t *testing.T) {
 		"Der Patient wurde am Montag entlassen.", "The quick brown fox jumps over the lazy dog.",
 		"Please send the invoice to accounts@example.com by Friday.",
 		// hyphenated and path-joined values are left to the recognizer of the whole
-		"Akte KV-Q482073154-01", "https://example.org/kunden/Q482073154", "Q482073154@example.org",
+		"Akte KV-Q482073154-01", "Pfad kunden/Q482073154", "ftp:/x/Q482073154", "an Q482073154@example",
 		"Az. 10 Ls 296/22",
 		// a slash list counts only when every token is an ID
 		"381624401/22", "381624401/1234567", "2024/381624401/721234567",
@@ -405,28 +405,22 @@ func TestDEIDs_KFZEntityFilter(t *testing.T) {
 	}
 }
 
-// TestDEIDs_InURL: with URL requested, an ID in a URL query or fragment is one
-// finding over the URL under the ID's type; without, the ID alone.
+// TestDEIDs_InURL: an ID in a URL or e-mail address is reported on its own
+// span, whatever the request. In a link '/' and '@' join nothing.
 func TestDEIDs_InURL(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		text, id, url string
-	}{
-		{"Profil: https://kasse.example.de/u/profil?kvnr=Q482073154&geb=12081964", "Q482073154",
-			"https://kasse.example.de/u/profil?kvnr=Q482073154&geb=12081964"},
-		{"See https://shop.example.com/orders?vat=DE271839468&customer=jane.doe", "DE271839468",
-			"https://shop.example.com/orders?vat=DE271839468&customer=jane.doe"},
-		{"Link https://example.de/svnr?nr=65170892W538&name=Erika", "65170892W538", "https://example.de/svnr?nr=65170892W538&name=Erika"},
-		{"Ausweis-Scan: https://cdn.example.de/scan#CF7GH3K2M0", "CF7GH3K2M0", "https://cdn.example.de/scan#CF7GH3K2M0"},
-		{"Versichertennummer (www.example.de/?id=Q482073154)", "Q482073154", "www.example.de/?id=Q482073154"},
-		// urlRE stops before '#' after a bare www host: the ID stands alone.
-		{"Versichertennummer WWW.x.de#Q482073154 c", "Q482073154", ""},
+	for _, tc := range []struct{ text, id string }{
+		{"Profil: https://kasse.example.de/u/profil?kvnr=Q482073154&geb=12081964", "Q482073154"},
+		{"See https://shop.example.com/orders?vat=DE271839468&customer=jane.doe", "DE271839468"},
+		{"Link https://example.de/svnr?nr=65170892W538&name=Erika", "65170892W538"},
+		{"Ausweis-Scan: https://cdn.example.de/scan#CF7GH3K2M0", "CF7GH3K2M0"},
+		{"Versichertennummer (www.example.de/?id=Q482073154)", "Q482073154"},
+		{"Versichertennummer WWW.x.de#Q482073154 c", "Q482073154"},
+		{"Versichertennummer https://example.org/kunden/Q482073154", "Q482073154"},
+		{"Versichertennummer https://example.org/kunden/Q482073154/profil", "Q482073154"},
+		{"Versichertennummer Q482073154@example.org", "Q482073154"},
 	} {
 		for _, entities := range [][]string{nil, {"url", "DE_HEALTH_INSURANCE", "DE_VAT_ID", "DE_SOCIAL_SECURITY", "DE_ID_CARD"}, {"DE_HEALTH_INSURANCE", "DE_VAT_ID", "DE_SOCIAL_SECURITY", "DE_ID_CARD"}} {
-			want := tc.id
-			if tc.url != "" && (entities == nil || entities[0] == "url") {
-				want = tc.url
-			}
 			var got []string
 			for _, r := range deIDsRecognizers() {
 				res, err := r.Analyze(context.Background(), tc.text, entities, "de")
@@ -437,8 +431,8 @@ func TestDEIDs_InURL(t *testing.T) {
 					got = append(got, f.EntityType+" "+tc.text[f.Start:f.End])
 				}
 			}
-			if len(got) != 1 || !strings.HasSuffix(got[0], " "+want) {
-				t.Errorf("%q entities %v: got %q, want one finding %q", tc.text, entities, got, want)
+			if len(got) != 1 || !strings.HasSuffix(got[0], " "+tc.id) {
+				t.Errorf("%q entities %v: got %q, want one finding %q", tc.text, entities, got, tc.id)
 			}
 		}
 	}

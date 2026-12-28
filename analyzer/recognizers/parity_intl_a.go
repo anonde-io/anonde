@@ -77,11 +77,11 @@ func (r *intlaRecognizer) SupportedLanguages() []string { return []string{"*"} }
 
 // Analyze implements analyzer.EntityRecognizer.
 //
-// A match that overlaps a URL is reported over the URL, under the match's own
-// type (see id_in_url.go). A plate inside an Indian registration is reported
-// as that registration at the plate's score, so the whole span survives any
-// threshold the plate would survive and the plate never evicts it. When the
-// request excludes URL or the wider entity, the match is reported alone.
+// A plate inside an Indian registration is reported as that registration at
+// the plate's score, so the whole span survives any threshold the plate would
+// survive and the plate never evicts it. When the request excludes the wider
+// entity, the match is reported alone. A match in a URL or e-mail address is
+// reported on its own span (see id_in_url.go).
 func (r *intlaRecognizer) Analyze(_ context.Context, text string, entities []string, language string) ([]analyzer.RecognizerResult, error) {
 	if text == "" {
 		return nil, nil
@@ -92,9 +92,6 @@ func (r *intlaRecognizer) Analyze(_ context.Context, text string, entities []str
 	}
 	best := map[span]float64{}
 	var order []span
-	wantURL := entityRequested(entities, "URL")
-	var urls [][]int
-	urlsDone := false
 	// Skip the regex scan of gated surfaces when no keyword occurs anywhere
 	// in the text; the scan is the expensive part.
 	keywordChecked, keywordAnywhere := false, false
@@ -136,20 +133,12 @@ func (r *intlaRecognizer) Analyze(_ context.Context, text string, entities []str
 				score = p.score
 			}
 			key := span{s, e, r.entity}
-			inURL := false
-			if wantURL {
-				if !urlsDone {
-					urls, urlsDone = urlSpans(text), true
-				}
-				key.s, key.e = widenOver(urls, s, e)
-				inURL = key.s != s || key.e != e
-			}
-			if !inURL && p.within != nil {
+			if p.within != nil {
 				if ws, we, entity, ok := p.within(text, s, e, language); ok && entityRequested(entities, entity) {
 					key = span{min(s, ws), max(e, we), entity}
 				}
 			}
-			if !inURL && key.entity == r.entity {
+			if key.entity == r.entity {
 				// "+46 " or "0046 " before the digits: cover the prefix too,
 				// so the ID never leaves a phone number's country code bare.
 				if ps := intlaDialPrefixStart(text, s); ps >= 0 {
@@ -354,13 +343,14 @@ func intlaHasWord(hay, needle string) bool {
 }
 
 // intlaIsolated rejects a span that is a fragment of a longer token (word byte,
-// "@", or a separator joining it to more digits), so a fragment cannot
-// outscore the wider finding and shrink the redaction. A hyphen joining it to
+// or a separator joining it to more digits), so a fragment cannot outscore the
+// wider finding and shrink the redaction. An "@" next to it is an e-mail's,
+// which the span beats in conflict resolution. A hyphen joining it to
 // a word is checked in Analyze, which knows the recognizer's labels.
 func intlaIsolated(text string, s, e int) bool {
 	if s > 0 {
 		b := text[s-1]
-		if isASCIILetterOrDigit(b) || b == '_' || b == '@' {
+		if isASCIILetterOrDigit(b) || b == '_' {
 			return false
 		}
 		if intlaIsJoiner(b) && s > 1 && isASCIIDigit(text[s-2]) {
@@ -369,7 +359,7 @@ func intlaIsolated(text string, s, e int) bool {
 	}
 	if e < len(text) {
 		b := text[e]
-		if isASCIILetterOrDigit(b) || b == '_' || b == '@' {
+		if isASCIILetterOrDigit(b) || b == '_' {
 			return false
 		}
 		if intlaIsJoiner(b) && e+1 < len(text) && isASCIIDigit(text[e+1]) {

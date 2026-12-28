@@ -152,10 +152,11 @@ func deIDsHasContext(lower string, s, e int, c deIDsContext) bool {
 }
 
 // deIDsIsolated reports whether text[s:e] is a token of its own: no letter or
-// digit touches it and no joiner (see deIDsJoins) links it to a longer value.
-// Such a token belongs to a URL, email, case number or amount that other
-// recognizers cover whole.
-func deIDsIsolated(text string, s, e int) bool {
+// digit touches it and no joiner (see deIDsJoins) links it to a longer value,
+// such as a case number or amount that other recognizers cover whole. Inside a
+// URL or e-mail address (links), '/' and '@' separate a path segment or a
+// local part and join nothing.
+func deIDsIsolated(text string, links *linkSpans, s, e int) bool {
 	if s > 0 {
 		r, n := utf8.DecodeLastRuneInString(text[:s])
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
@@ -163,7 +164,7 @@ func deIDsIsolated(text string, s, e int) bool {
 		}
 		if s-n > 0 {
 			beyond, _ := utf8.DecodeLastRuneInString(text[:s-n])
-			if deIDsJoins(r, beyond) {
+			if deIDsJoins(r, beyond) && !deIDsLinkSeparates(r, links, s, e) {
 				return false
 			}
 		}
@@ -175,12 +176,18 @@ func deIDsIsolated(text string, s, e int) bool {
 		}
 		if e+n < len(text) {
 			beyond, _ := utf8.DecodeRuneInString(text[e+n:])
-			if deIDsJoins(r, beyond) {
+			if deIDsJoins(r, beyond) && !deIDsLinkSeparates(r, links, s, e) {
 				return false
 			}
 		}
 	}
 	return true
+}
+
+// deIDsLinkSeparates reports whether sep is a '/' or '@' inside a link that
+// holds text[s:e].
+func deIDsLinkSeparates(sep rune, links *linkSpans, s, e int) bool {
+	return (sep == '/' || sep == '@') && links.contains(s, e)
 }
 
 // deIDsJoins reports whether separator sep links the token to beyond.
@@ -347,12 +354,6 @@ func (r *deIDsRecognizer) Analyze(_ context.Context, text string, entities []str
 			EntityType:     r.entity,
 			RecognizerName: r.name,
 		})
-	}
-	// An ID in a URL is reported over the URL (see id_in_url.go).
-	if entityRequested(entities, "URL") {
-		if urls := urlSpans(text); urls != nil {
-			out = widenFindings(out, func(s, e int) (int, int) { return widenOver(urls, s, e) })
-		}
 	}
 	return out, nil
 }
