@@ -190,10 +190,8 @@ func ukusListGap(gap string) bool {
 	// A word needs a blank on each side ("DN55 1PT,and DN55 1PU" is no list).
 	i := strings.Index(gap, t)
 	j := i + len(t)
-	return i > 0 && j < len(gap) && ukusIsBlank(gap[i-1]) && ukusIsBlank(gap[j])
+	return i > 0 && j < len(gap) && isSpaceOrTab(gap[i-1]) && isSpaceOrTab(gap[j])
 }
-
-func ukusIsBlank(b byte) bool { return b == ' ' || b == '\t' }
 
 // ukusHasCue is hasLocalContextCueExcludingSelf with key names split into words
 // ("passportNumber", "PASSPORT_NO"), since the shared matcher treats '_' as part of a word.
@@ -304,12 +302,12 @@ func ukusFragment(text string, s, e int, slashBefore, slashAfter bool) bool {
 		}
 		if ukusIsJoiner(c) && s >= 2 && !(c == '/' && slashBefore) {
 			p := text[s-2]
-			if (c == '.' && p >= '0' && p <= '9') || (c != '.' && ukusIsAlnum(p)) {
+			if (c == '.' && p >= '0' && p <= '9') || (c != '.' && isASCIILetterOrDigit(p)) {
 				return true
 			}
 		}
 	}
-	if e+1 < len(text) && ukusIsJoiner(text[e]) && ukusIsAlnum(text[e+1]) &&
+	if e+1 < len(text) && ukusIsJoiner(text[e]) && isASCIILetterOrDigit(text[e+1]) &&
 		!(text[e] == '/' && slashAfter) && !(text[e] == '.' && text[e+1] >= 'A' && text[e+1] <= 'Z') {
 		return true
 	}
@@ -344,14 +342,10 @@ func ukusFragment(text string, s, e int, slashBefore, slashAfter bool) bool {
 		return false
 	}
 	// The group must stand alone, not end a word such as "Nr2".
-	return j == 0 || !ukusIsAlnum(text[j-1])
+	return j == 0 || !isASCIILetterOrDigit(text[j-1])
 }
 
 func ukusIsJoiner(b byte) bool { return b == '-' || b == '/' || b == '.' || b == '_' }
-
-func ukusIsAlnum(b byte) bool {
-	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
-}
 
 func ukusIsNumGroupByte(b byte) bool {
 	return (b >= '0' && b <= '9') || b == '+' || b == '(' || b == ')'

@@ -53,7 +53,7 @@ func NewCAPostalCodeRecognizer() *intlaRecognizer {
 			default:
 				return false
 			}
-			return intlaIsDigit(s[1]) && !intlaIsDigit(s[2]) && intlaIsDigit(s[3]) && !intlaIsDigit(s[4]) && intlaIsDigit(s[5])
+			return isASCIIDigit(s[1]) && !isASCIIDigit(s[2]) && isASCIIDigit(s[3]) && !isASCIIDigit(s[4]) && isASCIIDigit(s[5])
 		},
 	}
 }
@@ -80,7 +80,7 @@ func intlaCAProvinceBefore(text string, s, _ int, _ string) bool {
 	if blanks == 0 && !comma {
 		return false
 	}
-	if i < 2 || (i > 2 && intlaIsWordByte(text[i-3])) {
+	if i < 2 || (i > 2 && isASCIILetterOrDigit(text[i-3])) {
 		return false
 	}
 	return intlaCAProvinces[text[i-2:i]]

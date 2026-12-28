@@ -24,8 +24,7 @@ func NewPHPassportRecognizer() analyzer.EntityRecognizer {
 			"pasaporte", "numero ng pasaporte",
 		},
 	)
-	r.RequireContext = true
-	return intlbGuarded{intlbSingle(r)}
+	return intlbSingle(r, true)
 }
 
 // NewPHTINRecognizer detects Philippine Taxpayer Identification Numbers (PH_TIN).
@@ -52,8 +51,7 @@ func NewPHTINRecognizer() analyzer.EntityRecognizer {
 			"bureau of internal revenue", "rdo", "revenue district office",
 		},
 	)
-	r.RequireContext = true
-	return intlbGuarded{intlbSingle(r)}
+	return intlbSingle(r, true)
 }
 
 // NewPHUMIDRecognizer detects the UMID Common Reference Number (PH_UMID),
@@ -76,6 +74,5 @@ func NewPHUMIDRecognizer() analyzer.EntityRecognizer {
 			"sss", "gsis",
 		},
 	)
-	r.RequireContext = true
-	return intlbGuarded{intlbSingle(r)}
+	return intlbSingle(r, true)
 }

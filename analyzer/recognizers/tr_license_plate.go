@@ -50,7 +50,7 @@ func intlaTRPlateWithin(text string, s, e int, language string) (int, int, strin
 	if language != "en" || s < 3 || (text[s-1] != ' ' && text[s-1] != '-') {
 		return 0, 0, "", false
 	}
-	if s > 3 && intlaIsWordByte(text[s-4]) {
+	if s > 3 && isASCIILetterOrDigit(text[s-4]) {
 		return 0, 0, "", false
 	}
 	loc := intlaINRegistrationAt.FindStringIndex(text[s-3:])

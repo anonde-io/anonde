@@ -3,6 +3,7 @@ package recognizers
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -112,7 +113,7 @@ func (r *intlaRecognizer) Analyze(_ context.Context, text string, entities []str
 	// in the text; the scan is the expensive part.
 	keywordChecked, keywordAnywhere := false, false
 	for _, p := range r.patterns {
-		free := p.score > 0 && (len(p.freeIn) == 0 || intlaContains(p.freeIn, language))
+		free := p.score > 0 && (len(p.freeIn) == 0 || slices.Contains(p.freeIn, language))
 		if !free {
 			if !keywordChecked {
 				keywordAnywhere, keywordChecked = r.anyKeywordIn(text), true
@@ -128,7 +129,7 @@ func (r *intlaRecognizer) Analyze(_ context.Context, text string, entities []str
 			}
 			// "INV-231205-0004" is one token; "GSTIN-27ABCPK1234F1Z5" is a
 			// label and its value.
-			if s > 1 && text[s-1] == '-' && intlaIsWordByte(text[s-2]) && !r.isLabel(text, s-1) {
+			if s > 1 && text[s-1] == '-' && isASCIILetterOrDigit(text[s-2]) && !r.isLabel(text, s-1) {
 				continue
 			}
 			if p.require != nil && !p.require(text, s, e, language) {
@@ -209,11 +210,11 @@ func (r *intlaRecognizer) keywordForms() []string {
 // recognizer's acronyms or starts with one of its keywords.
 func (r *intlaRecognizer) isLabel(text string, end int) bool {
 	start := end
-	for start > 0 && (intlaIsWordByte(text[start-1]) || text[start-1] == '.') {
+	for start > 0 && (isASCIILetterOrDigit(text[start-1]) || text[start-1] == '.') {
 		start--
 	}
 	word := text[start:end]
-	if intlaContains(r.acronyms, word) {
+	if slices.Contains(r.acronyms, word) {
 		return true
 	}
 	key := intlaKeyText(word)
@@ -255,9 +256,9 @@ func (r *intlaRecognizer) hasContextNear(text string, s, e int) bool {
 	// "arac"). Widen the edge to the word's end (at most intlaWordTail
 	// bytes), or drop the fragment if the word is longer.
 	lo := intlaBackRunes(text, s, intlaContextWindow)
-	for n := 0; lo > 0 && intlaIsWordByte(text[lo-1]); n++ {
+	for n := 0; lo > 0 && isASCIILetterOrDigit(text[lo-1]); n++ {
 		if n == intlaWordTail {
-			for lo < s && intlaIsWordByte(text[lo]) {
+			for lo < s && isASCIILetterOrDigit(text[lo]) {
 				lo++
 			}
 			break
@@ -265,7 +266,7 @@ func (r *intlaRecognizer) hasContextNear(text string, s, e int) bool {
 		lo--
 	}
 	hi := intlaForwardRunes(text, e, intlaContextWindow)
-	for n := 0; hi < len(text) && intlaIsWordByte(text[hi]) && n < intlaWordTail; n++ {
+	for n := 0; hi < len(text) && isASCIILetterOrDigit(text[hi]) && n < intlaWordTail; n++ {
 		hi++
 	}
 	before, after := text[lo:s], text[e:hi]
@@ -331,11 +332,6 @@ func intlaForwardRunes(text string, i, n int) int {
 	return i
 }
 
-// intlaIsWordByte reports whether b is an ASCII letter or digit.
-func intlaIsWordByte(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
-}
-
 // intlaHasWordPrefix reports whether needle occurs in hay with a word boundary
 // on its left only, so keywords also match inflected and plural forms.
 func intlaHasWordPrefix(hay, needle string) bool {
@@ -345,7 +341,7 @@ func intlaHasWordPrefix(hay, needle string) bool {
 			return false
 		}
 		start := i + j
-		if start == 0 || !intlaIsWordByte(hay[start-1]) {
+		if start == 0 || !isASCIILetterOrDigit(hay[start-1]) {
 			return true
 		}
 		i = start + 1
@@ -363,7 +359,7 @@ func intlaHasWord(hay, needle string) bool {
 		}
 		start := i + j
 		end := start + len(needle)
-		if (start == 0 || !intlaIsWordByte(hay[start-1])) && (end == len(hay) || !intlaIsWordByte(hay[end])) {
+		if (start == 0 || !isASCIILetterOrDigit(hay[start-1])) && (end == len(hay) || !isASCIILetterOrDigit(hay[end])) {
 			return true
 		}
 		i = start + 1
@@ -378,27 +374,27 @@ func intlaHasWord(hay, needle string) bool {
 func intlaIsolated(text string, s, e int) bool {
 	if s > 0 {
 		b := text[s-1]
-		if intlaIsWordByte(b) || b == '_' || b == '@' {
+		if isASCIILetterOrDigit(b) || b == '_' || b == '@' {
 			return false
 		}
-		if intlaIsJoiner(b) && s > 1 && intlaIsDigit(text[s-2]) {
+		if intlaIsJoiner(b) && s > 1 && isASCIIDigit(text[s-2]) {
 			return false
 		}
 	}
 	if e < len(text) {
 		b := text[e]
-		if intlaIsWordByte(b) || b == '_' || b == '@' {
+		if isASCIILetterOrDigit(b) || b == '_' || b == '@' {
 			return false
 		}
-		if intlaIsJoiner(b) && e+1 < len(text) && intlaIsDigit(text[e+1]) {
+		if intlaIsJoiner(b) && e+1 < len(text) && isASCIIDigit(text[e+1]) {
 			return false
 		}
 	}
 	if intlaDigitGroups(text[s:e]) {
-		if s > 1 && text[s-1] == ' ' && intlaIsDigit(text[s-2]) {
+		if s > 1 && text[s-1] == ' ' && isASCIIDigit(text[s-2]) {
 			return false
 		}
-		if e+1 < len(text) && text[e] == ' ' && intlaIsDigit(text[e+1]) {
+		if e+1 < len(text) && text[e] == ' ' && isASCIIDigit(text[e+1]) {
 			return false
 		}
 	}
@@ -412,20 +408,11 @@ func intlaDigitGroups(m string) bool {
 		return false
 	}
 	for i := 0; i < len(m); i++ {
-		if c := m[i]; !intlaIsDigit(c) && c != ' ' && c != '-' {
+		if c := m[i]; !isASCIIDigit(c) && c != ' ' && c != '-' {
 			return false
 		}
 	}
 	return true
-}
-
-func intlaContains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 // intlaDialPrefixStart returns where an international dialling prefix that
@@ -438,7 +425,7 @@ func intlaDialPrefixStart(text string, s int) int {
 		i--
 	}
 	n := 0
-	for i > 0 && n < 6 && intlaIsDigit(text[i-1]) {
+	for i > 0 && n < 6 && isASCIIDigit(text[i-1]) {
 		i--
 		n++
 	}
@@ -446,7 +433,7 @@ func intlaDialPrefixStart(text string, s int) int {
 		return i - 1
 	}
 	if n >= 3 && n <= 5 && text[i] == '0' && text[i+1] == '0' &&
-		(i == 0 || (!intlaIsWordByte(text[i-1]) && text[i-1] != '+')) {
+		(i == 0 || (!isASCIILetterOrDigit(text[i-1]) && text[i-1] != '+')) {
 		return i
 	}
 	return -1
@@ -454,14 +441,12 @@ func intlaDialPrefixStart(text string, s int) int {
 
 func intlaIsJoiner(b byte) bool { return b == '-' || b == '.' || b == '/' || b == '+' }
 
-func intlaIsDigit(b byte) bool { return b >= '0' && b <= '9' }
-
 // intlaDigits strips everything but ASCII digits.
 func intlaDigits(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for i := 0; i < len(s); i++ {
-		if intlaIsDigit(s[i]) {
+		if isASCIIDigit(s[i]) {
 			b.WriteByte(s[i])
 		}
 	}

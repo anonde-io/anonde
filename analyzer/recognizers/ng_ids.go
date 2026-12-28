@@ -21,8 +21,7 @@ func NewNGNINRecognizer() analyzer.EntityRecognizer {
 			"national identity", "nigerian identification", "nigeria id",
 		},
 	)
-	r.RequireContext = true
-	return intlbGuarded{intlbSingle(r)}
+	return intlbSingle(r, true)
 }
 
 // NewNGVehicleRegistrationRecognizer detects Nigerian plates (NG_VEHICLE_REGISTRATION).
@@ -46,6 +45,5 @@ func NewNGVehicleRegistrationRecognizer() analyzer.EntityRecognizer {
 			"registration number", "reg no", "frsc",
 		},
 	)
-	r.RequireContext = true
-	return intlbGuarded{intlbSingle(r)}
+	return intlbSingle(r, true)
 }

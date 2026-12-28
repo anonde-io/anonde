@@ -35,5 +35,5 @@ func NewZAPhoneRecognizer() analyzer.EntityRecognizer {
 			{`\b27[ .\-]?[1-8]\d` + tail, 0.6},
 		}, nil, nil, true),
 	}
-	return intlbGuarded{r}
+	return r
 }

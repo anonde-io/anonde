@@ -221,7 +221,7 @@ func genGeoDecHemi(text string) []genGeoSpan {
 		if s > 0 && genGeoIsNumberGlue(text[s-1]) {
 			continue
 		}
-		if e < len(text) && genIsASCIIAlnum(text[e]) {
+		if e < len(text) && isASCIILetterOrDigit(text[e]) {
 			continue
 		}
 		// Groups 2 and 5 are the fractions; the degree mark, if any, sits
@@ -237,7 +237,7 @@ func genGeoDecHemi(text string) []genGeoSpan {
 	}
 	for _, m := range genGeoDecHemiPrefixRE.FindAllStringSubmatchIndex(text, -1) {
 		s, e := m[0], m[1]
-		if s > 0 && genIsWordByte(text[s-1]) {
+		if s > 0 && isWordByte(text[s-1]) {
 			continue
 		}
 		if genGeoNumberContinues(text, e) {
@@ -268,7 +268,7 @@ func genGeoDMS(text string) []genGeoSpan {
 		if s > 0 && genGeoIsNumberGlue(text[s-1]) {
 			continue
 		}
-		if e < len(text) && genIsASCIIAlnum(text[e]) {
+		if e < len(text) && isASCIILetterOrDigit(text[e]) {
 			continue
 		}
 		if genGeoValidDMS(text, m[2:8], m[10:16]) {
@@ -277,7 +277,7 @@ func genGeoDMS(text string) []genGeoSpan {
 	}
 	for _, m := range genGeoDMSPrefixRE.FindAllStringSubmatchIndex(text, -1) {
 		s, e := m[0], m[1]
-		if s > 0 && genIsWordByte(text[s-1]) {
+		if s > 0 && isWordByte(text[s-1]) {
 			continue
 		}
 		if genGeoNumberContinues(text, e) {
@@ -295,14 +295,14 @@ func genGeoURIs(text string) []genGeoSpan {
 	var out []genGeoSpan
 	for _, m := range genGeoURIRE.FindAllStringSubmatchIndex(text, -1) {
 		s, e := m[0], m[1]
-		if s > 0 && genIsWordByte(text[s-1]) {
+		if s > 0 && isWordByte(text[s-1]) {
 			continue
 		}
 		// A sentence-final "." or ":" is punctuation, not a parameter value.
 		for e > s && (text[e-1] == '.' || text[e-1] == ':') {
 			e--
 		}
-		if e < len(text) && (genIsASCIIAlnum(text[e]) || (text[e] == '.' && e+1 < len(text) && text[e+1] >= '0' && text[e+1] <= '9')) {
+		if e < len(text) && (isASCIILetterOrDigit(text[e]) || (text[e] == '.' && e+1 < len(text) && text[e+1] >= '0' && text[e+1] <= '9')) {
 			continue
 		}
 		lat, err1 := strconv.ParseFloat(text[m[2]:m[3]], 64)
@@ -330,7 +330,7 @@ func genGeoKeyed(text string) []genGeoSpan {
 	var lats, lons []kv
 	for _, m := range genGeoKeyedRE.FindAllStringSubmatchIndex(text, -1) {
 		s := m[0]
-		if s > 0 && genIsASCIIAlnum(text[s-1]) {
+		if s > 0 && isASCIILetterOrDigit(text[s-1]) {
 			continue // flat=, plateau:, but gps_lat= and location.lng: pass
 		}
 		vs, ve := m[4], m[5]
@@ -465,7 +465,7 @@ func genGeoAbs(v float64) float64 {
 
 // genGeoIsNumberGlue reports whether b, just before a match, puts it mid-token.
 func genGeoIsNumberGlue(b byte) bool {
-	return genIsWordByte(b) || b == '.'
+	return isWordByte(b) || b == '.'
 }
 
 // genGeoNumberContinues reports whether the text at e continues the match's
@@ -474,7 +474,7 @@ func genGeoNumberContinues(text string, e int) bool {
 	if e >= len(text) {
 		return false
 	}
-	if genIsWordByte(text[e]) {
+	if isWordByte(text[e]) {
 		return true
 	}
 	return text[e] == '.' && e+1 < len(text) && text[e+1] >= '0' && text[e+1] <= '9'
@@ -536,7 +536,7 @@ func genGeoFollowedByUnit(text string, e int) bool {
 	for end < len(text) && end-e < 4 && (text[end] >= 'a' && text[end] <= 'z' || text[end] >= 'A' && text[end] <= 'Z') {
 		end++
 	}
-	if end == e || end < len(text) && genIsASCIIAlnum(text[end]) {
+	if end == e || end < len(text) && isASCIILetterOrDigit(text[end]) {
 		return false
 	}
 	return genGeoUnitWords[strings.ToLower(text[e:end])]
@@ -590,11 +590,6 @@ func genGeoContainsFoldASCII(text, needle string) bool {
 		}
 	}
 	return false
-}
-
-// genIsWordByte reports whether b is an ASCII letter, digit or underscore.
-func genIsWordByte(b byte) bool {
-	return genIsASCIIAlnum(b) || b == '_'
 }
 
 // genGeoMergeSpans merges overlapping spans so two notations give one finding.
