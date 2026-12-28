@@ -259,12 +259,12 @@ Extensibility is the part Presidio gets right and we copied. A pattern
 recognizer is a regex, a label, a language list, and optional context words
 that boost the score when they appear nearby. Add one three ways:
 
-- **Without code** — list it in a YAML file and point
+- **Without code**: list it in a YAML file and point
   `ANONDE_RECOGNIZERS_CONFIG` at it; the same file turns built-in
   recognizers off. See [docs/CONFIG.md](docs/CONFIG.md).
-- **In-repo** — drop a file into `analyzer/recognizers/` and register it in
+- **In-repo**: drop a file into `analyzer/recognizers/` and register it in
   `anonde.go`; it joins every engine by default.
-- **As a library consumer (no fork)** — implement
+- **As a library consumer (no fork)**: implement
   [`analyzer.EntityRecognizer`](analyzer/recognizer.go) and
   `engine.Registry.Add(...)` at startup.
 

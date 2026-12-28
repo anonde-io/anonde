@@ -333,7 +333,7 @@ The NER image runs offline once built; the ONNX model is baked into
 The server loads the NER model at boot, when it verifies the backend.
 With a pool (`GLINER_POOL_SIZE` ≥ 2), set `WARMUP_ON_START=1` so every
 instance is loaded before traffic; otherwise the first requests that
-reach a cold instance can take 5–30 s. Warm calls take ~10–100 ms each.
+reach a cold instance can take 5 to 30 s. Warm calls take about 10 to 100 ms each.
 
 In-memory vault and store are cleared on each restart, so a token
 issued under one variant cannot be revealed after switching to the
