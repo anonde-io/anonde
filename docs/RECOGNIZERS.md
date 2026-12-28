@@ -135,14 +135,14 @@ another finding, it keeps only the bytes no other finding covers. The
 server reports UUIDs but leaves them in the text by default
 ([OPERATORS.md](OPERATORS.md#uuids-are-detect-only-on-the-server)).
 
-An ID that a country recognizer in this table finds in a URL is one
-finding over the URL and the ID, with the ID's type and score, when the
-request includes `URL` (no entity list, or one that names `URL` in any
-case). That finding wins over the `URL` finding whatever the scores, so a
-URL left as is (operator `Keep`) never shows the ID. When the request
-leaves `URL` out, the ID is reported alone. The South African, Korean,
-Nigerian and Philippine recognizers treat an e-mail address and
-`EMAIL_ADDRESS` the same way.
+A country recognizer in this table reports an ID it finds in a URL or
+e-mail address on the ID's own span, whatever the request's entity list.
+The ID finding wins over the `URL` or `EMAIL_ADDRESS` finding whatever
+the scores, and the rest of the link comes back as `URL` or
+`EMAIL_ADDRESS` findings
+([ARCHITECTURE.md](ARCHITECTURE.md#conflict-resolution-the-non-obvious-part)),
+so a link left as is (operator `Keep`) never shows the ID, and an
+operator set for the ID's type, such as a mask, touches only the ID.
 
 ## NER backends
 

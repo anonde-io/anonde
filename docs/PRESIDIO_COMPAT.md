@@ -374,10 +374,12 @@ deliberate differences:
   overlapping stretch, and the parts of a loser outside the winner are
   kept under the loser's type, by the same rules as on `/v1/` (see
   [Response](#response) for the leftover parts that are dropped).
-- **IDs inside a URL**: when `URL` is requested, a country ID found in a
-  URL is one result over the URL, with the ID's type and score, and it
-  wins over the `URL` result; Presidio reports the ID's own span. See
-  [RECOGNIZERS.md](RECOGNIZERS.md#country-and-generic-recognizers-added-for-presidio-parity).
+- **IDs inside a URL or e-mail address**: a country ID, phone number or
+  other structured result over part of a `URL` or `EMAIL_ADDRESS` result
+  wins whatever the scores, and the rest of the link comes back as `URL`
+  or `EMAIL_ADDRESS` results; Presidio returns the ID and the whole link
+  as two overlapping results. See
+  [ARCHITECTURE.md](ARCHITECTURE.md#conflict-resolution-the-non-obvious-part).
 - **Exact allow list** ignores case and surrounding white space;
   Presidio's is case-sensitive, so anonde drops a few findings Presidio
   would keep (`JANE@EXAMPLE.COM` when `jane@example.com` is allowed).
