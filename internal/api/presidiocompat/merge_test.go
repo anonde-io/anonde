@@ -19,21 +19,21 @@ import (
 // is left in the clear.
 func TestAnalyze_PartialOverlapKeepsCoverage(t *testing.T) {
 	t.Run("ad-hoc finding loses", func(t *testing.T) {
-		text := "Kunde Müller: 030 1234567/K-778812"
+		text := "Kunde Müller: jane@example.com/K-778812"
 		engine := &fakeAnalyzer{results: func(text string) []analyzer.RecognizerResult {
-			return []analyzer.RecognizerResult{span(t, text, "030 1234567", "PHONE_NUMBER", "PhoneRecognizer", 1)}
+			return []analyzer.RecognizerResult{span(t, text, "jane@example.com", "EMAIL_ADDRESS", "EmailRecognizer", 1)}
 		}}
 		out := analyzeOK(t, New(Deps{Analyzer: engine}), map[string]any{
 			"text": text, "language": "en", "return_decision_process": true,
 			"ad_hoc_recognizers": []any{map[string]any{"name": "Kundennummer", "supported_entity": "CUSTOMER_ID",
-				"patterns": []any{map[string]any{"name": "p", "regex": `1234567/K-\d+`, "score": 0.6}}}},
+				"patterns": []any{map[string]any{"name": "p", "regex": `example\.com/K-\d+`, "score": 0.6}}}},
 		})
 		if len(out) != 2 {
 			t.Fatalf("want 2 results, got %+v", out)
 		}
-		es, ee := runeSpan(t, text, "030 1234567")
+		es, ee := runeSpan(t, text, "jane@example.com")
 		ks, ke := runeSpan(t, text, "/K-778812")
-		if r := out[0]; r.EntityType != "PHONE_NUMBER" || r.Start != es || r.End != ee {
+		if r := out[0]; r.EntityType != "EMAIL_ADDRESS" || r.Start != es || r.End != ee {
 			t.Errorf("winner %+v", r)
 		}
 		r := out[1]
@@ -42,23 +42,6 @@ func TestAnalyze_PartialOverlapKeepsCoverage(t *testing.T) {
 		}
 		if e := r.AnalysisExplanation; e == nil || e.TextualExplanation == nil || !strings.Contains(*e.TextualExplanation, "overlapping result") {
 			t.Errorf("explanation %+v does not say the span was cut", e)
-		}
-	})
-	t.Run("ad-hoc finding over part of an e-mail wins", func(t *testing.T) {
-		text := "Kunde Müller: jane@example.com/K-778812"
-		engine := &fakeAnalyzer{results: func(text string) []analyzer.RecognizerResult {
-			return []analyzer.RecognizerResult{span(t, text, "jane@example.com", "EMAIL_ADDRESS", "EmailRecognizer", 1)}
-		}}
-		out := analyzeOK(t, New(Deps{Analyzer: engine}), map[string]any{
-			"text": text, "language": "en",
-			"ad_hoc_recognizers": []any{map[string]any{"name": "Kundennummer", "supported_entity": "CUSTOMER_ID",
-				"patterns": []any{map[string]any{"name": "p", "regex": `example\.com/K-\d+`, "score": 0.6}}}},
-		})
-		es, ee := runeSpan(t, text, "jane@")
-		ks, ke := runeSpan(t, text, "example.com/K-778812")
-		if len(out) != 2 || out[0].EntityType != "EMAIL_ADDRESS" || out[0].Start != es || out[0].End != ee ||
-			out[1].EntityType != "CUSTOMER_ID" || out[1].Start != ks || out[1].End != ke {
-			t.Fatalf("want EMAIL_ADDRESS [%d,%d) + CUSTOMER_ID [%d,%d), got %+v", es, ee, ks, ke, out)
 		}
 	})
 	t.Run("engine finding loses", func(t *testing.T) {

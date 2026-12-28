@@ -21,9 +21,7 @@ func analyzeConflictFree(t *testing.T, text string) []analyzer.RecognizerResult 
 }
 
 // The address is its own CRYPTO finding and the rest of the outer span is
-// covered by findings of the outer type. Inside a URL another pattern finding
-// wins its own bytes too: ITDriverLicenseRecognizer reads "maxmueller" as a
-// licence, which leaves the lone "/" after it to the text.
+// covered by findings of the outer type.
 func TestCryptoInsideURLOrSecret_DefaultEngine(t *testing.T) {
 	for name, addr := range map[string]string{
 		"eth":        ethAddr,
@@ -44,11 +42,10 @@ func TestCryptoInsideURLOrSecret_DefaultEngine(t *testing.T) {
 					switch {
 					case r.EntityType == "CRYPTO" && text[r.Start:r.End] == addr:
 						cryptos++
-					case tc.outer == "URL" && r.EntityType == "IT_DRIVER_LICENSE" && text[r.Start:r.End] == "maxmueller":
 					case r.EntityType != tc.outer:
 						t.Errorf("unexpected %s over %q", r.EntityType, text[r.Start:r.End])
 					}
-					if gap := text[pos:r.Start]; r.Start < pos || (gap != "" && gap != "/") {
+					if r.Start != pos {
 						t.Errorf("gap or overlap at %d: %q", pos, text[pos:])
 					}
 					pos = r.End

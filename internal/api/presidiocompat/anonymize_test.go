@@ -58,6 +58,35 @@ func TestAnalyzeAnonymizeDeanonymizeRoundTrip(t *testing.T) {
 	}
 }
 
+// A weak match inside an e-mail address (IT_DRIVER_LICENSE on the local part)
+// does not split it, so DEFAULT keep with EMAIL_ADDRESS replaced shows nothing
+// of the address.
+func TestAnalyzeAnonymizeWeakMatchInEmail(t *testing.T) {
+	h := New(realDeps())
+	text := "mail tabonkoung@tutanota.com"
+	rec := serve(t, h, http.MethodPost, "/analyze", `{"text":`+string(jsonString(text))+`,"language":"en"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("analyze: %d %s", rec.Code, rec.Body.String())
+	}
+	var analyzerResults []json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &analyzerResults); err != nil {
+		t.Fatal(err)
+	}
+	status, anon, body := postJSON(t, h, "/anonymize", map[string]any{
+		"text": text, "analyzer_results": analyzerResults,
+		"anonymizers": map[string]any{
+			"DEFAULT":       map[string]any{"type": "keep"},
+			"EMAIL_ADDRESS": map[string]any{"type": "replace"},
+		},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("anonymize: %d %s", status, body)
+	}
+	if anon.Text != "mail <EMAIL_ADDRESS>" {
+		t.Errorf("got %q, want %q", anon.Text, "mail <EMAIL_ADDRESS>")
+	}
+}
+
 // Without a salt, hash uses a random salt per entity, as Presidio does.
 func TestHashWithoutSaltIsRandomised(t *testing.T) {
 	h := New(Deps{})
