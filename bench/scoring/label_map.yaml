@@ -296,6 +296,18 @@ anonde:
   KR_RRN: ID
   MEDICAL_LICENSE: ID
   DE_STEUER_ID: ID
+  # Presidio country recognizers (recognizers.Parity*). The canonical vocabulary has no vehicle class, so plates map to ID.
+  DE_ID_CARD: ID
+  DE_PASSPORT: ID
+  DE_SOCIAL_SECURITY: ID
+  DE_HEALTH_INSURANCE: ID
+  DE_VAT_ID: ID
+  DE_LANR: ID
+  DE_BSNR: ID
+  DE_TAX_NUMBER: ID
+  DE_KFZ: ID
+  DE_HANDELSREGISTER: ID
+  DE_FUEHRERSCHEIN: ID
   SECRET: SECRET
   DENY_LIST: ~
 

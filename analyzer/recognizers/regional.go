@@ -219,6 +219,6 @@ func isAlnumASCII(b byte) bool {
 // stripSeparators removes spaces, dots, dashes, and slashes; common formatters
 // across the regional ID schemes we support.
 func stripSeparators(s string) string {
-	rep := strings.NewReplacer(" ", "", "-", "", ".", "", "/", "")
+	rep := strings.NewReplacer(" ", "", "\u00a0", "", "\u202f", "", "-", "", ".", "", "/", "")
 	return rep.Replace(s)
 }
