@@ -298,7 +298,7 @@ anonde:
   DE_STEUER_ID: ID
   SECRET: SECRET
   DENY_LIST: ~
-  # Presidio country recognizers (recognizers.Parity*). The canonical vocabulary has no vehicle class, so plates map to ID.
+  # Presidio-parity country recognizers. The canonical vocabulary has no vehicle class, so plates map to ID.
   DE_ID_CARD: ID
   DE_PASSPORT: ID
   DE_SOCIAL_SECURITY: ID
