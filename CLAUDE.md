@@ -123,8 +123,8 @@ uncovered stretches are kept, so coverage never shrinks) are in
 - [`analyzer/`](analyzer/) — recognizer registry + parallel dispatch +
   text normalization (`normalize.go`) + `RemoveConflicts`, where losing a
   conflict never un-redacts text. The 127 pattern recognizers live in
-  `analyzer/recognizers/` (country sets registered through the
-  `parity_*.go` hooks); the `-tags ner` GLiNER recognizers are
+  `analyzer/recognizers/` and are listed in `patternRecognizers()` in
+  `anonde.go`; the `-tags ner` GLiNER recognizers are
   `ner_gliner.go` / `ner_gliner_flat.go` (+ pool / ensemble variants) in
   the same directory.
 - [`config/`](config/) — public loader for the YAML recognizer config
