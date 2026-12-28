@@ -20,6 +20,7 @@ func NewZAPhoneRecognizer() analyzer.EntityRecognizer {
 			"landline",
 			"telefoon", "selfoon", "foon", "faks", "selnommer",
 		},
+		boostless: true,
 	}
 	// Seven digits after the area code, each optionally preceded by one space,
 	// dot or hyphen. Newlines and tabs never join digits.
@@ -34,11 +35,5 @@ func NewZAPhoneRecognizer() analyzer.EntityRecognizer {
 			{`\b27[ .\-]?[1-8]\d` + tail, 0.6},
 		}, nil, nil, true),
 	}
-	return intlbGuarded{&intlbBoostlessRecognizer{r}}
+	return intlbGuarded{r}
 }
-
-// intlbBoostlessRecognizer hides ContextKeywords from the engine's PHONE_NUMBER boost
-// but keeps them for its own gate.
-type intlbBoostlessRecognizer struct{ *intlbTieredRecognizer }
-
-func (r *intlbBoostlessRecognizer) ContextKeywords() map[string][]string { return nil }
