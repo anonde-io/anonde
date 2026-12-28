@@ -6,8 +6,10 @@ import (
 )
 
 // An ID inside a URL or e-mail address is reported on its own span, whatever
-// the request; the resolver lets it win over the URL or EMAIL_ADDRESS finding
-// (analyzer.RemoveConflicts), and the rest of the link stays that type.
+// the request. The resolver (analyzer.RemoveConflicts) lets it win over the URL
+// or EMAIL_ADDRESS finding at any score when its recognizer drops a candidate
+// failing its checksum, and otherwise by score; the rest of the link stays
+// that type.
 
 // entityRequested reports whether a request for entities includes entity
 // (none listed means all), compared case-insensitively as the engine selects

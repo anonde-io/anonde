@@ -345,7 +345,7 @@ func intlaHasWord(hay, needle string) bool {
 // intlaIsolated rejects a span that is a fragment of a longer token (word byte,
 // or a separator joining it to more digits), so a fragment cannot outscore the
 // wider finding and shrink the redaction. An "@" next to it is an e-mail's,
-// which the span beats in conflict resolution. A hyphen joining it to
+// and conflict resolution decides between the two. A hyphen joining it to
 // a word is checked in Analyze, which knows the recognizer's labels.
 func intlaIsolated(text string, s, e int) bool {
 	if s > 0 {

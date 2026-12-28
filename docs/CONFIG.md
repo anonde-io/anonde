@@ -214,9 +214,7 @@ When a custom finding overlaps another finding, the higher score decides
 which type labels the shared text. For `PERSON`, `ORGANIZATION`,
 `LOCATION`, `AGE`, `PROFESSION` and `NRP`, an NER finding of the same
 type wins over a pattern finding, unless the pattern span strictly
-contains it. A custom finding over part of a `URL` or `EMAIL_ADDRESS`
-finding wins whatever the scores, unless its type is one of those six.
-The full rules are in
+contains it. The full rules are in
 [ARCHITECTURE.md](ARCHITECTURE.md#conflict-resolution-the-non-obvious-part).
 
 Losing a conflict never un-redacts text. The part of the losing finding
@@ -225,10 +223,11 @@ and score; only parts without a letter or digit and with at most one
 other visible character (a lone separator, space or line break) are
 dropped. Two examples:
 
-- `deny_list: [Bluebird]` at any score on the URL
-  `https://bluebird.example.org/patients/4711`: `bluebird` is reported
-  under your type, and the rest of the URL stays redacted as `URL`, in
-  two pieces (`https://` and `.example.org/patients/4711`).
+- `deny_list: [Bluebird]` at the default score `1.0` on the URL
+  `https://bluebird.example.org/patients/4711` (a URL finding, score
+  `0.6`): `bluebird` is reported under your type, and the rest of the
+  URL stays redacted as `URL`, in two pieces (`https://` and
+  `.example.org/patients/4711`).
 - A deny list of first names with `supported_entity: PERSON` at `1.0`:
   in "Die Patientin Anna Schulz wurde aufgenommen." `Anna` comes back as
   your finding and ` Schulz` (with its leading space) as the rest of the
