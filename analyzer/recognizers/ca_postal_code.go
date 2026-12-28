@@ -65,18 +65,20 @@ var intlaCAProvinces = map[string]bool{
 }
 
 // intlaCAProvinceBefore reports whether the code at [s,e) follows an
-// upper-case province symbol ("Toronto ON M5V 3L9", "Montréal, QC, H2X 1Y4").
+// upper-case province symbol ("Toronto ON M5V 3L9", "Montréal, QC, H2X 1Y4"),
+// also as the previous CSV or TSV field ("Toronto,ON,M5V 3L9").
 func intlaCAProvinceBefore(text string, s, _ int, _ string) bool {
-	i, spaces := s, 0
-	for i > 0 && text[i-1] == ' ' && spaces < 2 {
+	i, blanks := s, 0
+	for i > 0 && (text[i-1] == ' ' || text[i-1] == '\t') && blanks < 2 {
 		i--
-		spaces++
+		blanks++
 	}
-	if spaces == 0 {
+	comma := i > 0 && text[i-1] == ','
+	if comma {
+		i--
+	}
+	if blanks == 0 && !comma {
 		return false
-	}
-	if i > 0 && text[i-1] == ',' {
-		i--
 	}
 	if i < 2 || (i > 2 && intlaIsWordByte(text[i-3])) {
 		return false

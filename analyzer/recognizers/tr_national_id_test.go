@@ -24,5 +24,8 @@ func TestTRNationalIDRecognizer(t *testing.T) {
 		{"lower-case tc is not the acronym", "etc " + id, ""},
 		{"phone 0 prefix", "TCKN tel 05321234567", ""},
 		{"inside a longer number", "TCKN " + id + "9", ""},
+		{"all-caps keyword with dotless i", "VATANDAŞLIK NO: " + id, id},
+		{"snake_case JSON key", `{"name":"Ali","national_id":"` + id + `"}`, id},
+		{"camelCase JSON key", `{"nationalId":"` + id + `"}`, id},
 	})
 }

@@ -101,8 +101,13 @@ func intlaTestSpansIn(t *testing.T, rec analyzer.EntityRecognizer, lang, text st
 		if r.Start < 0 || r.End > len(text) || r.Start >= r.End {
 			t.Fatalf("Analyze(%q): bad span [%d,%d)", text, r.Start, r.End)
 		}
-		if r.EntityType != rec.SupportedEntities()[0] || r.RecognizerName != rec.Name() {
-			t.Fatalf("Analyze(%q): finding %+v does not carry the recognizer's entity/name", text, r)
+		if r.RecognizerName != rec.Name() {
+			t.Fatalf("Analyze(%q): finding %+v does not carry the recognizer's name", text, r)
+		}
+		if r.EntityType != rec.SupportedEntities()[0] {
+			// A wider finding of another entity, such as a URL around the ID.
+			out = append(out, r.EntityType+" "+text[r.Start:r.End])
+			continue
 		}
 		out = append(out, text[r.Start:r.End])
 	}
@@ -110,7 +115,8 @@ func intlaTestSpansIn(t *testing.T, rec analyzer.EntityRecognizer, lang, text st
 }
 
 // intlaTestCase is one row of a recognizer table: want is the exact
-// surviving span, "" for no finding.
+// surviving span, "" for no finding. A finding of another entity reads
+// "ENTITY span".
 type intlaTestCase struct {
 	name string
 	text string
@@ -266,7 +272,7 @@ func TestParityIntlA_EngineOverlaps(t *testing.T) {
 		{"CA SIN inside a URL never displaces the URL", "SIN lookup https://hr.example.ca/employees/712345677/profile", "https://hr.example.ca/employees/712345677/profile", "URL"},
 		{"CA postal code inside a URL never displaces the URL", "postal code https://geo.example.com/ca/M5V3L9/map", "https://geo.example.com/ca/M5V3L9/map", "URL"},
 		{"ES passport inside a bracketed www URL never displaces the URL", "Upload your passport scan: (www.example.com/passport/ABC123456)", "www.example.com/passport/ABC123456", "URL"},
-		{"ID-shaped phone tail never displaces the phone", "personnummer +46 " + pnr[:6] + "-" + pnr[6:], "+46 " + pnr[:6] + "-" + pnr[6:], "PHONE_NUMBER"},
+		{"ID behind a dialling prefix covers the prefix", "personnummer +46 " + pnr[:6] + "-" + pnr[6:], "+46 " + pnr[:6] + "-" + pnr[6:], "SE_PERSONNUMMER"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -301,6 +307,49 @@ func TestParityIntlA_EngineOverlaps(t *testing.T) {
 			if first != tc.want {
 				t.Errorf("%q: %q resolves to %q, want %q", tc.text, tc.span, first, tc.want)
 			}
+		})
+	}
+}
+
+// TestParityIntlA_EngineCoversUnderRequestFilters checks a raised threshold or
+// an entity list never leaves an ID, or the URL or registration around it,
+// unredacted.
+func TestParityIntlA_EngineCoversUnderRequestFilters(t *testing.T) {
+	eng := anonde.DefaultAnalyzerEngine()
+	url := "https://portal.example.com/passport/ABC123456/details?lang=en"
+	sin := intlaTestLuhn("71234567")
+	tckn := intlaTestTCKN("234567891")
+	pnr := intlaTestLuhn("811228987")
+	cases := []struct {
+		name, text, span string
+		threshold        float64
+		entities         []string
+	}{
+		{"URL around a passport at threshold 0.7", "Upload your passport scan: " + url, url, 0.7, nil},
+		{"URL around a SIN at threshold 0.7", "SIN lookup https://hr.example.ca/employees/" + sin + "/profile", "https://hr.example.ca/employees/" + sin + "/profile", 0.7, nil},
+		{"URL around a passport, lower-case entities", "Upload your passport scan: " + url, url, 0.3, []string{"url", "es_passport"}},
+		{"plate after a two-letter word at threshold 0.6", "The Turkish plate is 34 AB 1234.", "34 AB 1234", 0.6, nil},
+		{"plate after TR, plates only", "plate number TR 34 AB 1234", "34 AB 1234", 0.3, []string{"TR_LICENSE_PLATE"}},
+		{"personnummer behind 0046", "personnummer 0046 " + pnr[:6] + "-" + pnr[6:], "0046 " + pnr[:6] + "-" + pnr[6:], 0.3, nil},
+		{"TCKN behind 0090 at threshold 0.6", "TCKN 0090 " + tckn, "0090 " + tckn, 0.6, nil},
+		{"SIN joined to its label at threshold 0.7", "SIN-" + sin, sin, 0.7, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			start := strings.Index(tc.text, tc.span)
+			end := start + len(tc.span)
+			res, err := eng.Analyze(context.Background(), tc.text, analyzer.AnalysisConfig{
+				Language: "en", RemoveConflicts: true, ScoreThreshold: tc.threshold, Entities: tc.entities,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range res {
+				if r.Start <= start && r.End >= end {
+					return
+				}
+			}
+			t.Errorf("%q: no finding covers %q; got %+v", tc.text, tc.span, res)
 		})
 	}
 }

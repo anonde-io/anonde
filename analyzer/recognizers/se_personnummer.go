@@ -30,6 +30,9 @@ func NewSEPersonnummerRecognizer() *intlaRecognizer {
 			"samordningsnummer", "samordningsnumret",
 			"födelsenummer", "personal identity number", "swedish id",
 			"swedish personal", "personal number",
+			// A sole trader's organisation number is the owner's personnummer.
+			"organisationsnummer", "organisationsnumret", "org.nr", "org. nr", "orgnr", "org nr",
+			"org.-nr", "organisation number", "organization number",
 		},
 		// Not "PNR": in capitals it is also a railway booking number.
 		acronyms:  []string{"Pnr", "pnr"},

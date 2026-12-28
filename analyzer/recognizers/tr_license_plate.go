@@ -8,8 +8,8 @@ import "regexp"
 // Format: Karayolları Trafik Yönetmeliği (Resmî Gazete, 19 Feb 2014): province
 // code 01-81 plus letters and digits, letters A-Z without Q, W, X. Upper case
 // only: lower-case words between numbers are prices and dates ("45 bin 500 TL").
-// Gated: format-only. The tail of an Indian registration is rejected when
-// INVehicleRegistrationRecognizer reports the whole.
+// Gated: format-only. The tail of an Indian registration is reported as the
+// whole registration (intlaTRPlateWithin).
 func NewTRLicensePlateRecognizer() *intlaRecognizer {
 	return &intlaRecognizer{
 		name:   "TRLicensePlateRecognizer",
@@ -21,7 +21,7 @@ func NewTRLicensePlateRecognizer() *intlaRecognizer {
 					intlaTRPlateLetter + `{2}[ -]?\d{3,4}|` +
 					intlaTRPlateLetter + `{3}[ -]?\d{2,3})\b`),
 				contextScore: intlaTRPlateScore,
-				require:      intlaTRPlateNotTail,
+				within:       intlaTRPlateWithin,
 			},
 		},
 		keywords: []string{
@@ -44,15 +44,18 @@ const intlaTRPlateLetter = `[A-PR-VYZ]`
 // INVehicleRegistrationRecognizer's regex does.
 var intlaINRegistrationAt = regexp.MustCompile(`^[A-Za-z]{2}[\s-]?\d{1,2}[\s-]?[A-Za-z]{1,3}[\s-]?\d{4}\b`)
 
-// intlaTRPlateNotTail rejects a plate that is the tail of an Indian
-// registration ("MH 12 AB 1234"), which only exists under language "en".
-func intlaTRPlateNotTail(text string, s, e int, language string) bool {
+// intlaTRPlateWithin returns the Indian registration ("MH 12 AB 1234") that
+// a plate is the tail of. INVehicleRegistrationRecognizer runs under "en" only.
+func intlaTRPlateWithin(text string, s, e int, language string) (int, int, string, bool) {
 	if language != "en" || s < 3 || (text[s-1] != ' ' && text[s-1] != '-') {
-		return true
+		return 0, 0, "", false
 	}
 	if s > 3 && intlaIsWordByte(text[s-4]) {
-		return true
+		return 0, 0, "", false
 	}
 	loc := intlaINRegistrationAt.FindStringIndex(text[s-3:])
-	return loc == nil || s-3+loc[1] < e
+	if loc == nil || s-3+loc[1] < e {
+		return 0, 0, "", false
+	}
+	return s - 3, s - 3 + loc[1], "IN_VEHICLE_REGISTRATION", true
 }

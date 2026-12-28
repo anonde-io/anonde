@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/anonde-io/anonde/analyzer"
@@ -54,6 +56,9 @@ type intlaPattern struct {
 	// require, when set, drops a match unless it returns true: a check on the
 	// surroundings that is clearer in code than in the regex.
 	require func(text string, start, end int, language string) bool
+	// within, when set, returns a wider finding of another entity that
+	// contains the match, as another recognizer reports it (see Analyze).
+	within func(text string, start, end int, language string) (ws, we int, entity string, ok bool)
 }
 
 // intlaRecognizer is the shape of the ParityIntlA recognizers. Unlike
@@ -75,6 +80,9 @@ type intlaRecognizer struct {
 	normalize func(string) string
 	// validate rejects a match whose checksum or structure fails. Optional.
 	validate func(string) bool
+
+	keyOnce sync.Once
+	keyForm []string // keywords in intlaKeyText form
 }
 
 func (r *intlaRecognizer) Name() string                 { return r.name }
@@ -82,16 +90,23 @@ func (r *intlaRecognizer) SupportedEntities() []string  { return []string{r.enti
 func (r *intlaRecognizer) SupportedLanguages() []string { return []string{"*"} }
 
 // Analyze implements analyzer.EntityRecognizer.
+//
+// A match inside a wider finding of another entity (a URL, or for a plate an
+// Indian registration) is reported as that wider finding at the match's own
+// score, so the whole span survives any threshold the match would survive and
+// a narrower match never evicts it. When the request excludes that entity, the
+// match is reported alone.
 func (r *intlaRecognizer) Analyze(_ context.Context, text string, entities []string, language string) ([]analyzer.RecognizerResult, error) {
 	if text == "" {
 		return nil, nil
 	}
-	type span struct{ s, e int }
+	type span struct {
+		s, e   int
+		entity string
+	}
 	best := map[span]float64{}
 	var order []span
-	// Drop matches inside a URL so the wider URL finding stands, unless the
-	// request excludes URL: then the ID is the only redaction left.
-	yieldURL := intlaWants(entities, "URL")
+	wantURL := intlaWants(entities, "URL")
 	var urls [][]int
 	urlsDone := false
 	// Skip the regex scan of gated surfaces when no keyword occurs anywhere
@@ -112,13 +127,10 @@ func (r *intlaRecognizer) Analyze(_ context.Context, text string, entities []str
 			if !intlaIsolated(text, s, e) {
 				continue
 			}
-			if yieldURL {
-				if !urlsDone {
-					urls, urlsDone = intlaURLSpans(text), true
-				}
-				if intlaOverlapsAny(urls, s, e) {
-					continue
-				}
+			// "INV-231205-0004" is one token; "GSTIN-27ABCPK1234F1Z5" is a
+			// label and its value.
+			if s > 1 && text[s-1] == '-' && intlaIsWordByte(text[s-2]) && !r.isLabel(text, s-1) {
+				continue
 			}
 			if p.require != nil && !p.require(text, s, e, language) {
 				continue
@@ -137,13 +149,27 @@ func (r *intlaRecognizer) Analyze(_ context.Context, text string, entities []str
 				}
 				score = p.score
 			}
-			if score > intlaYieldScore && intlaAfterDialPrefix(text, s) {
-				// Behind "+46 " or "0046 " the digits are a phone number's
-				// tail: score below phone recognizers so their span wins, but
-				// still redact when no phone finding exists.
-				score = intlaYieldScore
+			key := span{s, e, r.entity}
+			if wantURL {
+				if !urlsDone {
+					urls, urlsDone = intlaURLSpans(text), true
+				}
+				if u := intlaOverlapping(urls, s, e); u != nil {
+					key = span{min(s, u[0]), max(e, u[1]), "URL"}
+				}
 			}
-			key := span{s, e}
+			if key.entity == r.entity && p.within != nil {
+				if ws, we, entity, ok := p.within(text, s, e, language); ok && intlaWants(entities, entity) {
+					key = span{min(s, ws), max(e, we), entity}
+				}
+			}
+			if key.entity == r.entity {
+				// "+46 " or "0046 " before the digits: cover the prefix too,
+				// so the ID never leaves a phone number's country code bare.
+				if ps := intlaDialPrefixStart(text, s); ps >= 0 {
+					key.s = ps
+				}
+			}
 			cur, seen := best[key]
 			if !seen {
 				order = append(order, key)
@@ -162,11 +188,42 @@ func (r *intlaRecognizer) Analyze(_ context.Context, text string, entities []str
 			Start:          sp.s,
 			End:            sp.e,
 			Score:          best[sp],
-			EntityType:     r.entity,
+			EntityType:     sp.entity,
 			RecognizerName: r.name,
 		})
 	}
 	return out, nil
+}
+
+// keywordForms returns the keywords in intlaKeyText form.
+func (r *intlaRecognizer) keywordForms() []string {
+	r.keyOnce.Do(func() {
+		r.keyForm = make([]string, len(r.keywords))
+		for i, kw := range r.keywords {
+			r.keyForm[i] = intlaKeyText(kw)
+		}
+	})
+	return r.keyForm
+}
+
+// isLabel reports whether the word that ends at text[end] is one of the
+// recognizer's acronyms or starts with one of its keywords.
+func (r *intlaRecognizer) isLabel(text string, end int) bool {
+	start := end
+	for start > 0 && (intlaIsWordByte(text[start-1]) || text[start-1] == '.') {
+		start--
+	}
+	word := text[start:end]
+	if intlaContains(r.acronyms, word) {
+		return true
+	}
+	key := intlaKeyText(word)
+	for _, kw := range r.keywordForms() {
+		if strings.HasPrefix(key, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 // anyKeywordIn reports whether any keyword or acronym occurs anywhere in text.
@@ -181,9 +238,9 @@ func (r *intlaRecognizer) anyKeywordIn(text string) bool {
 	if len(r.keywords) == 0 {
 		return false
 	}
-	lower := strings.ToLower(text)
-	for _, kw := range r.keywords {
-		if strings.Contains(lower, kw) {
+	key := intlaKeyText(text)
+	for _, kw := range r.keywordForms() {
+		if strings.Contains(key, kw) {
 			return true
 		}
 	}
@@ -217,9 +274,9 @@ func (r *intlaRecognizer) hasContextNear(text string, s, e int) bool {
 		if side == "" {
 			continue
 		}
-		lower := strings.ToLower(side)
-		for _, kw := range r.keywords {
-			if intlaHasWordPrefix(lower, kw) {
+		key := intlaKeyText(side)
+		for _, kw := range r.keywordForms() {
+			if intlaHasWordPrefix(key, kw) {
 				return true
 			}
 		}
@@ -230,6 +287,31 @@ func (r *intlaRecognizer) hasContextNear(text string, s, e int) bool {
 		}
 	}
 	return false
+}
+
+// intlaKeyText puts s in the form keywords are matched in: lower case, the
+// Turkish dotless ı as i (upper-case "VATANDAŞLIK" lowers to "vatandaşlik"),
+// '_' and '-' as spaces, and a space at a camelCase boundary, so the JSON keys
+// "postal_code" and "postalCode" read as "postal code".
+func intlaKeyText(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 8)
+	prevLower := false
+	for _, c := range s {
+		switch {
+		case c == '_' || c == '-':
+			b.WriteByte(' ')
+			prevLower = false
+			continue
+		case c == 'ı':
+			c = 'i'
+		case c >= 'A' && c <= 'Z' && prevLower:
+			b.WriteByte(' ')
+		}
+		prevLower = c >= 'a' && c <= 'z'
+		b.WriteRune(unicode.ToLower(c))
+	}
+	return b.String()
 }
 
 // intlaBackRunes returns the byte offset n runes before i (or 0).
@@ -291,8 +373,9 @@ func intlaHasWord(hay, needle string) bool {
 }
 
 // intlaIsolated rejects a span that is a fragment of a longer token (word byte,
-// "@", or a separator or hyphen joining it to more digits or a word), so a
-// fragment cannot outscore the wider finding and shrink the redaction.
+// "@", or a separator joining it to more digits), so a fragment cannot
+// outscore the wider finding and shrink the redaction. A hyphen joining it to
+// a word is checked in Analyze, which knows the recognizer's labels.
 func intlaIsolated(text string, s, e int) bool {
 	if s > 0 {
 		b := text[s-1]
@@ -300,9 +383,6 @@ func intlaIsolated(text string, s, e int) bool {
 			return false
 		}
 		if intlaIsJoiner(b) && s > 1 && intlaIsDigit(text[s-2]) {
-			return false
-		}
-		if b == '-' && s > 1 && intlaIsWordByte(text[s-2]) {
 			return false
 		}
 	}
@@ -359,17 +439,29 @@ func intlaHasFoldWWW(text string) bool {
 	return false
 }
 
-// intlaOverlapsAny reports whether [s,e) overlaps a span in spans, which
-// are sorted and disjoint (FindAllStringIndex output).
-func intlaOverlapsAny(spans [][]int, s, e int) bool {
+// intlaOverlapping returns the first span in spans that overlaps [s,e), or
+// nil. spans are sorted and disjoint (FindAllStringIndex output).
+func intlaOverlapping(spans [][]int, s, e int) []int {
 	i := sort.Search(len(spans), func(i int) bool { return spans[i][1] > s })
-	return i < len(spans) && spans[i][0] < e
+	if i < len(spans) && spans[i][0] < e {
+		return spans[i]
+	}
+	return nil
 }
 
 // intlaWants reports whether a request for entities includes entity (an
-// empty request means every entity).
+// empty request means every entity). Case-insensitive, as the engine's
+// recognizer selection.
 func intlaWants(entities []string, entity string) bool {
-	return len(entities) == 0 || intlaContains(entities, entity)
+	if len(entities) == 0 {
+		return true
+	}
+	for _, x := range entities {
+		if strings.EqualFold(x, entity) {
+			return true
+		}
+	}
+	return false
 }
 
 func intlaContains(list []string, s string) bool {
@@ -381,15 +473,11 @@ func intlaContains(list []string, s string) bool {
 	return false
 }
 
-// intlaYieldScore is the score of a match behind a dialling prefix: below
-// every phone recognizer (0.75-0.85), above the 0.3 server threshold.
-const intlaYieldScore = 0.5
-
-// intlaAfterDialPrefix reports whether text[:s] ends in an international
-// dialling prefix and an optional space or hyphen: "+" and a one- to
-// three-digit country code ("+46 ", "+1-", "+66"), or "00" and the code as
-// a token of its own ("0046 ", "0090-").
-func intlaAfterDialPrefix(text string, s int) bool {
+// intlaDialPrefixStart returns where an international dialling prefix that
+// text[:s] ends in starts, or -1. The prefix is "+" and a one- to three-digit
+// country code ("+46 ", "+1-", "+66"), or "00" and the code as a token of its
+// own ("0046 ", "0090-"), then an optional space or hyphen.
+func intlaDialPrefixStart(text string, s int) int {
 	i := s
 	if i > 0 && (text[i-1] == ' ' || text[i-1] == '-') {
 		i--
@@ -400,10 +488,13 @@ func intlaAfterDialPrefix(text string, s int) bool {
 		n++
 	}
 	if n >= 1 && n <= 3 && i > 0 && text[i-1] == '+' {
-		return true
+		return i - 1
 	}
-	return n >= 3 && n <= 5 && text[i] == '0' && text[i+1] == '0' &&
-		(i == 0 || (!intlaIsWordByte(text[i-1]) && text[i-1] != '+'))
+	if n >= 3 && n <= 5 && text[i] == '0' && text[i+1] == '0' &&
+		(i == 0 || (!intlaIsWordByte(text[i-1]) && text[i-1] != '+')) {
+		return i
+	}
+	return -1
 }
 
 func intlaIsJoiner(b byte) bool { return b == '-' || b == '.' || b == '/' || b == '+' }

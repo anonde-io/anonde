@@ -19,5 +19,6 @@ func TestSEOrganisationsnummerRecognizer(t *testing.T) {
 		{"bad check digit", "orgnr " + intlaTestBump(sep), ""},
 		{"gated: no keyword", "Faktura " + sep, ""},
 		{"inside a longer number", "orgnr " + sep + "-1", ""},
+		{"snake_case JSON key", `{"org_nr":"` + sep + `"}`, sep},
 	})
 }

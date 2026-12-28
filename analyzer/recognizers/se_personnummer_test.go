@@ -42,8 +42,9 @@ func TestSEPersonnummerRecognizer(t *testing.T) {
 		{"gated: Swedish mobile written bare", "Ring 0701234567", ""},
 		{"PNR in capitals is a booking number", "PNR " + d, ""},
 		{"inside a longer number", "personnummer 1" + sep, ""},
-		{"inside a www URL after a bracket", "personnummer (www.kund.example.se/p/" + sep + ")", ""},
-		{"inside a URL query", "personnummer https://kund.example.se/p?pnr=" + d + "&x=1", ""},
+		{"inside a www URL after a bracket", "personnummer (www.kund.example.se/p/" + sep + ")", "URL www.kund.example.se/p/" + sep},
+		{"inside a URL query", "personnummer https://kund.example.se/p?pnr=" + d + "&x=1", "URL https://kund.example.se/p?pnr=" + d + "&x=1"},
+		{"a sole trader's organisation number", "Org.nr " + sep, sep},
 		{"date-time", "2024-05-01 12:00", ""},
 		{"phone with extension", "Tel 08-123 456 78", ""},
 		{"IBAN", "SE45 5000 0000 0583 9825 7466", ""},
@@ -57,10 +58,14 @@ func TestSEPersonnummerRecognizer(t *testing.T) {
 	if got := intlaTestScore(t, rec, "personnummer "+sep); got != 0.9 {
 		t.Errorf("en score with keyword %v, want 0.9", got)
 	}
-	// Behind a dialling prefix the match scores below every phone recognizer.
+	// Behind a dialling prefix the finding covers the prefix and keeps its score.
 	for _, text := range []string{"personnummer +46 " + sep, "personnummer 0046 " + sep, "personnummer +46 19" + sep} {
-		if got := intlaTestScore(t, rec, text); got != 0.5 {
-			t.Errorf("%q: score %v, want 0.5", text, got)
+		if got := intlaTestScore(t, rec, text); got != 0.9 {
+			t.Errorf("%q: score %v, want 0.9", text, got)
+		}
+		prefix := text[len("personnummer "):]
+		if got := intlaTestSpans(t, rec, text); len(got) != 1 || got[0] != prefix {
+			t.Errorf("%q: spans %q, want %q", text, got, prefix)
 		}
 	}
 	if got := intlaTestScore(t, rec, "personnummer ref 00 "+sep); got != 0.9 {
