@@ -152,7 +152,7 @@ each dependency with its own LICENSE — so these apply only to the images.
 A full copy of the Apache License 2.0 travels in the LICENSE file. Items
 tagged [ner] ship only in the anonde-ner image.
 
-ONNX Runtime — libonnxruntime.so.1 v1.26.0   [ner]
+ONNX Runtime (libonnxruntime.so.1 v1.31.1)   [ner]
 --------------------------------------------------
 The anonde-ner image bundles Microsoft ONNX Runtime as a shared object. MIT
 requires the permission notice to travel with the binary:

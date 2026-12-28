@@ -19,8 +19,8 @@
 #     GLiNER's `NonZero` op (data-dependent shape).
 #   - Runtime base is debian:bookworm-slim: glibc and ld-linux for
 #     libonnxruntime, plus poppler and tesseract for the PDF endpoint.
-#   - libonnxruntime.so.1 comes from the Microsoft.ML.OnnxRuntime NuGet
-#     package, checked against a pinned SHA-256.
+#   - libonnxruntime.so.1 comes from the ONNX Runtime GitHub release
+#     (NuGet package as fallback), checked against a pinned SHA-256.
 #   - The English-trained PII model (`knowledgator/gliner-pii-base-v1.0`,
 #     ~370 MB FP32 ONNX) is downloaded during the build stage and baked
 #     into /models in the runtime image. The matrix proved FP32 leaks
@@ -35,10 +35,10 @@
 #     (e.g. PERSON@0.17 vs 0.80 on "Elena Rossi"), making per-deployment
 #     threshold tuning brittle.
 
-# Pinned. When bumping, also update the two ORT_SHA256_* values in the
-# fetch step below (sha256 of runtimes/linux-*/native/libonnxruntime.so
-# inside the new NuGet package).
-ARG ONNXRUNTIME_VERSION=1.26.0
+# Pinned. When bumping, also update the ORT_SHA256 pins in the fetch
+# step below. github.com/yalue/onnxruntime_go (go.mod) requests one ORT
+# API version and fails to start on an older library: v1.38.x needs 1.31.
+ARG ONNXRUNTIME_VERSION=1.31.1
 
 # Multi-arch via buildx. BUILDPLATFORM = the runner; TARGETPLATFORM = the
 # image arch being produced. The build stage runs in TARGETPLATFORM (via
@@ -50,7 +50,7 @@ FROM golang:1.26-bookworm AS build
 ARG TARGETARCH
 WORKDIR /src
 
-# CA certs for HF Hub HTTPS + curl/unzip to fetch the libonnxruntime NuGet package.
+# CA certs for HF Hub HTTPS + curl/unzip to fetch libonnxruntime.
 # build-essential brings in gcc + libc6-dev for CGO. Bookworm (glibc)
 # instead of alpine (musl) because libonnxruntime is built against glibc;
 # musl would require a separately-compiled libonnxruntime which MSFT
@@ -65,26 +65,28 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go mod download
 
 # --- fetch libonnxruntime ------------------------------------------------
-# Fetched from Microsoft's NuGet package (Microsoft.ML.OnnxRuntime), which
-# ships linux-x64 and linux-arm64 builds. The GitHub release tarballs went
-# 404 on 2026-11-18 when github.com/microsoft/onnxruntime disappeared.
-# The pinned hashes are the libraries baked into anonde-ner:0.1.1 (built
-# from those tarballs in June); the 1.26.0 NuGet copies are byte-identical.
+# The GitHub release tarball first (10 to 11 MB); if that fails, the
+# Microsoft.ML.OnnxRuntime NuGet package (~160 MB, every platform).
+# Both carry the same library, so one SHA-256 per arch checks either.
 ARG ONNXRUNTIME_VERSION
 RUN set -eux; \
+    v="$ONNXRUNTIME_VERSION"; \
     case "$TARGETARCH" in \
-        amd64) ORT_ARCH=x64;   ORT_SHA256=5bd5bedf736fc501692435d0ec4f6e8b2bdf48cd30af8e6d00d61b3ddc9a7ab8 ;; \
-        arm64) ORT_ARCH=arm64; ORT_SHA256=115ecb838e703d390262b8b4d07d5248e6693c67658d4c98c48f94905ab27af4 ;; \
+        amd64) GH_ARCH=x64;     NU_ARCH=x64;   ORT_SHA256=a96f132e5eb5ca04e23a7d2fc1078fb95aa591e8d71d0f237702ece3a1e0f4ea ;; \
+        arm64) GH_ARCH=aarch64; NU_ARCH=arm64; ORT_SHA256=7e17c55d675be73f67a218dbecb55522395f61dafb3da03ebc7ade56a4c2f813 ;; \
         *) echo "unsupported TARGETARCH=$TARGETARCH"; exit 1 ;; \
     esac; \
-    curl -fsSL \
-        "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/${ONNXRUNTIME_VERSION}/microsoft.ml.onnxruntime.${ONNXRUNTIME_VERSION}.nupkg" \
-        -o /tmp/ort.nupkg && \
-    mkdir -p /out/lib && \
-    unzip -p /tmp/ort.nupkg "runtimes/linux-${ORT_ARCH}/native/libonnxruntime.so" \
-        > /out/lib/libonnxruntime.so.1 && \
-    echo "${ORT_SHA256}  /out/lib/libonnxruntime.so.1" | sha256sum -c - && \
-    rm -f /tmp/ort.nupkg
+    mkdir -p /out/lib; \
+    if curl -fsSL "https://github.com/microsoft/onnxruntime/releases/download/v$v/onnxruntime-linux-$GH_ARCH-$v.tgz" -o /tmp/ort.tgz && \
+       tar -xzOf /tmp/ort.tgz "onnxruntime-linux-$GH_ARCH-$v/lib/libonnxruntime.so.$v" > /out/lib/libonnxruntime.so.1; then \
+        echo "libonnxruntime $v from GitHub release"; \
+    else \
+        echo "GitHub release download failed, falling back to NuGet"; \
+        curl -fsSL "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$v/microsoft.ml.onnxruntime.$v.nupkg" -o /tmp/ort.nupkg; \
+        unzip -p /tmp/ort.nupkg "runtimes/linux-$NU_ARCH/native/libonnxruntime.so" > /out/lib/libonnxruntime.so.1; \
+    fi; \
+    echo "$ORT_SHA256  /out/lib/libonnxruntime.so.1" | sha256sum -c -; \
+    rm -f /tmp/ort.tgz /tmp/ort.nupkg
 
 COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod \

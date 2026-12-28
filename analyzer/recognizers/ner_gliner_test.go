@@ -93,13 +93,11 @@ func TestGLiNER_SmokeGermanProbe(t *testing.T) {
 	// locations.
 	libPath := os.Getenv("ORT_LIBRARY_PATH")
 	if libPath == "" {
-		// .venv-bench wheel; the most common dev box layout in this repo.
 		wd, _ := os.Getwd()
 		// wd is .../analyzer/recognizers; go up two levels for the repo root.
 		repo := filepath.Clean(filepath.Join(wd, "..", ".."))
 		for _, candidate := range []string{
 			filepath.Join(repo, ".tokenlib", "libonnxruntime.dylib"),
-			filepath.Join(repo, ".venv-bench", "lib", "python3.12", "site-packages", "onnxruntime", "capi", "libonnxruntime.1.26.0.dylib"),
 			"/opt/homebrew/lib/libonnxruntime.dylib",
 		} {
 			if _, err := os.Stat(candidate); err == nil {
@@ -130,6 +128,7 @@ func TestGLiNER_SmokeGermanProbe(t *testing.T) {
 		// on this host (homebrew install onnxruntime, or set
 		// ORT_LIBRARY_PATH to a wheel-shipped .dylib). Skip rather
 		// than fail; this test is opportunistic, not gating.
+		failIfORTTooOld(t, err)
 		if strings.Contains(err.Error(), "Platform-specific initialization failed") ||
 			strings.Contains(err.Error(), "shared library") {
 			t.Skipf("onnxruntime shared library not available: %v", err)
@@ -183,7 +182,6 @@ func TestGLiNER_PersonBreadth(t *testing.T) {
 		repo := filepath.Clean(filepath.Join(wd, "..", ".."))
 		for _, candidate := range []string{
 			filepath.Join(repo, ".tokenlib", "libonnxruntime.dylib"),
-			filepath.Join(repo, ".venv-bench", "lib", "python3.12", "site-packages", "onnxruntime", "capi", "libonnxruntime.1.26.0.dylib"),
 			"/opt/homebrew/lib/libonnxruntime.dylib",
 		} {
 			if _, err := os.Stat(candidate); err == nil {
@@ -221,6 +219,7 @@ func TestGLiNER_PersonBreadth(t *testing.T) {
 		t.Run(tc.want, func(t *testing.T) {
 			results, err := rec.Analyze(ctx, tc.text, nil, "en")
 			if err != nil {
+				failIfORTTooOld(t, err)
 				if strings.Contains(err.Error(), "Platform-specific initialization failed") ||
 					strings.Contains(err.Error(), "shared library") {
 					t.Skipf("onnxruntime shared library not available: %v", err)
@@ -330,6 +329,15 @@ func TestGLiNER_NonNameGuardEndToEnd(t *testing.T) {
 
 // endsWith is a tiny local helper so the test file doesn't import strings
 // just for one HasSuffix call.
+// failIfORTTooOld fails when an onnxruntime library loaded but does not
+// serve the binding's C API version: a stale library, not a missing one.
+func failIfORTTooOld(t *testing.T, err error) {
+	t.Helper()
+	if strings.Contains(err.Error(), "Error setting ORT API base") {
+		t.Fatalf("onnxruntime library too old for this binding (needs 1.31 or newer): %v", err)
+	}
+}
+
 func endsWith(s, suffix string) bool {
 	if len(s) < len(suffix) {
 		return false
@@ -379,7 +387,6 @@ func glinerBaseModelOrSkip(t *testing.T) (modelsDir, onnxRel, libPath string, ok
 		repo := filepath.Clean(filepath.Join(wd, "..", ".."))
 		for _, candidate := range []string{
 			filepath.Join(repo, ".tokenlib", "libonnxruntime.dylib"),
-			filepath.Join(repo, ".venv-bench", "lib", "python3.12", "site-packages", "onnxruntime", "capi", "libonnxruntime.1.26.0.dylib"),
 			"/opt/homebrew/lib/libonnxruntime.dylib",
 		} {
 			if _, err := os.Stat(candidate); err == nil {
@@ -428,6 +435,7 @@ func analyzeOrSkipOnOrtWedge(t *testing.T, rec glinerAnalyzer, text, lang string
 	select {
 	case o := <-done:
 		if o.err != nil {
+			failIfORTTooOld(t, o.err)
 			if strings.Contains(o.err.Error(), "Platform-specific initialization failed") ||
 				strings.Contains(o.err.Error(), "shared library") ||
 				strings.Contains(o.err.Error(), "onnxruntime") {

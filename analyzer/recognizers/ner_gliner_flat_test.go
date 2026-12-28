@@ -86,7 +86,6 @@ func TestGLiNERFlat_PersonBreadthSmoke(t *testing.T) {
 		repo := filepath.Clean(filepath.Join(wd, "..", ".."))
 		for _, candidate := range []string{
 			filepath.Join(repo, ".tokenlib", "libonnxruntime.dylib"),
-			filepath.Join(repo, ".venv-bench", "lib", "python3.12", "site-packages", "onnxruntime", "capi", "libonnxruntime.1.26.0.dylib"),
 			"/opt/homebrew/lib/libonnxruntime.dylib",
 		} {
 			if _, err := os.Stat(candidate); err == nil {
@@ -113,6 +112,7 @@ func TestGLiNERFlat_PersonBreadthSmoke(t *testing.T) {
 	if err != nil {
 		// libonnxruntime may not be installed on this host. Skip rather
 		// than fail; this smoke test is opportunistic, not gating.
+		failIfORTTooOld(t, err)
 		if strings.Contains(err.Error(), "Platform-specific initialization failed") ||
 			strings.Contains(err.Error(), "shared library") {
 			t.Skipf("onnxruntime shared library not available: %v", err)
@@ -177,7 +177,6 @@ func TestGLiNERFlat_NonNameGuardEndToEnd(t *testing.T) {
 		repo := filepath.Clean(filepath.Join(wd, "..", ".."))
 		for _, candidate := range []string{
 			filepath.Join(repo, ".tokenlib", "libonnxruntime.dylib"),
-			filepath.Join(repo, ".venv-bench", "lib", "python3.12", "site-packages", "onnxruntime", "capi", "libonnxruntime.1.26.0.dylib"),
 			"/opt/homebrew/lib/libonnxruntime.dylib",
 		} {
 			if _, err := os.Stat(candidate); err == nil {
