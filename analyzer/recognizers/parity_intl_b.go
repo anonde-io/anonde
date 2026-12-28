@@ -2,7 +2,7 @@ package recognizers
 
 import (
 	"context"
-	"regexp"
+	"math"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -57,6 +57,8 @@ type intlbTieredRecognizer struct {
 	languages []string
 	context   []string
 	tiers     []intlbTierSpec
+	// boostless hides the context words from the engine's boost; the gate still uses them.
+	boostless bool
 }
 
 // intlbTierSpec is one tier and whether it needs a context keyword nearby.
@@ -112,12 +114,23 @@ func intlbContextNear(text string, s, e int, keywords []string) bool {
 	return false
 }
 
+// intlbEngineBoosts reports whether the engine's context boost reaches f. Only
+// the window around f is passed, so a long text is not lowercased per finding.
+func intlbEngineBoosts(text string, f analyzer.RecognizerResult, keywords []string) bool {
+	cfg := analyzer.DefaultContextEnhancement()
+	lo, hi := max(0, f.Start-cfg.WindowChars), min(len(text), f.End+cfg.WindowChars)
+	g := f
+	g.Start, g.End = f.Start-lo, f.End-lo
+	out := analyzer.EnhanceWithContext(text[lo:hi], []analyzer.RecognizerResult{g}, map[string][]string{f.EntityType: keywords}, cfg)
+	return out[0].Score > f.Score
+}
+
 func (r *intlbTieredRecognizer) Name() string                 { return r.name }
 func (r *intlbTieredRecognizer) SupportedEntities() []string  { return []string{r.entity} }
 func (r *intlbTieredRecognizer) SupportedLanguages() []string { return r.languages }
 
 func (r *intlbTieredRecognizer) ContextKeywords() map[string][]string {
-	if len(r.context) == 0 {
+	if len(r.context) == 0 || r.boostless {
 		return nil
 	}
 	return map[string][]string{r.entity: r.context}
@@ -132,8 +145,15 @@ func (r *intlbTieredRecognizer) Analyze(ctx context.Context, text string, entiti
 			return nil, err
 		}
 		for _, f := range res {
-			if t.gated && !intlbContextNear(text, f.Start, f.End, r.context) {
-				continue
+			if t.gated {
+				if !intlbContextNear(text, f.Start, f.End, r.context) {
+					continue
+				}
+				// The gate reaches 48 characters, the engine's boost 80 bytes:
+				// a Hangul keyword can pass one and miss the other.
+				if !r.boostless && !intlbEngineBoosts(text, f, r.context) {
+					f.Score = math.Min(f.Score+analyzer.DefaultContextEnhancement().Boost, 1.0)
+				}
 			}
 			k := span{f.Start, f.End}
 			if cur, ok := best[k]; !ok || f.Score > cur.Score {
@@ -177,9 +197,10 @@ func (g intlbGuarded) Analyze(ctx context.Context, text string, entities []strin
 	if err != nil || len(res) == 0 {
 		return res, err
 	}
+	links := &intlbLinks{text: text}
 	out := make([]analyzer.RecognizerResult, 0, len(res))
 	for _, f := range res {
-		if !intlbEmbedded(text, f.Start, f.End) {
+		if !intlbEmbedded(text, f.Start, f.End, language, links) {
 			out = append(out, f)
 		}
 	}
@@ -187,50 +208,111 @@ func (g intlbGuarded) Analyze(ctx context.Context, text string, entities []strin
 }
 
 // intlbEmbedded reports whether text[start:end] is only part of a longer token:
-// the tail of a phone number (directly or across one separator), the head of a
-// longer number, five digits followed by a town name ("NE 68501 Lincoln"), or
-// a span inside a URL or e-mail token. A partial overlap is kept so the phone
-// in "030 1234567-anna@praxis.de" is not left in clear text.
+// the tail of a phone number or the head of a longer number (directly or
+// across one separator; across a space only inside a phone number), five
+// digits followed by a town name ("NE 68501 Lincoln") in a German request,
+// or a span inside a URL or e-mail. A partial overlap is kept so the phone in
+// "030 1234567-anna@praxis.de" is not left in clear text.
 //
 // \b already rejects adjacent letters and digits; this catches what it lets through.
-func intlbEmbedded(text string, start, end int) bool {
-	i := start
-	if i > 0 && intlbIsSep(text[i-1]) {
-		i--
+func intlbEmbedded(text string, start, end int, language string, links *intlbLinks) bool {
+	if intlbIsDigit(text[start]) || text[start] == '+' {
+		i, spaced := start, false
+		if i > 0 && intlbIsSep(text[i-1]) {
+			i, spaced = i-1, text[i-1] == ' '
+		}
+		if i > 0 && (intlbIsDigit(text[i-1]) || text[i-1] == '+') && (!spaced || intlbPhoneJoined(text, start, end)) {
+			return true
+		}
+		if i > 1 && text[i-1] == ')' && intlbIsDigit(text[i-2]) {
+			return true
+		}
 	}
-	if i > 0 && (intlbIsDigit(text[i-1]) || text[i-1] == '+') {
+	if intlbIsDigit(text[end-1]) {
+		j, spaced := end, false
+		if j < len(text) && intlbIsSep(text[j]) {
+			j, spaced = j+1, text[j] == ' '
+		}
+		if j < len(text) && intlbIsDigit(text[j]) && (!spaced || intlbPhoneJoined(text, start, end)) {
+			return true
+		}
+	}
+	// DEPostalCodeRecognizer, which covers the PLZ and town, runs only for "de".
+	if language == "de" && intlbPLZTownTail(text, start, end) {
 		return true
 	}
-	if i > 1 && text[i-1] == ')' && intlbIsDigit(text[i-2]) {
-		return true
+	if !links.found && !intlbNearLinkMarker(text, start, end) {
+		return false
 	}
-	j := end
-	if j < len(text) && intlbIsSep(text[j]) {
-		j++
+	return links.contain(start, end)
+}
+
+// intlbPhoneReach bounds the walk around a span for a phone number; phoneRE
+// matches are shorter.
+const intlbPhoneReach = 32
+
+// intlbPhoneJoined reports whether a phoneRE match overlaps text[start:end] and
+// reaches past it, so the neighbouring digits are the rest of a phone number.
+func intlbPhoneJoined(text string, start, end int) bool {
+	lo, hi := start, end
+	for lo > 0 && start-lo < intlbPhoneReach && intlbPhoneByte(text[lo-1]) {
+		lo--
 	}
-	if j < len(text) && intlbIsDigit(text[j]) {
-		return true
+	for hi < len(text) && hi-end < intlbPhoneReach && intlbPhoneByte(text[hi]) {
+		hi++
 	}
-	if intlbPLZTownTail(text, start, end) {
-		return true
+	// One more byte each side keeps \b as it is in the whole text.
+	lo, hi = max(0, lo-1), min(len(text), hi+1)
+	for _, m := range phoneRE.FindAllStringIndex(text[lo:hi], -1) {
+		ms, me := lo+m[0], lo+m[1]
+		if ms < end && start < me && (ms < start || me > end) {
+			return true
+		}
 	}
+	return false
+}
+
+func intlbPhoneByte(c byte) bool {
+	return intlbIsDigit(c) || intlbIsSpace(c) || c == '+' || c == '(' || c == ')' || c == '-' || c == '.'
+}
+
+// intlbLinkReach bounds the walk for "://", "@" or "www." around a span
+// before the whole text is scanned for URLs and e-mails.
+const intlbLinkReach = 256
+
+// intlbNearLinkMarker reports whether the span's whitespace-delimited token,
+// within intlbLinkReach bytes, contains "://", "@" or "www.".
+func intlbNearLinkMarker(text string, start, end int) bool {
 	ts, te := start, end
-	for ts > 0 && !intlbIsSpace(text[ts-1]) {
+	for ts > 0 && start-ts < intlbLinkReach && !intlbIsSpace(text[ts-1]) {
 		ts--
 	}
-	for te < len(text) && !intlbIsSpace(text[te]) {
+	for te < len(text) && te-end < intlbLinkReach && !intlbIsSpace(text[te]) {
 		te++
 	}
 	tok := text[ts:te]
-	if !strings.Contains(tok, "://") && !strings.Contains(tok, "@") && !strings.Contains(strings.ToLower(tok), "www.") {
-		return false
+	return strings.Contains(tok, "://") || strings.Contains(tok, "@") || strings.Contains(strings.ToLower(tok), "www.")
+}
+
+// intlbLinks holds the URL and e-mail spans of one text, found on first use, so
+// a document is scanned once per Analyze call and not once per finding.
+type intlbLinks struct {
+	text  string
+	found bool
+	spans [2][][]int // urlRE and emailRE matches, each in text order
+}
+
+// contain reports whether a URL or e-mail contains text[s:e].
+func (l *intlbLinks) contain(s, e int) bool {
+	if !l.found {
+		l.found = true
+		l.spans[0] = urlRE.FindAllStringIndex(l.text, -1)
+		l.spans[1] = emailRE.FindAllStringIndex(l.text, -1)
 	}
-	s, e := start-ts, end-ts
-	for _, re := range []*regexp.Regexp{urlRE, emailRE} {
-		for _, m := range re.FindAllStringIndex(tok, -1) {
-			if m[0] <= s && e <= m[1] {
-				return true
-			}
+	for _, sp := range l.spans {
+		i := sort.Search(len(sp), func(i int) bool { return sp[i][1] > s })
+		if i < len(sp) && sp[i][0] <= s && e <= sp[i][1] {
+			return true
 		}
 	}
 	return false

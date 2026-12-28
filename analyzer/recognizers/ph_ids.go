@@ -31,7 +31,9 @@ func NewPHPassportRecognizer() analyzer.EntityRecognizer {
 // NewPHTINRecognizer detects Philippine Taxpayer Identification Numbers (PH_TIN).
 //
 // Source: BIR RMC 58-91: nine digits plus a branch code (three digits, five
-// per RMC 36-2026). The check-digit algorithm is unpublished, so none is applied.
+// per RMC 36-2026). A grouped four-digit branch is matched too, so such a run
+// is one finding and not a partial one. The check-digit algorithm is
+// unpublished, so none is applied.
 // Scored below PH_UMID on a shared bare 12-digit run.
 // "BIR" gates only in a phrase: alone it is also the Turkish word for "one".
 func NewPHTINRecognizer() analyzer.EntityRecognizer {
@@ -40,7 +42,7 @@ func NewPHTINRecognizer() analyzer.EntityRecognizer {
 		"PH_TIN",
 		[]string{"*"},
 		[][2]any{
-			{`\b\d{3}[ \-]\d{3}[ \-]\d{3}(?:[ \-]\d{3}(?:\d{2})?)?\b`, 0.45},
+			{`\b\d{3}[ \-]\d{3}[ \-]\d{3}(?:[ \-]\d{3,5})?\b`, 0.45},
 			{`\b\d{9}(?:\d{3}(?:\d{2})?)?\b`, 0.45},
 		},
 		[]string{

@@ -74,6 +74,7 @@ func TestIntlbValidDate(t *testing.T) {
 }
 
 // TestIntlbEmbedded pins the guard: a match that is only part of a longer number, URL or e-mail is dropped.
+// The cases run as a German request; intlbEmbeddedPLZ covers the other languages.
 func TestIntlbEmbedded(t *testing.T) {
 	cases := []struct {
 		text, match string
@@ -93,7 +94,20 @@ func TestIntlbEmbedded(t *testing.T) {
 		{"hotline 917 123 456 7890", "917 123 456", true},
 		{"NHS 123 456 7890", "NHS 123 456", true},
 		{"NHS 123 456-7890", "NHS 123 456", true},
-		{"a 12 3456789012 b", "3456789012", true},
+		{"a 12-3456789012 b", "3456789012", true},
+		// A space joins digits only inside a phone number.
+		{"a 12 3456789012 b", "3456789012", false},
+		{"ID number 950101 0147 088 2 dependants", "950101 0147 088", false},
+		{"NIN numbers: 12345678901 98765432109", "12345678901", false},
+		{"NIN numbers: 12345678901 98765432109", "98765432109", false},
+		{"Born 1995-01-01 950101 0147 088", "950101 0147 088", false},
+		{"Tel: +27 82 555 12 34 +27 83 555 12 34", "+27 83 555 12 34", false},
+		{"Phone +27 830714 6231 080", "830714 6231 080", true},
+		// A span that ends or starts with a letter is no part of a longer number.
+		{"Philippine passport P4829031B 2 copies", "P4829031B", false},
+		{"driving licence 70120045KLMN-1", "70120045KLMN", false},
+		{"plate HJK 456 GP 2024", "HJK 456 GP", false},
+		{"운전면허 2-서울 05-123456-78", "서울 05-123456-78", false},
 		{"K2015/123456/07", "K2015/123456", true},
 		{"ref 1234567891.5", "1234567891", true},
 		// Two spaces or a word between: not a continuation.
@@ -126,8 +140,24 @@ func TestIntlbEmbedded(t *testing.T) {
 	}
 	for _, c := range cases {
 		i := strings.Index(c.text, c.match)
-		if got := intlbEmbedded(c.text, i, i+len(c.match)); got != c.want {
+		if got := intlbEmbedded(c.text, i, i+len(c.match), "de", &intlbLinks{text: c.text}); got != c.want {
 			t.Errorf("intlbEmbedded(%q, %q) = %v, want %v", c.text, c.match, got, c.want)
+		}
+	}
+}
+
+// TestIntlbEmbeddedPLZ: the postal-code-and-town rule applies only where DEPostalCodeRecognizer runs.
+func TestIntlbEmbeddedPLZ(t *testing.T) {
+	for _, c := range []struct{ text, match string }{
+		{"BRN 123-45-67891 Kim Min-jun", "123-45-67891"},
+		{"TIN 123 456 789 00000 Manila", "123 456 789 00000"},
+		{"number plate CY 12345 Bellville", "CY 12345"},
+	} {
+		i := strings.Index(c.text, c.match)
+		for lang, want := range map[string]bool{"de": true, "en": false, "es": false} {
+			if got := intlbEmbedded(c.text, i, i+len(c.match), lang, &intlbLinks{text: c.text}); got != want {
+				t.Errorf("intlbEmbedded(%q, %q, %s) = %v, want %v", c.text, c.match, lang, got, want)
+			}
 		}
 	}
 }

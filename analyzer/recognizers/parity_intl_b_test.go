@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/anonde-io/anonde"
 	"github.com/anonde-io/anonde/analyzer"
@@ -68,6 +69,29 @@ func TestParityIntlB_EngineWinners(t *testing.T) {
 		{"en", `{"name":"Jane Doe","nin":"12345678901","email":"jane@example.com"}`, "12345678901", "NG_NIN", "minified JSON: the e-mail field does not silence the NIN"},
 		{"en", `{"id_number":"830714 6231 080","email":"jane@example.co.za"}`, "830714 6231 080", "ZA_ID_NUMBER", "minified JSON"},
 		{"en", "외국인등록번호는 다음과 같습니다: 900101-5123467", "900101-5123467", "KR_FRN", "Korean label a sentence away"},
+
+		// A neighbouring number after one space is no continuation unless both form a phone number.
+		{"en", "ID number 950101 0147 088 2 dependants", "950101 0147 088", "ZA_ID_NUMBER", ""},
+		{"en", "NIN numbers: 12345678901 98765432109", "12345678901", "NG_NIN", ""},
+		{"en", "NIN numbers: 12345678901 98765432109", "98765432109", "NG_NIN", ""},
+		{"en", "VAT number 4123456784 2026", "4123456784", "ZA_VAT_NUMBER", ""},
+		{"en", "외국인등록번호 900101-5123467 2명", "900101-5123467", "KR_FRN", ""},
+		{"en", "TIN 123-456-789-000 2", "123-456-789-000", "PH_TIN", ""},
+		{"en", "Reg No: 2015/123456/07 2016", "2015/123456/07", "ZA_COMPANY_REGISTRATION", ""},
+		{"en", "Born 1995-01-01 950101 0147 088", "950101 0147 088", "ZA_ID_NUMBER", ""},
+		{"en", "UMID CRN 0028-4829031-5 7", "0028-4829031-5", "PH_UMID", "not left to RomanianPhone's '0028-4829031'"},
+		{"en", "TIN hotline 917 123 456 7890 open", "917 123 456 7890", "PH_TIN", "four-digit branch: one finding, not a PH_TIN head and a phone tail"},
+		{"en", "TIN: 123-456-789-0001 issued", "123-456-789-0001", "PH_TIN", "four-digit branch"},
+		// A span that starts or ends with a letter is no part of a longer number.
+		{"en", "Philippine passport P4829031B 2 copies", "P4829031B", "PH_PASSPORT", ""},
+		{"en", "plate HJK 456 GP 2024", "HJK 456 GP", "ZA_LICENSE_PLATE", ""},
+		{"en", "driving licence 70120045KLMN 1", "70120045KLMN", "ZA_DRIVER_LICENSE", ""},
+		{"en", "운전면허 2 서울 05-123456-78", "서울 05-123456-78", "KR_DRIVER_LICENSE", ""},
+		// Five digits and a capitalised word: the PLZ-town rule is German-only.
+		{"en", "BRN 123-45-67891 Kim Min-jun", "123-45-67891", "KR_BRN", "not left to USZip's '67891'"},
+		{"en", "Business registration number 123-45-67891 Please confirm.", "123-45-67891", "KR_BRN", ""},
+		{"en", "TIN 123 456 789 00000 Manila", "123 456 789 00000", "PH_TIN", ""},
+		{"en", "number plate CY 12345 Bellville", "CY 12345", "ZA_LICENSE_PLATE", ""},
 
 		// Overlap pins.
 		{"en", "Tel: +27 82 555 12 34.", "+27 82 555 12 34", "PHONE_NUMBER",
@@ -144,7 +168,6 @@ var intlbFPTexts = []string{
 // pattern could match in part. No ID type may be reported, and no wider finding evicted.
 var intlbEmbeddedTexts = []string{
 	"Okafor Ltd, TIN 12345678-0001, +234 803 123 4567",
-	"TIN hotline 917 123 456 7890 open",
 	"BIR registered; +34 612 345 678",
 	"VAT reg +27 4123456784",
 	"Taxpayer +1 2025550126 reachable",
@@ -163,6 +186,11 @@ var intlbEmbeddedTexts = []string{
 	"TIN (012) 345-678-901",
 	"NIN (0803) 12345678901",
 	"SARS: +49 (0)3012345678",
+}
+
+// intlbPLZTownTexts end in a German postal code and town, which DEPostalCodeRecognizer
+// covers in German requests. Elsewhere the lane finding stands.
+var intlbPLZTownTexts = []string{
 	"Vehicle registration: NE 68501 Lincoln",
 	"사업자등록번호 123-45-67891 Seoul",
 	"number plate CY 12345 Bellville",
@@ -197,7 +225,11 @@ func TestParityIntlB_EngineNegatives(t *testing.T) {
 				}
 			}
 		}
-		for _, text := range append(intlbPhoneTexts, intlbEmbeddedTexts...) {
+		texts := append(append([]string(nil), intlbPhoneTexts...), intlbEmbeddedTexts...)
+		if lang == "de" {
+			texts = append(texts, intlbPLZTownTexts...)
+		}
+		for _, text := range texts {
 			for _, f := range intlbAnalyze(t, eng, lang, text) {
 				if intlbLaneEntities[f.EntityType] {
 					t.Errorf("%s %q: phone number claimed as %s %q (%s)", lang, text, f.EntityType, text[f.Start:f.End], f.RecognizerName)
@@ -221,7 +253,10 @@ func TestParityIntlB_NoLostCoverage(t *testing.T) {
 		"passport M48290317, passport A01234567, number plate ABC123GP",
 		"registration number NHS 123 456 7890",
 		"SARS tax number 0123456782, VAT 4123456784",
-	}, append(append(intlbFPTexts, intlbPhoneTexts...), intlbEmbeddedTexts...)...)
+		"ID number 950101 0147 088 2 dependants; NIN numbers: 12345678901 98765432109",
+		"UMID CRN 0028-4829031-5 7; TIN 123-456-789-0000; TIN: 123-456-789-0001 issued",
+		"Tel: +27 82 555 12 34 +27 83 555 12 34",
+	}, append(append(append(intlbFPTexts, intlbPhoneTexts...), intlbEmbeddedTexts...), intlbPLZTownTexts...)...)
 	for _, lang := range []string{"en", "de"} {
 		for _, text := range texts {
 			covered := make([]bool, len(text))
@@ -239,5 +274,57 @@ func TestParityIntlB_NoLostCoverage(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestParityIntlB_FarHangulLabelBoosted: a Hangul label inside the 48-character gate but past
+// the engine's 80-byte boost window still lifts the score, so the finding beats a partial
+// USZip match and passes a 0.5 threshold.
+func TestParityIntlB_FarHangulLabelBoosted(t *testing.T) {
+	eng := anonde.DefaultAnalyzerEngine()
+	const lead = "는 본인의 신분을 확인하기 위하여 아래와 같이 기재되어 있습니다: "
+	for _, c := range []struct{ label, id, entity string }{
+		{"사업자등록번호", "123-45-67890", "KR_BRN"},
+		{"사업자등록번호", "123 45 67890", "KR_BRN"},
+		{"운전면허번호", "11-20-123456-01", "KR_DRIVER_LICENSE"},
+		{"외국인등록번호", "900101-5123467", "KR_FRN"},
+	} {
+		text := c.label + lead + c.id
+		res, err := eng.Analyze(context.Background(), text, analyzer.AnalysisConfig{
+			Language: "en", ScoreThreshold: 0.5, RemoveConflicts: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f, ok := intlbFindingFor(res, text, c.id); !ok || f.EntityType != c.entity {
+			t.Errorf("%q: want %s on %q at threshold 0.5, got %+v", text, c.entity, c.id, res)
+		}
+	}
+}
+
+// TestParityIntlB_MinifiedJSONLinear: a long minified JSON document with e-mails is one token,
+// and the guard must not rescan it per finding.
+func TestParityIntlB_MinifiedJSONLinear(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("[")
+	for i := 0; i < 4000; i++ {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString(`{"id_number":"8307146231080","email":"jane@example.co.za"}`)
+	}
+	b.WriteString("]")
+	text := b.String()
+	r := recognizers.NewZAIDNumberRecognizer()
+	start := time.Now()
+	res, err := r.Analyze(context.Background(), text, nil, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 4000 {
+		t.Fatalf("got %d ZA_ID_NUMBER findings, want 4000", len(res))
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("%d bytes took %v", len(text), d)
 	}
 }

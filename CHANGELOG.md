@@ -23,9 +23,9 @@ covered by a finding:
 - **Patterns-only engine** (no NER), score threshold 0.3, each corpus
   in its own language, on 32 corpora (30,855 documents; 30 corpora with
   gold annotations, 223,422 gold spans): leaked spans fall from 126,674
-  to 123,606 and partly covered spans from 138,808 to 134,815. No gold
+  to 123,593 and partly covered spans from 138,808 to 134,811. No gold
   byte that was covered before is uncovered now, on any corpus.
-  Findings rise from 130,036 to 135,510, partly because a span can now
+  Findings rise from 130,036 to 135,523, partly because a span can now
   be reported as several findings; on the two corpora without gold
   (`pmc_de`, `wiki_de`) they rise from 16,044 to 16,297.
 - **NER image backend** (GLiNER `knowledgator/gliner-pii-base-v1.0`,
