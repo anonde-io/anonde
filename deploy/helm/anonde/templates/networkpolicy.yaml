@@ -1,0 +1,36 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $metrics := eq (include "anonde.metricsEnabled" .) "true" }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "anonde.fullname" . }}
+  labels:
+    {{- include "anonde.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "anonde.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        {{- with .Values.networkPolicy.from }}
+        {{- toYaml . | nindent 8 }}
+        {{- else }}
+        - podSelector: {}
+        {{- end }}
+      ports:
+        - port: http
+          protocol: TCP
+    {{- if $metrics }}
+    - from:
+        {{- with .Values.networkPolicy.metricsFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- else }}
+        - podSelector: {}
+        {{- end }}
+      ports:
+        - port: metrics
+          protocol: TCP
+    {{- end }}
+{{- end }}

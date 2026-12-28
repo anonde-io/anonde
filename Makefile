@@ -140,6 +140,10 @@ helm-lint: ## helm lint + template the chart (defaults, every ci/*.yaml, must-fa
 	must_fail "pdf.enabled=true needs variant=ner" --set "variant=patterns,pdf.enabled=true"; \
 	must_fail "persistence.enabled stores the vault" --set persistence.enabled=true; \
 	must_fail "config.maxContentBytes must be a non-negative integer" --set config.maxContentBytes=10Mi; \
+	must_fail "extraEnv sets MAX_CONTENT_BYTES" --set "extraEnv[0].name=MAX_CONTENT_BYTES,extraEnv[0].value=1"; \
+	must_fail "persistence.enabled needs strategy.type Recreate" --set "persistence.enabled=true,vault.allowPlaintext=true,strategy.type=RollingUpdate"; \
+	must_fail "must be larger than preStopSleepSeconds" --set "preStopSleepSeconds=60,terminationGracePeriodSeconds=30"; \
+	must_fail "sessionAffinityTimeoutSeconds must be between 1 and 86400" --set "replicaCount=2,service.sessionAffinityTimeoutSeconds=90000"; \
 	if [ "$$fails" -ne 0 ]; then echo "helm-lint: FAILED"; exit 1; fi; \
 	echo "helm-lint: ok"
 

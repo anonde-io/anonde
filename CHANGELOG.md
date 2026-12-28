@@ -227,9 +227,10 @@ covered by a finding:
   `CGO_ENABLED=0`. See `docs/CLI.md`.
 - **Helm chart** in `deploy/helm/anonde` for either image, with a
   memory plan derived from the concurrency cap, body cap and pool size,
-  probes, optional bbolt persistence, a metrics Service and
-  `recognizersConfig`. `make helm-lint` lints and renders it with its
-  defaults and every `ci/*.yaml` values file, and checks that four value
+  probes, optional bbolt persistence, a metrics Service,
+  `recognizersConfig`, a preStop drain window and an optional
+  NetworkPolicy. `make helm-lint` lints and renders it with its
+  defaults and every `ci/*.yaml` values file, and checks that eight value
   sets the chart must refuse fail with their own error; without `helm`
   installed it prints that it skipped and exits 0.
 - **Metrics.** The gauge `anonde_config_recognizers` reports how many

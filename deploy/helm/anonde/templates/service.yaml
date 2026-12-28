@@ -11,7 +11,13 @@ metadata:
 spec:
   type: {{ .Values.service.type }}
   {{- /* Each pod has its own in-memory vault: keep a client on one pod. */}}
-  sessionAffinity: {{ .Values.service.sessionAffinity | default (ternary "ClientIP" "None" (gt (int .Values.replicaCount) 1)) }}
+  {{- $affinity := .Values.service.sessionAffinity | default (ternary "ClientIP" "None" (gt (int .Values.replicaCount) 1)) }}
+  sessionAffinity: {{ $affinity }}
+  {{- if eq $affinity "ClientIP" }}
+  sessionAffinityConfig:
+    clientIP:
+      timeoutSeconds: {{ include "anonde.affinityTimeoutSeconds" . }}
+  {{- end }}
   ports:
     - name: http
       port: {{ int .Values.service.port }}

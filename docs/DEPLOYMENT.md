@@ -220,10 +220,11 @@ optional bbolt volume, the metrics Service and `recognizersConfig` (which
 needs an image newer than 0.2.0). The chart README covers every value.
 Each pod has its own vault, so a reveal has to reach the pod that minted
 the token; with more than one replica the Service defaults to
-`sessionAffinity: ClientIP`.
+`sessionAffinity: ClientIP`, which Kubernetes keeps for at most 86400
+seconds of client inactivity.
 
 `make helm-lint` runs `helm lint` and `helm template` on the chart with
-its defaults and with each `ci/*.yaml` values file, then renders four
+its defaults and with each `ci/*.yaml` values file, then renders eight
 value sets the chart must refuse and checks that each fails with its own
 error message. Without `helm` it prints
 `helm-lint: SKIPPED: 'helm' is not installed ...` and exits 0; it never

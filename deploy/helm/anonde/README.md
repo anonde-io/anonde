@@ -14,7 +14,8 @@ The default image tag is the chart's `appVersion`. Release tags carry no
 > anonde has **no built-in authentication**, and its reveal endpoints
 > return the original PII. Keep the Service internal and put your own
 > gateway or mTLS in front of it (see `SECURITY.md`). The chart ships
-> no Ingress for that reason.
+> no Ingress for that reason. ClusterIP alone is not an access boundary:
+> any pod in the cluster can reach it. See [Network policy](#network-policy).
 
 ## Install
 
@@ -41,7 +42,7 @@ patterns image.
 | Probe | Check | Why |
 |---|---|---|
 | startup | `GET /healthz` | 503 while the NER verification and warmup run, 200 once they pass. Budget: 1 min for `patterns`, 11 min for `ner` (5 min verification timeout + 5 min warmup timeout + 1 min). |
-| readiness | `GET /healthz` | After startup it fails only when `ANONDE_MAX_CONCURRENT_REQUESTS` is saturated (HTTP 429), which takes the pod out of the Service until a slot frees. |
+| readiness | off by default | The startup probe gates boot; without a readiness probe the pod turns ready once it passes. `GET /healthz` sits behind `ANONDE_MAX_CONCURRENT_REQUESTS`, so after startup a readiness probe would fail only on a full cap (HTTP 429), take the busy pod out of the Service and send its clients to a pod that cannot reveal their tokens. Enable `probes.readiness` if you turn the startup probe off. |
 | liveness | TCP connect | Every HTTP route sits behind the concurrency cap, so an HTTP liveness check would fail on a busy pod (long PDF jobs, for example) and the kubelet would restart it mid-request, emptying an in-memory vault. `probes.liveness.type=http` switches to `GET /v1/health` if you accept that; each probe then also writes an audit-log line. |
 
 ## Sizing
@@ -116,13 +117,31 @@ creates carries `helm.sh/resource-policy: keep`, so `helm uninstall`
 leaves the vault in place; delete the PVC by hand when you are done with
 it.
 
+Without persistence the default strategy is a RollingUpdate with
+`maxSurge: 0` and `maxUnavailable: 1`: a rollout empties the in-memory
+vault either way, and a surge pod would need a second full memory slot
+on the node. Set `strategy` to change it.
+
+## Shutdown
+
+The server stops at once on SIGTERM; it does not drain. The chart adds a
+`preStop` sleep (`preStopSleepSeconds`, default 10) so the pod keeps
+serving while Kubernetes takes it out of the Service, and sets
+`terminationGracePeriodSeconds` to the sleep plus 30. A request still
+running when the sleep ends is cut off, so raise the sleep to cover your
+longest request (PDF/OCR jobs). The sleep action needs Kubernetes 1.30 or
+later; the images have no shell for an exec hook, so older clusters get
+no drain window.
+
 ## Replicas
 
 Each pod has its own vault: a reveal has to reach the pod that minted the
 token. With `replicaCount > 1` the Service defaults to
-`sessionAffinity: ClientIP`. If clients change IP between the anonymize
-and the reveal call, route by tenant and anonymization id in your own
-gateway.
+`sessionAffinity: ClientIP` with a timeout of 86400 seconds
+(`service.sessionAffinityTimeoutSeconds`, the Kubernetes maximum). A
+client idle for longer, or one that changes IP between the anonymize and
+the reveal call, can reach another pod: route by tenant and
+anonymization id in your own gateway.
 
 ## Custom recognizers
 
@@ -156,6 +175,23 @@ port 9090 and a separate `<release>-metrics` ClusterIP Service, so
 `metrics.serviceMonitor.enabled=true` also creates a ServiceMonitor
 (Prometheus Operator CRDs required) and implies `metrics.enabled`.
 
+## Network policy
+
+`networkPolicy.enabled=true` adds a NetworkPolicy that admits traffic to
+the API port only from `networkPolicy.from` and to the metrics port only
+from `networkPolicy.metricsFrom` (NetworkPolicyPeer lists; empty means
+pods in the release namespace). It needs a network plugin that enforces
+NetworkPolicy.
+
+```yaml
+networkPolicy:
+  enabled: true
+  from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: gateway
+```
+
 ## Security context
 
 The images run as root by default. The chart runs the container as UID/GID
@@ -178,6 +214,15 @@ install.
 ## Other settings
 
 Any variable from `docs/DEPLOYMENT.md` the chart does not model goes in
-`extraEnv` (or `extraEnvFrom` for Secrets), for example
-`GLINER_THRESHOLD`, `ANONDE_ORT_INTRA_OP_THREADS` or
-`ANONDE_OPENAI_API_KEY`. See `values.yaml` for every option.
+`extraEnv`, for example `GLINER_THRESHOLD` or
+`ANONDE_ORT_INTRA_OP_THREADS`. The chart refuses a variable it sets
+itself; set the matching value instead. Keep secrets such as
+`ANONDE_OPENAI_API_KEY` out of the values: read them from a Secret.
+
+```yaml
+extraEnvFrom:
+  - secretRef:
+      name: anonde-openai   # holds ANONDE_OPENAI_API_KEY
+```
+
+See `values.yaml` for every option.
