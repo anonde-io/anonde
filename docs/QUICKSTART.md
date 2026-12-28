@@ -319,7 +319,7 @@ Two Dockerfiles ship with the repo, pick per workload:
 | Image | Built via | Size | Backend | Use when |
 |---|---|---|---|---|
 | `anonde-smoke:patterns` | `make docker-build` | the published 0.2.0 image is 12.4 MB compressed ([DEPLOYMENT.md](DEPLOYMENT.md)) | patterns-only | German clinical text, structured English fields, no narrative names |
-| `anonde-smoke:ner` | `make docker-build-ner` | the published 0.2.0 image is 1.19 GB compressed ([DEPLOYMENT.md](DEPLOYMENT.md)) | GLiNER base + patterns + OCR + YOLOS sig | production default; Σ ALL ≈ 12.9% leak across 30 corpora; PDF endpoint enabled |
+| `anonde-smoke:ner` | `make docker-build-ner` | the published 0.2.0 image is 1.19 GB compressed ([DEPLOYMENT.md](DEPLOYMENT.md)) | GLiNER base + patterns + OCR + YOLOS sig | production default; 11.1% leak rate across 29 gold-annotated corpora; PDF endpoint enabled |
 
 `make docker-run` and `make docker-run-ner` build the image (if needed)
 and start the container. The NER container exposes
@@ -333,7 +333,7 @@ The NER image runs offline once built; the ONNX model is baked into
 The server loads the NER model at boot, when it verifies the backend.
 With a pool (`GLINER_POOL_SIZE` ≥ 2), set `WARMUP_ON_START=1` so every
 instance is loaded before traffic; otherwise the first requests that
-reach a cold instance can take 5–30 s. Warm calls take ~10–100 ms each.
+reach a cold instance can take 5 to 30 s. Warm calls take about 10 to 100 ms each.
 
 In-memory vault and store are cleared on each restart, so a token
 issued under one variant cannot be revealed after switching to the

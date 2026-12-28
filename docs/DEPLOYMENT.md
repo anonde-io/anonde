@@ -5,7 +5,7 @@ anonde ships two Docker variants of the same `cmd/anonde` HTTP service. Pick per
 | File | What it ships | Image size (compressed) | When to use |
 |---|---|---:|---|
 | `Dockerfile.anonde` | Pure Go binary, no NER, no CGO | ~12 MB | patterns-only deployments; max throughput |
-| `Dockerfile.anonde-ner` | Same binary + libonnxruntime + baked GLiNER BASE model, plus tesseract, poppler and the signature model for the PDF endpoint | 1.19 GB | production: detects PERSON/ORG/etc. via GLiNER. Bench Σ ALL ≈ 12.9% leak rate across 30 corpora. |
+| `Dockerfile.anonde-ner` | Same binary + libonnxruntime + baked GLiNER BASE model, plus tesseract, poppler and the signature model for the PDF endpoint | 1.19 GB | production: detects PERSON/ORG/etc. via GLiNER. Misses 11.1% of gold PII spans across 29 gold-annotated corpora ([bench](../bench/REPORT_MATRIX.md)). |
 
 Image sizes are those of the published 0.2.0 linux/arm64 images
 (`ghcr.io/anonde-io/anonde:0.2.0` and `ghcr.io/anonde-io/anonde-ner:0.2.0`)
@@ -24,7 +24,7 @@ Two peer entry points; both build the same image you'd ship.
 | Compose | `docker compose --profile patterns up` | `docker compose --profile ner up` |
 | Raw docker | `docker build -f Dockerfile.anonde -t anonde:patterns . && docker run --rm -p 8081:8080 anonde:patterns` | see [`Dockerfile.anonde-ner`](../Dockerfile.anonde-ner) header |
 
-Compose profiles are mutually exclusive: only one runs per `docker compose up`. Both publish the API on `${ANONDE_PORT:-8081}`; the NER profile additionally exposes Prometheus on `${METRICS_PORT:-9090}`. No volumes; models are baked into the NER image; persist the vault with a bbolt path (see "Vault + request limits" below) if you need state across restarts.
+Compose profiles are mutually exclusive: only one runs per `docker compose up`. Both publish the API on `${ANONDE_PORT:-8081}`; the NER profile additionally exposes Prometheus on `${METRICS_PORT:-9090}`. Each profile mounts a named volume at `/var/lib/anonde`; models are baked into the NER image. To keep the vault across restarts, add `STORE_BACKEND: bbolt` and `ANONDE_VAULT_KEY` to the service's `environment:` in `docker-compose.yml` (variables set in your shell are not passed through). Without the key the vault is written in plaintext (see "Vault + request limits" below).
 
 For Kubernetes, see [Kubernetes (Helm)](#kubernetes-helm).
 
@@ -35,7 +35,7 @@ For Kubernetes, see [Kubernetes (Helm)](#kubernetes-helm).
 - Bakes the GLiNER FP32 ONNX (`GLINER_ONNX_FILE=onnx/model.onnx`) and tokenizer, and the YOLOS signature model, into `/models/`, so startup needs no outbound network.
 - At boot the server verifies that the model loads and detects (fail-closed, see `ANONDE_ALLOW_NER_FALLBACK` below). The image does not set `WARMUP_ON_START`; set `WARMUP_ON_START=1` to also prime every pool instance before the first request.
 
-The boot verification runs the NER recognizer once, which loads its ONNX session before `/healthz` reports ready (the listener is already up, so route traffic on `/healthz`). With a pool (`GLINER_POOL_SIZE` ≥ 2), set `WARMUP_ON_START=1` so every instance is loaded before traffic; otherwise the first requests that reach a cold instance can take 5–30 s. Warm calls take ~10–100 ms each.
+The boot verification runs the NER recognizer once, which loads its ONNX session before `/healthz` reports ready (the listener is already up, so route traffic on `/healthz`). With a pool (`GLINER_POOL_SIZE` ≥ 2), set `WARMUP_ON_START=1` so every instance is loaded before traffic; otherwise the first requests that reach a cold instance can take 5 to 30 s. Warm calls take about 10 to 100 ms each.
 
 In-memory vault and store are cleared on each redeploy, so a token issued under one variant cannot be revealed after switching to the other.
 
@@ -57,14 +57,14 @@ In-memory vault and store are cleared on each redeploy, so a token issued under 
 ANALYZER_BACKEND=gliner
 GLINER_MODELS_DIR=/models
 GLINER_MODEL=knowledgator/gliner-pii-base-v1.0
-GLINER_QUANT=fp32                       # FP32 by default (production)
+GLINER_ONNX_FILE=onnx/model.onnx        # FP32 (production)
 GLINER_THRESHOLD=0.40
 ORT_SO_PATH=/lib/libonnxruntime.so.1    # arch-neutral path; image is multi-arch
 ```
 
 > **Model default note.** The bare `-tags ner` binary's `gliner` backend defaults to the multilingual `onnx-community/gliner_multi_pii-v1` when `GLINER_MODEL` is unset. The shipped NER images and the recommended production config pin `knowledgator/gliner-pii-base-v1.0` via `GLINER_MODEL` (the documented production default) — set it explicitly if you run your own binary.
 
-Memory-constrained deployments can opt back into INT8 at runtime with `GLINER_QUANT=int8` — it auto-resolves the correct per-repo quantized filename (`onnx/model_quint8.onnx` for knowledgator, `onnx/model_quantized.onnx` for onnx-community) without a rebuild. INT8 is a smaller model file at the cost of ~6pp Σ ALL leak rate on multilingual legal / clinical text (measured in the bench matrix). For a smaller pre-built image, rebuild with the INT8 ONNX baked in; runtime `GLINER_QUANT` is the cheaper flip when the FP32 file is already on disk.
+The NER image bakes in only the FP32 file, and its `GLINER_ONNX_FILE` wins over `GLINER_QUANT`, so INT8 on that image needs a rebuild with `GLINER_ONNX_FILE=onnx/model_quint8.onnx` in both ENV blocks of `Dockerfile.anonde-ner`. A binary you run yourself, with `GLINER_ONNX_FILE` unset, picks the per-repo quantized file with `GLINER_QUANT=int8` (`onnx/model_quint8.onnx` for knowledgator, `onnx/model_quantized.onnx` for onnx-community). INT8 is a smaller model file at the cost of ~6pp Σ ALL leak rate on multilingual legal / clinical text (measured in the bench matrix).
 
 | Var | Default | What |
 |---|---|---|
@@ -174,6 +174,11 @@ same default for `--threshold`.
 | `ANONDE_VAULT_TTL` | `0` (no expiry) | token ↔ cleartext retention. `0` means entries never auto-expire — they live until you `DELETE` them or the process restarts (in-memory backend) / are evicted. Set e.g. `30m` to bound retention. |
 | `ANONDE_STORE_TTL` | `0` (no expiry) | anonymized-document retention. Same `0` = no auto-expiry semantics as above. |
 | `MAX_CONTENT_BYTES` | 10 MiB | request body cap. `0` turns the cap off, and then nothing bounds the memory one request can take. |
+| `ANONDE_ADDR` | `:8080` | listen address; `$VARS` in it are expanded. Wins over `PORT`. |
+| `PORT` | unset | listen on `:PORT` when `ANONDE_ADDR` is unset. |
+| `STORE_BACKEND` | `memory` | `memory`, or `bbolt` for a vault and store that survive restarts, at `$ANONDE_DATA_DIR/anonde.db` (else `anonde.db` in the working directory). Any other value stops the server. |
+| `ANONDE_VAULT_KEY` | unset | base64 of a 32-byte key. With `bbolt`, records written while the key is set are sealed with AES-256-GCM; unset, they are stored in plaintext and the server logs a warning. Records written before the key was set stay plaintext until they expire or are deleted. Keep the same key once set: a sealed record cannot be read without it. |
+| `ANONDE_VAULT_CACHE_SIZE` | `10000` | entries in the LRU cache in front of the `bbolt` vault; `0` turns it off. |
 
 ### Persistent data directory
 

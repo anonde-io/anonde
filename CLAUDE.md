@@ -25,7 +25,7 @@ not in the production hot path. The repo ships two image variants —
 patterns-only (~12 MB compressed) and NER (1.19 GB compressed: GLiNER
 FP32, libonnxruntime, tesseract, poppler and the YOLOS signature model
 baked in; measured on the published 0.2.0 linux/arm64 image, see
-`docs/DEPLOYMENT.md`) — that run anywhere Docker does.
+`docs/DEPLOYMENT.md`), and they run anywhere Docker does.
 
 ## Persistent memory
 
@@ -54,9 +54,10 @@ state.
   model `knowledgator/gliner-pii-base-v1.0` at threshold 0.40, loaded
   from the **FP32** ONNX (`onnx/model.onnx`) by default — the bench
   matrix proved INT8 leaks ~6pp more PII overall (Σ ALL 20.7% FP32 vs
-  26.6% INT8). Memory-constrained deployments can flip back with
-  `GLINER_QUANT=int8` (at the cost of recall on multilingual legal /
-  clinical text). See
+  26.6% INT8). Memory-constrained deployments can rebuild the image with
+  `GLINER_ONNX_FILE=onnx/model_quint8.onnx` (see the Dockerfile header;
+  `GLINER_QUANT=int8` does not override the image's `GLINER_ONNX_FILE`),
+  at the cost of recall on multilingual legal / clinical text. See
   [`bench_findings_2026_05_13.md`](.claude/memory/bench_findings_2026_05_13.md)
   for the model-selection reasoning (multilingual variant rejected for
   score-calibration brittleness).
@@ -67,7 +68,7 @@ state.
 
 - Default build: pure Go, no NER, no CGO. Production-safe everywhere.
 - `-tags ner`: enables the in-process GLiNER recognizers
-  (GLiNERRecognizer + flat / stack / ensemble variants). Used by
+  (GLiNERRecognizer, the flat variant and their pools). Used by
   `Dockerfile.anonde-ner`.
 - For the GLiNER path, CGO is required AND libonnxruntime.so must be
   reachable at runtime via `ORT_SO_PATH` (set by the Dockerfile).
@@ -86,10 +87,10 @@ Day-to-day dev targets live in the top-level [`Makefile`](Makefile);
   edit `gen/` by hand. `make tools` installs the protoc-gen-* plugins;
   `make proto` runs the `buf` in `$(go env GOPATH)/bin`, else the one on
   `PATH`.
-- `make build-scan` — build `anonde-scan` to `bin/anonde-scan`
+- `make build-scan`: build `anonde-scan` to `bin/anonde-scan`
   (`CGO_ENABLED=0`).
-- `make helm-lint` — `helm lint` + `helm template` on the chart (defaults,
-  every `ci/*.yaml`, four must-fail value sets); prints SKIPPED and exits
+- `make helm-lint`: `helm lint` + `helm template` on the chart (defaults,
+  every `ci/*.yaml`, eight must-fail value sets); prints SKIPPED and exits
   0 when `helm` is not installed.
 - `make run` / `make run-ner` — start the server on `:8081` locally.
 - `make docker-build` / `make docker-run` + `make smoke` — round-trip
@@ -125,13 +126,13 @@ uncovered stretches are kept, so coverage never shrinks) are in
   conflict never un-redacts text. The 127 pattern recognizers live in
   `analyzer/recognizers/` (country sets registered through the
   `parity_*.go` hooks); the `-tags ner` GLiNER recognizers are
-  `ner_gliner.go` / `ner_gliner_flat.go` (+ pool / ensemble variants) in
+  `ner_gliner.go` / `ner_gliner_flat.go` (+ pool variants) in
   the same directory.
-- [`config/`](config/) — public loader for the YAML recognizer config
+- [`config/`](config/): public loader for the YAML recognizer config
   (`ANONDE_RECOGNIZERS_CONFIG`, [`docs/CONFIG.md`](docs/CONFIG.md)).
-- [`cmd/anonde-scan/`](cmd/anonde-scan/) — offline PII scanner for files
+- [`cmd/anonde-scan/`](cmd/anonde-scan/): offline PII scanner for files
   and CI ([`docs/CLI.md`](docs/CLI.md)).
-- [`deploy/helm/anonde/`](deploy/helm/anonde/) — Helm chart, both image
+- [`deploy/helm/anonde/`](deploy/helm/anonde/): Helm chart, both image
   variants, measured memory plan.
 - [`anonymizer/`](anonymizer/) — operators (Replace, Redact, Mask, Hash,
   Encrypt, Synthesize) and the adjacent-span merge.

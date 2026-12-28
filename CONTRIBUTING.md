@@ -63,7 +63,7 @@ isn't on every contributor's machine.
 
 Pattern recognizers are the simplest path. Drop a file under
 `analyzer/recognizers/` and register it in `anonde.go`. The shortest
-real example in the tree is [`analyzer/recognizers/email.go`](analyzer/recognizers/email.go).
+real example in the tree is [`analyzer/recognizers/us_passport.go`](analyzer/recognizers/us_passport.go).
 
 ```go
 // analyzer/recognizers/my_id.go
