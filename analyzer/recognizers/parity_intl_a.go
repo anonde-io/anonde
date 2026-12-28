@@ -12,25 +12,11 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// ParityIntlA returns the CA, ES, IN, SE, TH and TR recognizers added for
-// Presidio parity.
+// The CA, ES, IN, SE, TH and TR recognizers added for Presidio parity.
 //
 // Gating: context-free only with a sourced format and strong checksum (the
 // "sv" separator personnummer, a postal code after a province symbol). Every
 // other surface needs a nearby keyword. All run for every language.
-func ParityIntlA() []analyzer.EntityRecognizer {
-	return []analyzer.EntityRecognizer{
-		NewCASINRecognizer(),
-		NewCAPostalCodeRecognizer(),
-		NewSEPersonnummerRecognizer(),
-		NewSEOrganisationsnummerRecognizer(),
-		NewTRNationalIDRecognizer(),
-		NewTRLicensePlateRecognizer(),
-		NewTHTNINRecognizer(),
-		NewESPassportRecognizer(),
-		NewINGSTINRecognizer(),
-	}
-}
 
 // intlaContextWindow is how many runes either side of a match the context
 // gate scans for a keyword. Runes, not bytes, so Thai (3 bytes per rune) and
@@ -61,8 +47,8 @@ type intlaPattern struct {
 	within func(text string, start, end int, language string) (ws, we int, entity string, ok bool)
 }
 
-// intlaRecognizer is the shape of the ParityIntlA recognizers. Unlike
-// validatedRecognizer (regional.go):
+// intlaRecognizer is the shape of the CA, ES, IN, SE, TH and TR recognizers.
+// Unlike validatedRecognizer (regional.go):
 //
 //   - the context gate is per surface;
 //   - keywords are case-insensitive prefixes, acronyms case-sensitive words;

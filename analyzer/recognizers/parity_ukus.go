@@ -9,25 +9,10 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// ParityUKUS returns the UK and US recognizers added for Presidio parity.
-// Entity names follow Presidio's, except the UK postcode, which emits the generic
-// POSTAL_CODE. Presidio ships these disabled; anonde enables them behind a
-// checksum (ABA) or a hard context gate.
-func ParityUKUS() []analyzer.EntityRecognizer {
-	return []analyzer.EntityRecognizer{
-		NewUKPostcodeRecognizer(),
-		NewUKVehicleRegistrationRecognizer(),
-		NewUKPassportRecognizer(),
-		NewUKDrivingLicenceRecognizer(),
-		NewUSABARoutingRecognizer(),
-		NewUSHealthInsuranceMemberIDRecognizer(),
-		NewUSPriorAuthorizationRecognizer(),
-		NewUSClaimNumberRecognizer(),
-		NewUSPrescriptionNumberRecognizer(),
-		NewUSReferralNumberRecognizer(),
-		NewUSProviderTaxIDRecognizer(),
-	}
-}
+// The UK and US recognizers added for Presidio parity. Entity names follow
+// Presidio's, except the UK postcode, which emits the generic POSTAL_CODE.
+// Presidio ships these disabled; anonde enables them behind a checksum (ABA) or
+// a hard context gate.
 
 // ukusSpace is an optional blank inside a value: a space, or a no-break space
 // (U+00A0, U+202F) as HTML and PDF text keep it.

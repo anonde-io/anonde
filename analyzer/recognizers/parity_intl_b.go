@@ -11,42 +11,14 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// ParityIntlB returns the Korean, Nigerian, Philippine and South African
-// recognizers. Checksum-proven ones run everywhere; format-only ones need a
-// context keyword (a gated tier). All use language "*".
+// The Korean, Nigerian, Philippine and South African recognizers
+// (kr_ids.go, ng_ids.go, ph_ids.go, za_ids.go, za_phone.go). Checksum-proven
+// ones run everywhere; format-only ones need a context keyword (a gated tier).
+// All use language "*".
 //
 // Scores are multiples of 0.05 so the NER canary does not mistake them for
 // model output. Gated base scores stay at or below 0.6 so the +0.35 context
 // boost never ties a checksum-proven 1.0.
-func ParityIntlB() []analyzer.EntityRecognizer {
-	return []analyzer.EntityRecognizer{
-		// South Korea (KR_RRN already ships in kr_rrn.go).
-		NewKRBRNRecognizer(),
-		NewKRFRNRecognizer(),
-		NewKRDriverLicenseRecognizer(),
-		NewKRPassportRecognizer(),
-
-		// Nigeria.
-		NewNGNINRecognizer(),
-		NewNGVehicleRegistrationRecognizer(),
-
-		// Philippines.
-		NewPHPassportRecognizer(),
-		NewPHTINRecognizer(),
-		NewPHUMIDRecognizer(),
-
-		// South Africa.
-		NewZAIDNumberRecognizer(),
-		NewZAPassportRecognizer(),
-		NewZAIncomeTaxNumberRecognizer(),
-		NewZAVATNumberRecognizer(),
-		NewZADriverLicenseRecognizer(),
-		NewZACompanyRegistrationRecognizer(),
-		NewZATrafficRegisterNumberRecognizer(),
-		NewZALicensePlateRecognizer(),
-		NewZAPhoneRecognizer(),
-	}
-}
 
 // intlbTieredRecognizer merges several validatedRecognizer tiers that share an
 // entity type and context list but differ in gating or validation (for example

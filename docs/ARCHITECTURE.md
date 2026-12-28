@@ -39,7 +39,7 @@ anonde/
 │   ├── result.go              # RecognizerResult + RemoveConflicts (NER-preference rule)
 │   └── recognizers/           # 127 pattern + GLiNER NER recognizers
 │       ├── *Recognizer.go     # per-region pattern recognizers
-│       ├── parity_*.go        # region hooks that register the country recognizers
+│       ├── parity_*.go        # shared engines of the Presidio-parity country recognizers
 │       └── ner_gliner.go      # `-tags ner`: GLiNER (open-set NER) via yalue/onnxruntime_go
 ├── anonymizer/                # apply operators to detected spans
 │   ├── anonymizer.go          # MergeAdjacentSameType + dispatch to operators

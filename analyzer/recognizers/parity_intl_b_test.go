@@ -11,9 +11,59 @@ import (
 	"github.com/anonde-io/anonde/analyzer/recognizers"
 )
 
-// Engine-level tests: ParityIntlB inside the default engine, pinning which
-// finding wins on a shared surface. Every winner outscores the other findings
-// on its span, because the engine's sort is unstable on ties.
+// Engine-level tests: the KR, NG, PH and ZA recognizers inside the default
+// engine, pinning which finding wins on a shared surface. Every winner
+// outscores the other findings on its span, because the engine's sort is
+// unstable on ties.
+
+// intlbRecognizers returns the KR, NG, PH and ZA recognizers (KR_RRN aside).
+func intlbRecognizers() []analyzer.EntityRecognizer {
+	return []analyzer.EntityRecognizer{
+		recognizers.NewKRBRNRecognizer(),
+		recognizers.NewKRFRNRecognizer(),
+		recognizers.NewKRDriverLicenseRecognizer(),
+		recognizers.NewKRPassportRecognizer(),
+		recognizers.NewNGNINRecognizer(),
+		recognizers.NewNGVehicleRegistrationRecognizer(),
+		recognizers.NewPHPassportRecognizer(),
+		recognizers.NewPHTINRecognizer(),
+		recognizers.NewPHUMIDRecognizer(),
+		recognizers.NewZAIDNumberRecognizer(),
+		recognizers.NewZAPassportRecognizer(),
+		recognizers.NewZAIncomeTaxNumberRecognizer(),
+		recognizers.NewZAVATNumberRecognizer(),
+		recognizers.NewZADriverLicenseRecognizer(),
+		recognizers.NewZACompanyRegistrationRecognizer(),
+		recognizers.NewZATrafficRegisterNumberRecognizer(),
+		recognizers.NewZALicensePlateRecognizer(),
+		recognizers.NewZAPhoneRecognizer(),
+	}
+}
+
+// TestParityIntlB_Registry pins unique names, one entity each, language "*".
+func TestParityIntlB_Registry(t *testing.T) {
+	recs := intlbRecognizers()
+	if len(recs) != 18 {
+		t.Fatalf("intlbRecognizers returns %d recognizers, want 18", len(recs))
+	}
+	seen := map[string]bool{}
+	for _, r := range recs {
+		n := r.Name()
+		if seen[n] {
+			t.Errorf("duplicate Name() %q", n)
+		}
+		seen[n] = true
+		if len(n) < 2 || !(n[:2] == "KR" || n[:2] == "NG" || n[:2] == "PH" || n[:2] == "ZA") || n[len(n)-len("Recognizer"):] != "Recognizer" {
+			t.Errorf("Name() %q does not follow <Country><Thing>Recognizer", n)
+		}
+		if len(r.SupportedEntities()) != 1 {
+			t.Errorf("%s supports %v, want one entity", n, r.SupportedEntities())
+		}
+		if l := r.SupportedLanguages(); len(l) != 1 || l[0] != "*" {
+			t.Errorf("%s languages %v, want [*]", n, l)
+		}
+	}
+}
 
 func intlbAnalyze(t *testing.T, eng *analyzer.AnalyzerEngine, lang, text string) []analyzer.RecognizerResult {
 	t.Helper()
@@ -227,7 +277,7 @@ func TestParityIntlB_EngineNegatives(t *testing.T) {
 		for _, text := range intlbFPTexts {
 			for _, f := range intlbAnalyze(t, eng, lang, text) {
 				if intlbLaneEntities[f.EntityType] || f.RecognizerName == "ZAPhoneRecognizer" {
-					t.Errorf("%s %q: ParityIntlB finding %s %q (%s)", lang, text, f.EntityType, text[f.Start:f.End], f.RecognizerName)
+					t.Errorf("%s %q: KR/NG/PH/ZA finding %s %q (%s)", lang, text, f.EntityType, text[f.Start:f.End], f.RecognizerName)
 				}
 			}
 		}
@@ -256,7 +306,7 @@ func TestParityIntlB_EngineNegatives(t *testing.T) {
 func TestParityIntlB_NoLostCoverage(t *testing.T) {
 	full := anonde.DefaultAnalyzerEngine()
 	base := anonde.DefaultAnalyzerEngine()
-	for _, r := range recognizers.ParityIntlB() {
+	for _, r := range intlbRecognizers() {
 		base.Registry.Remove(r.Name())
 	}
 	texts := append([]string{
