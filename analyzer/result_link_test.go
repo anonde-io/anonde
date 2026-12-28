@@ -127,3 +127,44 @@ func TestLeftoverTiers_MatchBeatsLink(t *testing.T) {
 		}
 	}
 }
+
+// A link that lost to a finding inside it keeps the rest of its span from a
+// weaker finding: the e-mail, not the model's PERSON, keeps "@tutanota.com".
+func TestRemoveConflicts_LinkKeepsRestFromWeakerFinding(t *testing.T) {
+	const text = "mail tabonkoung@tutanota.com now"
+	at := func(s, e int, score float64, entity, recognizer string) RecognizerResult {
+		return RecognizerResult{Start: s, End: e, Score: score, EntityType: entity, RecognizerName: recognizer}
+	}
+	for _, person := range []RecognizerResult{
+		at(16, 24, 0.6, "PERSON", "GLiNERRecognizer"),
+		at(16, 24, 0.85, "PERSON", "UsernameRecognizer"),
+		at(5, 24, 0.9, "PERSON", "GLiNERRecognizer"),
+	} {
+		got := RemoveConflictsInText(text, []RecognizerResult{
+			at(5, 28, 1, "EMAIL_ADDRESS", "EmailRecognizer"),
+			at(5, 15, 0.4, "IT_DRIVER_LICENSE", "ITDriverLicenseRecognizer"),
+			person,
+		})
+		var spans []string
+		for _, r := range got {
+			spans = append(spans, r.EntityType+":"+text[r.Start:r.End])
+		}
+		want := []string{"IT_DRIVER_LICENSE:tabonkoung", "EMAIL_ADDRESS:@tutanota.com"}
+		if !reflect.DeepEqual(spans, want) {
+			t.Errorf("PERSON %q %.2f: got %q, want %q", text[person.Start:person.End], person.Score, spans, want)
+		}
+	}
+	// A finding the link would not beat is resolved as before.
+	got := RemoveConflictsInText(text, []RecognizerResult{
+		at(5, 28, 0.6, "URL", "URLRecognizer"),
+		at(5, 15, 0.4, "IT_DRIVER_LICENSE", "ITDriverLicenseRecognizer"),
+		at(16, 24, 0.85, "PERSON", "UsernameRecognizer"),
+	})
+	var spans []string
+	for _, r := range got {
+		spans = append(spans, r.EntityType+":"+text[r.Start:r.End])
+	}
+	if want := []string{"IT_DRIVER_LICENSE:tabonkoung", "PERSON:tutanota", "URL:.com"}; !reflect.DeepEqual(spans, want) {
+		t.Errorf("stronger finding in the rest: got %q, want %q", spans, want)
+	}
+}

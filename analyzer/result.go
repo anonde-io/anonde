@@ -223,7 +223,8 @@ func resultLess(a, b RecognizerResult) bool {
 //  2. Otherwise the higher score wins, keeping regex+checksum precision.
 //  3. A UUID or GEO_COORDINATES finding never displaces another (neverEvicts).
 //  4. A pattern finding of a structured type over part of a URL or
-//     EMAIL_ADDRESS finding beats it regardless of score (beatsLink).
+//     EMAIL_ADDRESS finding beats it regardless of score (beatsLink); in the
+//     rest of its span the link still beats what it would otherwise beat.
 //
 // A loser is not dropped whole: stretches no kept finding covers come back with
 // the loser's type, score and recognizer (deny-list "Anna" must not expose
@@ -291,11 +292,23 @@ func removeConflicts(results []RecognizerResult, cb func(winner, loser Recognize
 
 // resolveScan splits sorted findings into non-overlapping kept ones and
 // losers, comparing each finding with the last kept one only (not an optimal
-// cover).
+// cover). A URL or EMAIL_ADDRESS finding that lost to a finding inside it
+// (beatsLink) still beats, for the rest of its span, the findings it would
+// beat as the last kept one, so a weaker finding there does not take bytes the
+// link keeps in the sweep.
 func resolveScan(sorted []RecognizerResult, cb func(winner, loser RecognizerResult)) (kept, losers []RecognizerResult) {
 	kept = make([]RecognizerResult, 0, len(sorted))
 	kept = append(kept, sorted[0])
+	var link RecognizerResult // the last link that lost to a finding inside it
+	hasLink := false
 	for _, r := range sorted[1:] {
+		if hasLink && r.Overlaps(link) && !shouldReplace(link, r) {
+			if cb != nil {
+				cb(link, r)
+			}
+			losers = append(losers, r)
+			continue
+		}
 		last := kept[len(kept)-1]
 		if !r.Overlaps(last) {
 			kept = append(kept, r)
@@ -307,11 +320,17 @@ func resolveScan(sorted []RecognizerResult, cb func(winner, loser RecognizerResu
 			}
 			kept[len(kept)-1] = r
 			losers = append(losers, last)
+			if beatsLink(r, last) {
+				link, hasLink = last, true
+			}
 		} else {
 			if cb != nil {
 				cb(last, r)
 			}
 			losers = append(losers, r)
+			if beatsLink(last, r) {
+				link, hasLink = r, true
+			}
 		}
 	}
 	return kept, losers
