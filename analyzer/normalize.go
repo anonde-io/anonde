@@ -422,7 +422,7 @@ func backfillFindings(src string, kept, shadow []RecognizerResult, resolved bool
 }
 
 // appendUncovered appends r's stretches outside the covered intervals (sorted,
-// disjoint). As in the resolver, a stretch with no letter or digit is skipped
+// disjoint). As in the resolver, a stretch with nothing to hide is skipped
 // and edge white space with a line break is trimmed.
 func appendUncovered(src string, out []RecognizerResult, r RecognizerResult, covered [][2]int) []RecognizerResult {
 	pos := r.Start
@@ -437,7 +437,7 @@ func appendUncovered(src string, out []RecognizerResult, r RecognizerResult, cov
 		if k < len(covered) && covered[k][0] < gapEnd {
 			gapEnd = covered[k][0]
 		}
-		if ps, pe := trimLineBreakEdges(src, pos, gapEnd); ps < pe && hasLetterOrDigit(src, ps, pe) {
+		if ps, pe := trimLineBreakEdges(src, pos, gapEnd); ps < pe && leftoverHides(src, ps, pe) {
 			piece := r
 			piece.Start, piece.End = ps, pe
 			out = append(out, piece)

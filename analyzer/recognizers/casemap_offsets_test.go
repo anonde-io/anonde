@@ -273,6 +273,28 @@ func TestEmailRecognizer_NoSpaceScriptsStayOutOfTheLocalPart(t *testing.T) {
 	}
 }
 
+// A local part that ends in a script written without spaces is matched with
+// the run in front of "@", so the address is not left in clear.
+func TestEmailRecognizer_NoSpaceScriptLocalPart(t *testing.T) {
+	t.Parallel()
+	rec := recognizers.NewEmailRecognizer()
+	cases := []struct {
+		text, want string
+	}{
+		{"联系人：王伟@example.com 谢谢", "王伟@example.com"},
+		{"メール：たなか@example.jp", "たなか@example.jp"},
+		{"อีเมล สมชาย@example.co.th", "สมชาย@example.co.th"},
+		{"mail wang.王伟@example.com", "wang.王伟@example.com"},
+		{"请发给王伟@example.com", "请发给王伟@example.com"},
+	}
+	for _, tc := range cases {
+		got := casemapSurfaces(tc.text, casemapRun(t, rec, tc.text, "en"), "EMAIL_ADDRESS")
+		if len(got) != 1 || got[0] != tc.want {
+			t.Errorf("EmailRecognizer(%q) = %q, want [%q]", tc.text, got, tc.want)
+		}
+	}
+}
+
 // intlbEmbedded checks against the ASCII emailRE, so a phone number glued to
 // a non-ASCII local part is not dropped.
 func TestEmailRE_IntlBKeepsAGluedPhoneNumber(t *testing.T) {

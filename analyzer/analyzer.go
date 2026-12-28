@@ -587,7 +587,7 @@ func refineFindings(text string, all []RecognizerResult, candidates []EntityReco
 	}
 
 	// 8. Conflict resolution. The text-aware resolver drops leftover stretches
-	// with no letter or digit, so a lone "\n" is not tokenized.
+	// with nothing to hide, so a lone "\n" is not tokenized.
 	if cfg.RemoveConflicts {
 		all = RemoveConflictsInTextWithCallback(text, all, conflictCB)
 	} else {

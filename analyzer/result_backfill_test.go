@@ -254,9 +254,28 @@ func TestRemoveConflicts_CoverageProperty(t *testing.T) {
 	}
 }
 
-// RemoveConflictsInText drops a leftover stretch with no letter or digit;
-// RemoveConflicts, without the text, keeps it.
-func TestRemoveConflictsInText_DropsStretchWithoutLetterOrDigit(t *testing.T) {
+// RemoveConflictsInText keeps the symbol tail of a losing secret: a run of
+// symbols can be part of a password.
+func TestRemoveConflictsInText_KeepsSymbolRun(t *testing.T) {
+	for _, tc := range []struct{ text, inner, tail string }{
+		{"pw=1BoatSLRHtKNngkdXEeobR76b53LETtpyT!#%&*$ end", "1BoatSLRHtKNngkdXEeobR76b53LETtpyT", "!#%&*$"},
+		{"secret acme!#%&*$ end", "acme", "!#%&*$"},
+	} {
+		s := strings.Index(tc.text, tc.inner)
+		e := strings.Index(tc.text, tc.tail) + len(tc.tail)
+		secret := RecognizerResult{Start: s, End: e, Score: 0.5, EntityType: "SECRET", RecognizerName: "SecretRecognizer"}
+		inner := RecognizerResult{Start: s, End: s + len(tc.inner), Score: 1.0, EntityType: "CODENAME", RecognizerName: "DenyList"}
+		got := RemoveConflictsInText(tc.text, []RecognizerResult{secret, inner})
+		want := []RecognizerResult{inner, {Start: s + len(tc.inner), End: e, Score: 0.5, EntityType: "SECRET", RecognizerName: "SecretRecognizer"}}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: got %+v, want %+v (the tail %q stays covered)", tc.text, got, want, tc.tail)
+		}
+	}
+}
+
+// RemoveConflictsInText drops a leftover stretch that is one symbol and no
+// letter or digit; RemoveConflicts, without the text, keeps it.
+func TestRemoveConflictsInText_DropsLoneSymbol(t *testing.T) {
 	const text = "Tel. (030) 1234567"
 	open := strings.Index(text, "(")
 	wide := RecognizerResult{Start: open, End: len(text), Score: 0.75, EntityType: "PHONE_NUMBER", RecognizerName: "PhoneRecognizer"}

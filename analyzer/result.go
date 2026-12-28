@@ -240,7 +240,7 @@ func RemoveConflictsWithCallback(results []RecognizerResult, cb func(winner, los
 }
 
 // RemoveConflictsInText is RemoveConflicts for findings on text. A leftover
-// stretch with no letter or digit is dropped, and white space at a piece's
+// stretch with nothing to hide (leftoverHides) is dropped, and white space at a piece's
 // edge that holds a line break is trimmed (trimLineBreakEdges), so layout
 // stays in the text. Every letter and digit an input finding covered stays
 // covered.
@@ -255,7 +255,7 @@ func RemoveConflictsInTextWithCallback(text string, results []RecognizerResult, 
 }
 
 // removeConflicts implements the RemoveConflicts family. With haveText, a
-// leftover stretch is dropped when it holds no letter or digit.
+// leftover stretch is dropped when it has nothing to hide (leftoverHides).
 func removeConflicts(results []RecognizerResult, cb func(winner, loser RecognizerResult), text string, haveText bool) []RecognizerResult {
 	if len(results) == 0 {
 		return results
@@ -359,8 +359,8 @@ func (h *rankHeap) Pop() any {
 
 // leftoverStretches returns the stretches some loser covers and no kept
 // finding covers, each owned by the strongest loser over it. One sweep over
-// span boundaries with a heap of open losers. With haveText, a stretch with no
-// letter or digit is dropped.
+// span boundaries with a heap of open losers. With haveText, a stretch with
+// nothing to hide (leftoverHides) is dropped.
 func leftoverStretches(kept, losers []RecognizerResult, text string, haveText bool) []RecognizerResult {
 	ls := make([]RecognizerResult, 0, len(losers))
 	for _, l := range losers {
@@ -411,7 +411,7 @@ func leftoverStretches(kept, losers []RecognizerResult, text string, haveText bo
 	emit := func(rank, s, e int) {
 		if haveText {
 			s, e = trimLineBreakEdges(text, s, e)
-			if s >= e || !hasLetterOrDigit(text, s, e) {
+			if s >= e || !leftoverHides(text, s, e) {
 				return
 			}
 		}
@@ -500,13 +500,16 @@ func isLineBreak(r rune) bool {
 	return false
 }
 
-// hasLetterOrDigit reports whether text[start:end] holds a letter or digit.
-// Out-of-range spans and undecodable bytes count as holding one, so they are
-// never dropped.
-func hasLetterOrDigit(text string, start, end int) bool {
+// leftoverHides reports whether a leftover stretch text[start:end] can hold
+// something to hide: a letter or digit, or two or more other visible
+// characters (the "!#%&*$" tail of a password). A lone space, line break or
+// "." cannot. Out-of-range spans and undecodable bytes count as holding
+// something, so they are never dropped.
+func leftoverHides(text string, start, end int) bool {
 	if start < 0 || end > len(text) || start > end {
 		return true
 	}
+	visible := 0
 	for s := text[start:end]; s != ""; {
 		r, n := utf8.DecodeRuneInString(s)
 		if r == utf8.RuneError && n == 1 {
@@ -514,6 +517,11 @@ func hasLetterOrDigit(text string, start, end int) bool {
 		}
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
 			return true
+		}
+		if unicode.IsGraphic(r) && !unicode.IsSpace(r) {
+			if visible++; visible > 1 {
+				return true
+			}
 		}
 		s = s[n:]
 	}

@@ -10,8 +10,8 @@ import (
 	"github.com/anonde-io/anonde/analyzer"
 )
 
-// A back-filled stretch with no letter or digit (a "." between two IPs) is
-// not PII and must not become a token.
+// A back-filled stretch that is a lone symbol (a "." between two IPs) is not
+// PII and must not become a token.
 func TestNormalization_BackfillNeedsLetterOrDigit(t *testing.T) {
 	text := "ip 240.252.\u200c157.112.10.0.0.1 ok"
 	res, err := anonde.DefaultAnalyzerEngine().Analyze(context.Background(), text, analyzer.AnalysisConfig{

@@ -256,8 +256,8 @@ covered by a finding:
   or high-scoring finding inside a URL, a name or an address no longer
   leaves the rest of that span in clear. Results can therefore hold
   several findings where one wider finding used to be. A leftover part
-  with no letter or digit (a lone space, line break or `.`) is not
-  reported, so it is not replaced by a token of its own, a leftover
+  with no letter or digit and at most one other visible character (a
+  lone space, line break or `.`) is not reported, so it is not replaced by a token of its own, a leftover
   part does not take a line break at its edge, and a line break left
   between two findings of different types stays in the text. (Two
   findings of the same type that only white space separates, line
@@ -274,7 +274,7 @@ covered by a finding:
   `RemoveConflicts` has no text, so it returns every leftover part,
   and the new `RemoveConflictsInText` /
   `RemoveConflictsInTextWithCallback(text, …)` drop the parts with no
-  letter or digit.
+  letter or digit and at most one other visible character.
 - **Go library: `AnalysisConfig.DenyList` reports overlapping
   occurrences and joins them.** Every case-insensitive occurrence of a
   term is covered, overlapping ones included (`aa` in `aaa` used to
@@ -316,12 +316,14 @@ covered by a finding:
   stayed in clear, and an address with a non-ASCII domain label
   (`jan@müller.de`) was not found. The e-mail recognizer now also
   matches internationalised addresses: an RFC 6531 local part of
-  letters, marks and digits of any script (except scripts written
-  without spaces between words, such as Chinese, Japanese kana or Thai,
-  where the letters before an address are the sentence in front of it),
-  a domain of IDNA U-labels,
-  and an ASCII top-level domain. ASCII addresses give the same spans as
-  before.
+  letters, marks and digits of any script, a domain of IDNA U-labels,
+  and an ASCII top-level domain. In scripts written without spaces
+  between words, such as Chinese, Japanese kana or Thai, a local part
+  that ends in that script (`王伟@example.com`) takes the whole run
+  before `@`, up to 64 characters, so words glued in front are redacted
+  with it; letters of those scripts in front of an ASCII local part
+  (`我的邮箱是abc@qq.com`) stay outside the address. ASCII addresses
+  give the same spans as before.
 - **Labelled German practice and insurance numbers that fail their
   checksum are still redacted.** A number of at least seven digits
   after `LANR`, `KVNR`, `BSNR`, `RVNR`, `Arztnummer` / `Arzt-Nr.` or

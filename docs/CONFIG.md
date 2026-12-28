@@ -219,8 +219,9 @@ contains it. The full rules are in
 
 Losing a conflict never un-redacts text. The part of the losing finding
 that the winner does not cover stays a finding, with the loser's type
-and score; only parts without a letter or digit (a lone separator,
-space or line break) are dropped. Two examples:
+and score; only parts without a letter or digit and with at most one
+other visible character (a lone separator, space or line break) are
+dropped. Two examples:
 
 - `deny_list: [Bluebird]` at the default score `1.0` on the URL
   `https://bluebird.example.org/patients/4711` (a URL finding, score

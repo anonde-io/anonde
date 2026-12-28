@@ -129,8 +129,8 @@ Each result is
   precedence`. Resolving a conflict
   never leaves text uncovered that either finding covered, except a
   leftover part with nothing to hide: among anonde's own findings, as on
-  `/v1/`, a part with no letter or digit (a lone space, line break or
-  punctuation mark); where an ad-hoc result overlaps another result, or
+  `/v1/`, a part with no letter or digit and at most one other visible
+  character (a lone space, line break or punctuation mark); where an ad-hoc result overlaps another result, or
   after the second run described below, only a part that is all white
   space, so a part of punctuation is kept.
 - `entity_type` is the name the request asked for in `entities` (an
