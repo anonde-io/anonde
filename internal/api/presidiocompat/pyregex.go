@@ -347,15 +347,6 @@ func (t *translator) literal(r rune, text string) {
 	t.b.WriteString(text)
 }
 
-func (t *translator) copyBraced(i int) (int, error) {
-	j := strings.IndexByte(t.expr[i:], '}')
-	if j < 0 {
-		return 0, errors.New("unterminated {…} in an escape")
-	}
-	t.b.WriteString(t.expr[i : i+j+1])
-	return i + j + 1, nil
-}
-
 func (t *translator) run() error {
 	expr := t.expr
 	for i := 0; i < len(expr); {
