@@ -4,9 +4,10 @@ import "regexp"
 
 // UK postcode: UPU addressing sheet formats plus GIR 0AA; ESFA ILR Appendix C bars C, I, K,
 // M, O, V from the inward code; Home Office BDT section 3 bars I and Z as second area letter.
-// Space optional, upper case only (lower-case runs like "mp3 4th" are common in prose).
+// Space optional (also a no-break space, as web pages write it), upper case only
+// (lower-case runs like "mp3 4th" are common in prose).
 var ukusPostcodeRE = regexp.MustCompile(
-	`\b(?:GIR ?0AA|[A-Z](?:\d{1,2}|[A-HJ-Y]\d{1,2}|\d[A-Z]|[A-HJ-Y]\d[A-Z]) ?\d[ABD-HJLNP-UW-Z]{2})\b`,
+	`\b(?:GIR` + ukusSpace + `0AA|[A-Z](?:\d{1,2}|[A-HJ-Y]\d{1,2}|\d[A-Z]|[A-HJ-Y]\d[A-Z])` + ukusSpace + `\d[ABD-HJLNP-UW-Z]{2})\b`,
 )
 
 // ukusPostcodeCues gate the postcode: the format alone is weak, so a match must sit near
@@ -35,7 +36,7 @@ var ukusPostcodeCues = []string{
 // with list items chained (ukusChainLists). Score 0.4 is GLiNER's default threshold, so
 // outside English it does not evict a wider NER span at or above it. In English the
 // engine boost lifts it to 0.75 (USZipRecognizer's keywords), so a wider span scored
-// below 0.4 can lose to it; that span keeps its other bytes.
+// below 0.75 can lose to it; that span keeps its other bytes.
 func NewUKPostcodeRecognizer() *ukusRecognizer {
 	return &ukusRecognizer{
 		name:      "UKPostcodeRecognizer",

@@ -7,8 +7,15 @@ import (
 
 // GB driver number (16 characters), DVLA leaflet INS57P: surname (5, 9-padded), 6 date
 // digits (month +5 on the first digit for women), 2 initials ("9" if one), 3 random
-// characters. No checksum, so the date check carries the precision. Any case, as Presidio.
-var ukusDrivingLicenceRE = regexp.MustCompile(`(?i)\b[A-Z][A-Z9]{4} ?\d{6} ?[A-Z][A-Z9] ?[A-Z0-9]{3}\b`)
+// characters. No checksum, so the date check carries the precision. Glued it matches
+// in any case, as Presidio; spaced only in upper case, since four lower-case words
+// fit the shape ("train 103194 at 5pm").
+var (
+	ukusDrivingLicenceRE       = regexp.MustCompile(`(?i)\b[A-Z][A-Z9]{4}\d{6}[A-Z][A-Z9][A-Z0-9]{3}\b`)
+	ukusDrivingLicenceSpacedRE = regexp.MustCompile(
+		`\b[A-Z][A-Z9]{4}` + ukusSpace + `\d{6}` + ukusSpace + `[A-Z][A-Z9]` + ukusSpace + `[A-Z0-9]{3}\b`,
+	)
+)
 
 // ukusSurnameFieldRE is group A: letters, then only 9-padding.
 var ukusSurnameFieldRE = regexp.MustCompile(`^[A-Z]+9*$`)
@@ -32,7 +39,7 @@ var ukusDrivingLicenceCues = []string{
 // ukusDrivingLicenceValid checks group A and that group B is a possible birth date
 // (February takes 29: the century is not encoded).
 func ukusDrivingLicenceValid(s string) bool {
-	s = strings.ToUpper(strings.ReplaceAll(s, " ", ""))
+	s = strings.ToUpper(ukusSpaceStrip.Replace(s))
 	if len(s) != 16 || !ukusSurnameFieldRE.MatchString(s[:5]) {
 		return false
 	}
@@ -58,6 +65,7 @@ func NewUKDrivingLicenceRecognizer() *ukusRecognizer {
 		languages: []string{"*"},
 		patterns: []ukusPattern{
 			{re: ukusDrivingLicenceRE, score: 0.85, cues: ukusDrivingLicenceCues},
+			{re: ukusDrivingLicenceSpacedRE, score: 0.85, cues: ukusDrivingLicenceCues},
 		},
 		valid: ukusDrivingLicenceValid,
 	}

@@ -5,6 +5,10 @@ import "testing"
 func TestUSHealthInsuranceMemberIDRecognizer(t *testing.T) {
 	r := NewUSHealthInsuranceMemberIDRecognizer()
 	ukusRun(t, r, "US_HEALTH_INSURANCE_MEMBER_ID", []ukusCase{
+		{name: "policy number", text: "Policy number: XYZ123456", want: []string{"XYZ123456"}},
+		{name: "policy id with cue", text: "Insurance Policy ID: XYZ123456", want: []string{"XYZ123456"}},
+		// "Policy ID" alone also names cloud and IAM policies.
+		{name: "policy id", text: "Policy ID: AB12345 attached to role"},
 		// Labelled: 0.9.
 		{name: "member ID", text: "Member ID: XYZ123456789", want: []string{"XYZ123456789"}, score: 0.9},
 		{name: "member ID number", text: "Member ID Number: W123456789", want: []string{"W123456789"}, score: 0.9},

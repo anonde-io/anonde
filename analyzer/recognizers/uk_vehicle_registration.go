@@ -5,17 +5,20 @@ import "regexp"
 // Current UK registration (from 2001), DVLA leaflet INF104 sections 03 and 05: region
 // letter + memory tag (second A-Y minus I, Q), 2-digit age identifier, 3 letters. Every age
 // value except 00 and 01 is valid because the table "will continue".
-var ukusVRMCurrentRE = regexp.MustCompile(`\b[A-HK-PR-SVWY][A-HJ-PR-Y](\d{2})[ -]?[A-Z]{3}\b`)
+var ukusVRMCurrentRE = regexp.MustCompile(`\b[A-HK-PR-SVWY][A-HJ-PR-Y](\d{2})` + ukusVRMSep + `[A-Z]{3}\b`)
 
 // ukusVRMCurrentAnyCaseRE is the same shape in any case. Lower case collides with prose
 // ("my gt86 and the car"), so it needs a registration word (ukusVRMLegacyCues).
-var ukusVRMCurrentAnyCaseRE = regexp.MustCompile(`(?i)\b[A-HK-PR-SVWY][A-HJ-PR-Y](\d{2})[ -]?[A-Z]{3}\b`)
+var ukusVRMCurrentAnyCaseRE = regexp.MustCompile(`(?i)\b[A-HK-PR-SVWY][A-HJ-PR-Y](\d{2})` + ukusVRMSep + `[A-Z]{3}\b`)
+
+// ukusVRMSep is the optional separator inside a plate: a space, a no-break space or '-'.
+const ukusVRMSep = `[ \x{00A0}\x{202F}-]?`
 
 // Older formats follow Presidio's uk_vehicle_registration_recognizer with a stricter cue list:
 // prefix (1983-2001) "A123 BCD", suffix (1963-1983) "ABC 123D"; year letters exclude I, O, Q, U, Z.
 var (
-	ukusVRMPrefixRE = regexp.MustCompile(`\b[A-HJ-NPR-TV-Y]\d{1,3}[ -]?[A-HJ-PR-Y][A-HJ-PR-Z]{2}\b`)
-	ukusVRMSuffixRE = regexp.MustCompile(`\b[A-HJ-PR-Z]{3}[ -]?\d{1,3}[ -]?[A-HJ-NPR-TV-Y]\b`)
+	ukusVRMPrefixRE = regexp.MustCompile(`\b[A-HJ-NPR-TV-Y]\d{1,3}` + ukusVRMSep + `[A-HJ-PR-Y][A-HJ-PR-Z]{2}\b`)
+	ukusVRMSuffixRE = regexp.MustCompile(`\b[A-HJ-PR-Z]{3}` + ukusVRMSep + `\d{1,3}` + ukusVRMSep + `[A-HJ-NPR-TV-Y]\b`)
 )
 
 // ukusVRMCues gate the current format. "van" is left out: it is mostly a Dutch

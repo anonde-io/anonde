@@ -10,16 +10,29 @@ import (
 // any case passes; with only a cue nearby it must be upper case with 5+ digits.
 const ukusMemberIDValueRE = `[A-Z]{1,5}-?[A-Z0-9]{5,14}`
 
-var (
-	// Labels like "Member ID:", "Subscriber #:", "Policy number" and key forms (member_id,
-	// memberId=, POLICY_NO), case-insensitive; group 1 is the value. "Insurance number" is
-	// not a label: in the UK it is the NINO, owned by UKNINORecognizer.
-	ukusMemberIDLabelledRE = regexp.MustCompile(
-		`(?i:\b(?:member|subscriber|enrollee|policy|insured)` +
-			`[\s_]*(?:id(?:entification|entifier)?|number|no\.?|#)(?:[\s_]*(?:number|no\.?|#))?` +
+// ukusMemberIDLabel matches head (a label word and its ID marker), an optional second
+// marker and separator, then the value as group 1.
+func ukusMemberIDLabel(head string) *regexp.Regexp {
+	return regexp.MustCompile(
+		`(?i:\b(?:` + head + `)(?:[\s_]*(?:number|no\.?|#))?` +
 			`["']?\s*[:#=]?\s*["']?)` +
 			`\b((?i:` + ukusMemberIDValueRE + `))\b`,
 	)
+}
+
+const ukusMemberIDIDMarker = `[\s_]*id(?:entification|entifier)?`
+
+var (
+	// Labels like "Member ID:", "Subscriber #:", "Policy number" and key forms
+	// (member_id, memberId=, POLICY_NO), case-insensitive. "Insurance number" is not a
+	// label: in the UK it is the NINO, owned by UKNINORecognizer.
+	ukusMemberIDLabelledRE = ukusMemberIDLabel(
+		`(?:member|subscriber|enrollee|insured)(?:` + ukusMemberIDIDMarker + `|[\s_]*(?:number|no\.?|#))` +
+			`|policy[\s_]*(?:number|no\.?|#)`,
+	)
+	// "Policy ID" also names cloud and IAM policies, so it needs a health-insurance
+	// cue nearby.
+	ukusMemberIDPolicyIDRE = ukusMemberIDLabel(`policy` + ukusMemberIDIDMarker)
 	// The bare value, kept only near a health-insurance cue.
 	ukusMemberIDBareRE = regexp.MustCompile(`\b` + ukusMemberIDValueRE + `\b`)
 )
@@ -52,6 +65,7 @@ func NewUSHealthInsuranceMemberIDRecognizer() *ukusRecognizer {
 		languages: []string{"en"},
 		patterns: []ukusPattern{
 			{re: ukusMemberIDLabelledRE, group: 1, score: 0.9, valid: ukusMemberIDLabelledValid},
+			{re: ukusMemberIDPolicyIDRE, group: 1, score: 0.9, cues: ukusMemberIDCues, valid: ukusMemberIDLabelledValid},
 			{re: ukusMemberIDBareRE, score: 0.45, cues: ukusMemberIDCues, valid: ukusMemberIDBareValid},
 		},
 	}

@@ -5,6 +5,8 @@ import "testing"
 func TestUKVehicleRegistrationRecognizer(t *testing.T) {
 	r := NewUKVehicleRegistrationRecognizer()
 	ukusRun(t, r, "UK_VEHICLE_REGISTRATION", []ukusCase{
+		{name: "no-break space", text: "Vehicle registration AB51\u00a0ABC", want: []string{"AB51\u00a0ABC"}},
+		{name: "suffix no-break spaces", text: "Registration: ABC\u00a0123\u00a0D", want: []string{"ABC\u00a0123\u00a0D"}},
 		// Current format (INF104): memory tag, age identifier, 3 letters.
 		{name: "current", text: "Vehicle registration: AB51 ABC", want: []string{"AB51 ABC"}, score: 0.6},
 		{name: "current March id", text: "my car LV26 XYZ is parked", want: []string{"LV26 XYZ"}, score: 0.6},

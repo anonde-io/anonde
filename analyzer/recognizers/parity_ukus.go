@@ -29,6 +29,13 @@ func ParityUKUS() []analyzer.EntityRecognizer {
 	}
 }
 
+// ukusSpace is an optional blank inside a value: a space, or a no-break space
+// (U+00A0, U+202F) as HTML and PDF text keep it.
+const ukusSpace = `[ \x{00A0}\x{202F}]?`
+
+// ukusSpaceStrip removes the blanks ukusSpace allows.
+var ukusSpaceStrip = strings.NewReplacer(" ", "", "\u00a0", "", "\u202f", "")
+
 // ukusCueWindow is the cue search distance in bytes, shared with contextGateWindow.
 const ukusCueWindow = 48
 
@@ -66,7 +73,7 @@ func (r *ukusRecognizer) Name() string                 { return r.name }
 func (r *ukusRecognizer) SupportedEntities() []string  { return []string{r.entity} }
 func (r *ukusRecognizer) SupportedLanguages() []string { return r.languages }
 
-func (r *ukusRecognizer) Analyze(_ context.Context, text string, _ []string, _ string) ([]analyzer.RecognizerResult, error) {
+func (r *ukusRecognizer) Analyze(_ context.Context, text string, entities []string, _ string) ([]analyzer.RecognizerResult, error) {
 	if text == "" {
 		return nil, nil
 	}
@@ -74,15 +81,18 @@ func (r *ukusRecognizer) Analyze(_ context.Context, text string, _ []string, _ s
 	best := map[span]float64{}
 	var urls [][]int
 	urlsDone := false
+	widen := ukusURLRequested(entities)
 	for _, p := range r.patterns {
 		var cands []ukusCandidate
-		for _, m := range p.re.FindAllStringSubmatchIndex(text, -1) {
+		ms := p.re.FindAllStringSubmatchIndex(text, -1)
+		for mi, m := range ms {
 			gi := 2 * p.group
 			if gi+1 >= len(m) || m[gi] < 0 {
 				continue
 			}
 			s, e := m[gi], m[gi+1]
-			if ukusFragment(text, s, e) {
+			before, after := ukusSlashListed(text, ms, mi, gi)
+			if ukusFragment(text, s, e, before, after) {
 				continue
 			}
 			if r.valid != nil && !r.valid(text[s:e]) {
@@ -95,22 +105,13 @@ func (r *ukusRecognizer) Analyze(_ context.Context, text string, _ []string, _ s
 			if !ok && !p.chain {
 				continue
 			}
-			if !urlsDone {
-				urls, urlsDone = urlRE.FindAllStringIndex(text, -1), true
+			if widen {
+				if !urlsDone {
+					urls, urlsDone = urlRE.FindAllStringIndex(text, -1), true
+				}
+				s, e = ukusWidenToURLs(urls, s, e)
 			}
-			rs, rend, inURL := ukusClipToURLs(text, urls, s, e)
-			score := p.score
-			switch {
-			case rs >= rend:
-				continue
-			case inURL && r.entity == "POSTAL_CODE":
-				// The English engine boost would lift this above the URL's 0.6, so a
-				// postcode in a URL is left to the URL finding.
-				continue
-			case inURL:
-				score = ukusInURLScore
-			}
-			cands = append(cands, ukusCandidate{s: rs, e: rend, score: score, ok: ok})
+			cands = append(cands, ukusCandidate{s: s, e: e, score: p.score, ok: ok})
 		}
 		if p.chain {
 			ukusChainLists(text, cands)
@@ -194,40 +195,32 @@ func ukusListGap(gap string) bool {
 
 func ukusIsBlank(b byte) bool { return b == ' ' || b == '\t' }
 
-// ukusInURLScore sits just below URLRecognizer's 0.6 so the URL finding wins and
-// covers the whole URL, yet the value is still reported when the URL recognizer does not run.
-const ukusInURLScore = 0.55
-
-// ukusClipToURLs returns the span to report for [s,e) given the URL matches: unchanged
-// without overlap, inURL set when wholly inside, else the part outside. urlRE's [^\s]*
-// runs across '","' in compact JSON, so a value can be partly covered. rs >= rend
-// means nothing is left to report.
-func ukusClipToURLs(text string, urls [][]int, s, e int) (rs, rend int, inURL bool) {
-	rs, rend = s, e
-	for _, u := range urls {
-		if u[0] >= rend || u[1] <= rs {
-			continue
-		}
-		switch {
-		case u[0] <= rs && u[1] >= rend:
-			return s, e, true
-		case u[0] <= rs:
-			rs = u[1]
-		case u[1] >= rend:
-			rend = u[0]
-		}
-		// A URL strictly inside leaves the match whole: it starts first and outscores the URL.
+// ukusURLRequested reports whether URLRecognizer runs for a request listing
+// entities (none listed means all run), compared as the engine filters.
+func ukusURLRequested(entities []string) bool {
+	if len(entities) == 0 {
+		return true
 	}
-	for i := rs; i < rend; i++ {
-		if !ukusIsTrim(text[i]) {
-			return rs, rend, false
+	for _, e := range entities {
+		if strings.EqualFold(e, "URL") {
+			return true
 		}
 	}
-	return rs, rs, false
+	return false
 }
 
-func ukusIsTrim(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '"' || b == '\''
+// ukusWidenToURLs extends [s,e) over every URL match it overlaps. A value that
+// outscores the URL finding would otherwise evict it and leave the rest of the URL
+// in clear; one that scores lower loses only bytes the URL covers. A detect-only
+// URL then still has the value redacted. urls is urlRE's output, sorted and
+// non-overlapping. urlRE's [^\s]* runs across '","' in compact JSON, so a value
+// can be partly covered.
+func ukusWidenToURLs(urls [][]int, s, e int) (int, int) {
+	i := sort.Search(len(urls), func(i int) bool { return urls[i][1] > s })
+	for ; i < len(urls) && urls[i][0] < e; i++ {
+		s, e = min(s, urls[i][0]), max(e, urls[i][1])
+	}
+	return s, e
 }
 
 // ukusHasCue is hasLocalContextCueExcludingSelf with key names split into words
@@ -310,25 +303,42 @@ func ukusSplitKeys(w string) string {
 	return strings.ToLower(b.String())
 }
 
+// ukusSlashListed reports whether match mi of ms is joined by a single '/' to the
+// previous or the next match of the same pattern ("019174008/112975502"): a list,
+// not one longer token. gi indexes the reported group in each match.
+func ukusSlashListed(text string, ms [][]int, mi, gi int) (before, after bool) {
+	s, e := ms[mi][gi], ms[mi][gi+1]
+	if mi > 0 && ms[mi-1][gi] >= 0 && ms[mi-1][gi+1] == s-1 && text[s-1] == '/' {
+		before = true
+	}
+	if mi+1 < len(ms) && ms[mi+1][gi] == e+1 && text[e] == '/' {
+		after = true
+	}
+	return before, after
+}
+
 // ukusFragment reports whether [s,e) is only part of a longer token: joined to a letter
 // or digit by '-', '/', '.' or '_' ("XYZ-123456789", "123456789.pdf"; a '.' before the
-// span only joins digits, so "Passport No.123456789" stays a label), directly after
-// '+', or a digit-leading span after a short number group ("+999 123456789").
+// span only joins digits, so "Passport No.123456789" stays a label, and a '.' before an
+// upper-case letter ends a sentence), directly after '+', or a digit-leading span after
+// a phone-shaped number group ("+999 123456789", "(0) 123456789"). slashBefore and
+// slashAfter mark a '/' to another match (ukusSlashListed), which is no joiner.
 // Dropping it leaves the token whole to the recognizer that matched all of it.
-func ukusFragment(text string, s, e int) bool {
+func ukusFragment(text string, s, e int, slashBefore, slashAfter bool) bool {
 	if s > 0 {
 		c := text[s-1]
 		if c == '+' {
 			return true
 		}
-		if ukusIsJoiner(c) && s >= 2 {
+		if ukusIsJoiner(c) && s >= 2 && !(c == '/' && slashBefore) {
 			p := text[s-2]
 			if (c == '.' && p >= '0' && p <= '9') || (c != '.' && ukusIsAlnum(p)) {
 				return true
 			}
 		}
 	}
-	if e+1 < len(text) && ukusIsJoiner(text[e]) && ukusIsAlnum(text[e+1]) {
+	if e+1 < len(text) && ukusIsJoiner(text[e]) && ukusIsAlnum(text[e+1]) &&
+		!(text[e] == '/' && slashAfter) && !(text[e] == '.' && text[e+1] >= 'A' && text[e+1] <= 'Z') {
 		return true
 	}
 	if s >= len(text) || text[s] < '0' || text[s] > '9' {
@@ -352,9 +362,13 @@ func ukusFragment(text string, s, e int) bool {
 	if digits == 0 || i-j > 6 {
 		return false
 	}
-	// A ')' with no '(' closes a parenthetical ("(valid to 2031) 123456789"),
-	// not a phone group such as "(0)".
-	if g := text[j:i]; strings.Contains(g, ")") && !strings.Contains(g, "(") {
+	// Only a phone-shaped group joins: a year or a count does not ("ausgestellt 2019
+	// 673293803"). A ')' with no '(' closes a parenthetical ("(valid to 2031) 123456789").
+	g := text[j:i]
+	if strings.Contains(g, ")") && !strings.Contains(g, "(") {
+		return false
+	}
+	if g[0] != '+' && g[0] != '0' && !strings.Contains(g, "(") {
 		return false
 	}
 	// The group must stand alone, not end a word such as "Nr2".

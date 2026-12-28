@@ -7,6 +7,10 @@ import "testing"
 func TestUKDrivingLicenceRecognizer(t *testing.T) {
 	r := NewUKDrivingLicenceRecognizer()
 	ukusRun(t, r, "UK_DRIVING_LICENCE", []ukusCase{
+		{name: "no-break spaces", text: "Driving licence WALKE\u00a0803214\u00a0JD\u00a09AB", want: []string{"WALKE\u00a0803214\u00a0JD\u00a09AB"}},
+		{name: "glued lower case", text: "driving licence walke803214jd9ab", want: []string{"walke803214jd9ab"}},
+		// Spaced, the shape fits four prose words.
+		{name: "prose words", text: "I renewed my license, then took the train 103194 at 5pm"},
 		{name: "male", text: "Driving licence number: WALKE803214JD9AB", want: []string{"WALKE803214JD9AB"}, score: 0.85},
 		{name: "female month+50", text: "driver's licence WALKE853214JD9AB", want: []string{"WALKE853214JD9AB"}},
 		{name: "short surname 9-padded", text: "DVLA driver number LEE99712099A99XY", want: []string{"LEE99712099A99XY"}},
