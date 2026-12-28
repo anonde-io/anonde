@@ -185,7 +185,7 @@ func TestGeo_KeyedPairs(t *testing.T) {
 		"LAT: 51.50 LON: -0.12":                                         {"51.50", "-0.12"},
 		"lat=48.137154 status=ok":                                       nil, // one key alone
 		"p99 lat=12.345 p50 lat=3.210":                                  nil, // latency, no longitude key
-		"long=1.0850 short=1.0849":                                      nil, // "long" is not a key
+		"long=1.0850 short=1.0849":                                      nil, // no latitude key
 		"flat=12.34 lon=13.45":                                          nil, // "flat" is not "lat"
 		"lat=95.1234 lon=13.4050":                                       nil, // out-of-range latitude: no valid pair
 		"lat=0.00 lon=0.00":                                             nil,
@@ -288,4 +288,32 @@ func TestGeo_EmptyAndDigitFree(t *testing.T) {
 			t.Errorf("%q: %v", text, got)
 		}
 	}
+}
+
+// TestGeo_ReviewCases are notations the first version missed.
+func TestGeo_ReviewCases(t *testing.T) {
+	genTestGeoExpect(t, map[string][]string{
+		// "um" and "Ms" are prose, not units.
+		"Termin am Standort 48.1372, 11.5756 um 10.30 Uhr": {"48.1372, 11.5756"},
+		"Location: 48.1372, 11.5756 Ms Jones":              {"48.1372, 11.5756"},
+		// A float64 printed in full.
+		`{"lat": 51.50512695312501, "lng": -0.09124755859375}`: {"51.50512695312501", "-0.09124755859375"},
+		"Coordinates: 52.52000800000001, 13.404954000000001":   {"52.52000800000001, 13.404954000000001"},
+		"N 52.52000800000001, E 13.404954000000001":            {"52.52000800000001, E 13.404954000000001"},
+		"geo:52.52000800000001,13.404954000000001":             {"geo:52.52000800000001,13.404954000000001"},
+		// "long" keys, and blanks instead of ":" or "=".
+		`{"lat": 48.137154, "long": 11.576124}`: {"48.137154", "11.576124"},
+		"lat 52.5200 lon 13.4050":               {"52.5200", "13.4050"},
+		"long 1.0850 short 1.0849":              nil,
+		"lat52.5200 lon13.4050":                 nil,
+		// A track inherits the first pair's cue.
+		`{"type":"LineString","coordinates":[[13.4050,52.5200],[13.4060,52.5210],[13.4070,52.5220],[13.4080,52.5230]]}`: {
+			"13.4050,52.5200", "13.4060,52.5210", "13.4070,52.5220", "13.4080,52.5230"},
+		"GPS track: 52.5200, 13.4050; 52.5210, 13.4060; 52.5220, 13.4070; 52.5230, 13.4080; 52.5240, 13.4090": {
+			"52.5200, 13.4050", "52.5210, 13.4060", "52.5220, 13.4070", "52.5230, 13.4080", "52.5240, 13.4090"},
+		"GPS: 52.5200, 13.4050 and much later in this long invoice the totals 12.3456, 45.6789": {"52.5200, 13.4050"},
+		// A spaced degree mark after the longitude.
+		"N 48.85 °, E 2.35 °":     {"48.85 °, E 2.35 °"},
+		"N 48.8566 °, E 2.3522 °": {"48.8566 °, E 2.3522 °"},
+	})
 }
