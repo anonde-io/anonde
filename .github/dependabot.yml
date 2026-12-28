@@ -8,10 +8,10 @@ version: 2
 # separately because they tend to require code changes.
 #
 # Docker images (Dockerfile.anonde, Dockerfile.anonde-ner) are
-# intentionally NOT polled: the base
-# images are gcr.io/distroless/* pinned for ABI compatibility with the
-# bundled libonnxruntime, and an automatic bump there would silently
-# break the CGO path. Treat those as manual updates.
+# intentionally NOT polled: the NER image's debian:bookworm-slim base
+# must stay ABI-compatible with the bundled glibc libonnxruntime, and an
+# automatic bump there could break the CGO path. Treat those as manual
+# updates.
 
 updates:
   # ---- Go module graph -----------------------------------------------
@@ -24,10 +24,23 @@ updates:
       timezone: "Europe/Berlin"
     open-pull-requests-limit: 5
     groups:
+      # The GLiNER runtime: hugot, the gomlx go-huggingface tokenizer and
+      # the ONNX binding. A bump here can change NER findings, and the
+      # binding needs a matching libonnxruntime, so these come in their
+      # own PR. Merge it only after the NER bench shows no new leaks.
+      ner-runtime:
+        patterns:
+          - "github.com/knights-analytics/hugot"
+          - "github.com/gomlx/*"
+          - "github.com/yalue/onnxruntime_go"
       go-patch-minor:
         update-types:
           - patch
           - minor
+        exclude-patterns:
+          - "github.com/knights-analytics/hugot"
+          - "github.com/gomlx/*"
+          - "github.com/yalue/onnxruntime_go"
     commit-message:
       prefix: "deps(go)"
 
