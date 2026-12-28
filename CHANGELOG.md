@@ -35,7 +35,7 @@ covered by a finding:
   `synth_finance_de`, `synth_logs`, `germeval_14`, `adversarial_de`,
   `wikiann_de`, `mapa_de`, `mapa_en`, `conll2003_en`, `wnut_17`,
   `ai4privacy_de`, `ai4privacy_en`): leaked spans fall from 10,215 to
-  9,923 and partly covered spans from 18,269 to 16,670, with no newly
+  9,923 and partly covered spans from 18,269 to 16,668, with no newly
   leaked or newly partial span. The only bytes no longer covered are
   outside gold spans: line breaks, and three `PERSON` findings on
   common German words such as "Teammitglied".
