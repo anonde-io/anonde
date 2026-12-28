@@ -48,10 +48,9 @@ func TestGeoEngine_FoundAndWholePairCovered(t *testing.T) {
 }
 
 // TestGeoEngine_ZipInFraction: USZipRecognizer fires on a five-digit
-// fraction (the "61982" of "8.61982") at 0.55, above the geo
-// score, so the pair is dropped and only those digits are covered, exactly
-// as without this recognizer. Pinned so that a change to either side is a
-// deliberate one.
+// fraction (the "61982" of "8.61982") at 0.55, above the geo score: the
+// zip keeps those digits and the pair keeps the rest, so nothing covered
+// without this recognizer is lost.
 func TestGeoEngine_ZipInFraction(t *testing.T) {
 	with, without := anonde.DefaultAnalyzerEngine(), genEngineWithoutL9()
 	for _, text := range []string{

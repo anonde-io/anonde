@@ -59,9 +59,9 @@ var (
 
 // genGeoUnitWords are units and currencies that mark a pair as measurements or prices.
 var genGeoUnitWords = map[string]bool{
-	"mm": true, "cm": true, "km": true, "nm": true, "um": true,
+	"mm": true, "cm": true, "km": true, "nm": true,
 	"mg": true, "kg": true, "ml": true, "kn": true, "kw": true, "mw": true, "kwh": true, "mwh": true,
-	"hz": true, "khz": true, "mhz": true, "ghz": true, "ms": true, "px": true, "pt": true, "pts": true,
+	"hz": true, "khz": true, "mhz": true, "ghz": true, "px": true, "pt": true, "pts": true,
 	"eur": true, "usd": true, "gbp": true, "chf": true, "jpy": true, "cny": true,
 }
 
@@ -74,6 +74,10 @@ const (
 	genGeoSign      = `([+\-−]?)`
 	genGeoPairSep   = `[,;/]?`
 	genGeoMinSecNum = `(\d{1,2}(?:[.,]\d{1,6})?)`
+	// A float64 printed in full has 17 significant digits, plus leading zeros
+	// for a small value.
+	genGeoFrac4 = `(\d{4,20})`
+	genGeoFrac2 = `(\d{2,20})`
 )
 
 // genGeoDMSPart matches one degrees-minutes[-seconds] value. Groups: degrees,
@@ -84,20 +88,20 @@ const genGeoDMSPart = `(\d{1,3})` + genGeoWS + genGeoDegMark + genGeoWS + genGeo
 var (
 	// Notation 1. Groups: latSign, latInt, latFrac, lonSign, lonInt, lonFrac.
 	genGeoBarePairRE = regexp.MustCompile(
-		genGeoSign + `(\d{1,3})\.(\d{4,10})` + genGeoDegMark + `?` + genGeoWS + `,` + genGeoWS +
-			genGeoSign + `(\d{1,3})\.(\d{4,10})` + genGeoDegMark + `?`)
+		genGeoSign + `(\d{1,3})\.` + genGeoFrac4 + genGeoDegMark + `?` + genGeoWS + `,` + genGeoWS +
+			genGeoSign + `(\d{1,3})\.` + genGeoFrac4 + genGeoDegMark + `?`)
 
 	// Notation 2, hemisphere after the number. Groups: latInt, latFrac,
 	// latHemi, lonInt, lonFrac, lonHemi.
 	genGeoDecHemiSuffixRE = regexp.MustCompile(
-		`(\d{1,2})[.,](\d{2,10})` + genGeoWS + genGeoDegMark + `?` + genGeoWS + `([NS])` + genGeoWS + genGeoPairSep + genGeoWS +
-			`(\d{1,3})[.,](\d{2,10})` + genGeoWS + genGeoDegMark + `?` + genGeoWS + `([EWO])`)
+		`(\d{1,2})[.,]` + genGeoFrac2 + genGeoWS + genGeoDegMark + `?` + genGeoWS + `([NS])` + genGeoWS + genGeoPairSep + genGeoWS +
+			`(\d{1,3})[.,]` + genGeoFrac2 + genGeoWS + genGeoDegMark + `?` + genGeoWS + `([EWO])`)
 
 	// Notation 2, hemisphere before the number. Groups: latHemi, latInt,
 	// latFrac, lonHemi, lonInt, lonFrac.
 	genGeoDecHemiPrefixRE = regexp.MustCompile(
-		`([NS])` + genGeoWS + `(\d{1,2})[.,](\d{2,10})` + genGeoWS + genGeoDegMark + `?` + genGeoWS + genGeoPairSep + genGeoWS +
-			`([EWO])` + genGeoWS + `(\d{1,3})[.,](\d{2,10})` + genGeoDegMark + `?`)
+		`([NS])` + genGeoWS + `(\d{1,2})[.,]` + genGeoFrac2 + genGeoWS + genGeoDegMark + `?` + genGeoWS + genGeoPairSep + genGeoWS +
+			`([EWO])` + genGeoWS + `(\d{1,3})[.,]` + genGeoFrac2 + `(?:` + genGeoWS + genGeoDegMark + `)?`)
 
 	// Notation 3, hemisphere after. Groups: latDeg, latMin, latSec, latHemi,
 	// lonDeg, lonMin, lonSec, lonHemi.
@@ -112,14 +116,15 @@ var (
 	// Notation 4, RFC 5870 §3.3; the scheme is case-insensitive (RFC 3986
 	// §3.1). Groups: lat, lon.
 	genGeoURIRE = regexp.MustCompile(
-		`(?i)geo:(-?\d{1,3}(?:\.\d{1,15})?),(-?\d{1,3}(?:\.\d{1,15})?)(?:,-?\d{1,6}(?:\.\d{1,15})?)?` +
+		`(?i)geo:(-?\d{1,3}(?:\.\d{1,20})?),(-?\d{1,3}(?:\.\d{1,20})?)(?:,-?\d{1,6}(?:\.\d{1,20})?)?` +
 			`(?:;[A-Za-z0-9-]+(?:=[A-Za-z0-9\-._~\[\]:&+$%!]+)?)*`)
 
 	// Notation 5. Groups: key, value. A key may follow "_", "-" or "." but not
-	// a letter (flat, plateau); checked in code.
+	// a letter (flat, plateau); checked in code. The value follows ":", "=" or
+	// blanks ("lat 52.52 lon 13.40").
 	genGeoKeyedRE = regexp.MustCompile(
-		`(?i)(latitude|longitude|lat|lng|lon)["']?` + genGeoWS + `[:=]` + genGeoWS + `["']?` +
-			`([+\-−]?\d{1,3}\.\d{2,10})`)
+		`(?i)(latitude|longitude|long|lat|lng|lon)["']?` + genGeoWS + `[:=]?` + genGeoWS + `["']?` +
+			`([+\-−]?\d{1,3}\.\d{2,20})`)
 
 	// Cheap prefilter for notation 1.
 	genGeoFourDecimalsRE = regexp.MustCompile(`\.\d{4}`)
@@ -173,6 +178,7 @@ func genGeoBarePairs(text string) []genGeoSpan {
 		return nil
 	}
 	var out []genGeoSpan
+	prevEnd := -1
 	for _, m := range genGeoBarePairRE.FindAllStringSubmatchIndex(text, -1) {
 		s, e := m[0], m[1]
 		if s > 0 && genGeoIsNumberGlue(text[s-1]) {
@@ -195,10 +201,14 @@ func genGeoBarePairs(text string) []genGeoSpan {
 		if genGeoTrailingFloatRE.MatchString(text[e:]) || genGeoLeadingFloatRE.MatchString(text[max(0, s-genGeoVectorLookback):s]) {
 			continue
 		}
-		if genGeoFollowedByUnit(text, e) || genGeoZeroPadded(text, m[4], m[5]) || genGeoZeroPadded(text, m[10], m[11]) || !genGeoHasCue(text, s, e) {
+		if genGeoFollowedByUnit(text, e) || genGeoZeroPadded(text, m[4], m[5]) || genGeoZeroPadded(text, m[10], m[11]) {
+			continue
+		}
+		if !genGeoHasCue(text, s, e) && !genGeoNextInRun(text, prevEnd, s) {
 			continue
 		}
 		out = append(out, genGeoSpan{s, e})
+		prevEnd = e
 	}
 	return out
 }
@@ -324,6 +334,9 @@ func genGeoKeyed(text string) []genGeoSpan {
 			continue // flat=, plateau:, but gps_lat= and location.lng: pass
 		}
 		vs, ve := m[4], m[5]
+		if vs == m[3] {
+			continue // lat52.52: no separator
+		}
 		if genGeoNumberContinues(text, ve) {
 			continue
 		}
@@ -475,6 +488,21 @@ func genGeoHasCue(text string, s, e int) bool {
 		return true
 	}
 	return hasLocalContextCue(text, s, e, w, w, genGeoShortLatCues) && hasLocalContextCue(text, s, e, w, w, genGeoShortLonCues)
+}
+
+// genGeoNextInRun reports whether a pair at s follows the pair found before it
+// (ending at prevEnd) with only list punctuation between, so a track or a
+// GeoJSON ring inherits the first pair's cue.
+func genGeoNextInRun(text string, prevEnd, s int) bool {
+	if prevEnd < 0 || s-prevEnd > 8 {
+		return false
+	}
+	for i := prevEnd; i < s; i++ {
+		if strings.IndexByte(" \t\r\n,;[]()", text[i]) < 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // genGeoZeroPadded reports a multi-digit integer part with a leading zero ("03").
