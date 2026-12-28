@@ -93,13 +93,14 @@ func deIDsIsContextTerm(word string, c deIDsContext) bool {
 func deIDsFindKFZ(text string, q deIDsQuery) []deIDsSpan {
 	var out []deIDsSpan
 	var lower string
+	links := &linkSpans{text: text}
 	// The trim only serves DEAnomalyRecognizer's PERSON finding, which runs on
 	// German requests that ask for PERSON; otherwise the plate keeps its span.
 	trim := q.requests("PERSON") && q.language == "de"
 	var persons []analyzer.RecognizerResult
 	personsDone := false
 	for _, m := range deIDsKFZRE.FindAllStringIndex(text, -1) {
-		if !deIDsIsolated(text, m[0], m[1]) {
+		if !deIDsIsolated(text, links, m[0], m[1]) {
 			continue
 		}
 		if lower == "" {
@@ -173,10 +174,11 @@ func deIDsFuehrerscheinCheck(s string) byte {
 
 func deIDsFindFuehrerschein(text string) []deIDsSpan {
 	var out []deIDsSpan
+	links := &linkSpans{text: text}
 	var lower string
 	for _, m := range deIDsTokens(text, 11, 11) {
 		s, e := m[0], m[1]
-		if !deIDsIsolated(text, s, e) {
+		if !deIDsIsolated(text, links, s, e) {
 			continue
 		}
 		if e < len(text) && text[e] == '<' {

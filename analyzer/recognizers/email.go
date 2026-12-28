@@ -43,9 +43,6 @@ var (
 	emailASCIIRE   = regexp.MustCompile(`(?i)` + emailASCIIPattern)
 	emailIntlRE    = regexp.MustCompile(`(?i)` + emailIntlPattern)
 	emailNoSpaceRE = regexp.MustCompile(`(?i)` + emailNoSpacePattern)
-
-	// emailRE is the ASCII pattern alone, used by parity_intl_b.go.
-	emailRE = emailASCIIRE
 )
 
 // EmailRecognizer detects EMAIL_ADDRESS entities: the union of the ASCII and
@@ -71,23 +68,12 @@ func NewEmailRecognizer() *EmailRecognizer {
 
 // Analyze implements analyzer.EntityRecognizer.
 func (r *EmailRecognizer) Analyze(_ context.Context, text string, _ []string, _ string) ([]analyzer.RecognizerResult, error) {
-	if strings.IndexByte(text, '@') < 0 {
+	spans := emailSpans(text)
+	if len(spans) == 0 {
 		return nil, nil
 	}
-	spans := emailASCIIRE.FindAllStringIndex(text, -1)
-	for _, m := range emailIntlRE.FindAllStringIndex(text, -1) {
-		if !emailIsASCII(text[m[0]:m[1]]) {
-			spans = append(spans, m)
-		}
-	}
-	spans = append(spans, emailNoSpaceRE.FindAllStringIndex(text, -1)...)
-	sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
-	var out []analyzer.RecognizerResult
+	out := make([]analyzer.RecognizerResult, 0, len(spans))
 	for _, m := range spans {
-		if n := len(out); n > 0 && m[0] < out[n-1].End {
-			out[n-1].End = max(out[n-1].End, m[1])
-			continue
-		}
 		out = append(out, analyzer.RecognizerResult{
 			Start:          m[0],
 			End:            m[1],
@@ -97,6 +83,30 @@ func (r *EmailRecognizer) Analyze(_ context.Context, text string, _ []string, _ 
 		})
 	}
 	return out, nil
+}
+
+// emailSpans returns the spans EmailRecognizer reports, sorted and disjoint.
+func emailSpans(text string) [][2]int {
+	if strings.IndexByte(text, '@') < 0 {
+		return nil
+	}
+	spans := emailASCIIRE.FindAllStringIndex(text, -1)
+	for _, m := range emailIntlRE.FindAllStringIndex(text, -1) {
+		if !emailIsASCII(text[m[0]:m[1]]) {
+			spans = append(spans, m)
+		}
+	}
+	spans = append(spans, emailNoSpaceRE.FindAllStringIndex(text, -1)...)
+	sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
+	var out [][2]int
+	for _, m := range spans {
+		if n := len(out); n > 0 && m[0] < out[n-1][1] {
+			out[n-1][1] = max(out[n-1][1], m[1])
+			continue
+		}
+		out = append(out, [2]int{m[0], m[1]})
+	}
+	return out
 }
 
 func emailIsASCII(s string) bool {

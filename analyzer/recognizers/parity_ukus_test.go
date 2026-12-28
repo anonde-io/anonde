@@ -164,10 +164,14 @@ func TestUKUS_Fragment(t *testing.T) {
 		{"Reisepass 2 673293803", "673293803", false},
 		{"Reisepass: 673293803.Gültig bis 2031", "673293803", false},
 		{"file 123456789.PDF", "123456789", false}, // reported: over-redaction is safe
+		// A '/' inside a URL ends a path segment.
+		{"see https://bank.example/routing/019174008 now", "019174008", false},
+		{"https://x.example/2024/123456789/scan", "123456789", false},
+		{"https://x.example/files/123456789.pdf", "123456789", true},
 	}
 	for _, tc := range cases {
 		s := strings.Index(tc.text, tc.sub)
-		if got := ukusFragment(tc.text, s, s+len(tc.sub), false, false); got != tc.want {
+		if got := ukusFragment(tc.text, s, s+len(tc.sub), false, false, &linkSpans{text: tc.text}); got != tc.want {
 			t.Errorf("ukusFragment(%q, %q) = %v, want %v", tc.text, tc.sub, got, tc.want)
 		}
 	}

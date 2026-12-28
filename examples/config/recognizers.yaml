@@ -29,9 +29,10 @@ recognizers:
     context: [contract, vertrag, vertragsnummer]
 
   # A deny list: every whole-word, case-insensitive occurrence is flagged. At 0.6
-  # (the URL recognizer's score) a codename inside a URL stays in the one URL
-  # finding; omit deny_list_score (default 1.0) to report it under its own type.
-  # See "Overlapping findings" in docs/CONFIG.md.
+  # a hit loses the text it shares with a higher-scoring finding, but inside a
+  # URL or e-mail address it is reported under its own type at any score.
+  # Omit deny_list_score for the default 1.0. See "Overlapping findings" in
+  # docs/CONFIG.md.
   - name: Project codenames
     supported_entity: PROJECT_CODENAME
     supported_language: "*"

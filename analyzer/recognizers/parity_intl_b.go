@@ -180,8 +180,8 @@ func (r *intlbTieredRecognizer) Analyze(ctx context.Context, text string, entiti
 }
 
 // intlbGuarded drops findings that are only part of a longer token (a TIN inside a phone
-// number), which would otherwise split the wider finding in two types, and widens a finding
-// over the URL or e-mail it overlaps (see id_in_url.go). Only its own findings change.
+// number), which would otherwise split the wider finding in two types. Only its own findings
+// are dropped; one in a URL or e-mail address is kept (see id_in_url.go).
 type intlbGuarded struct{ analyzer.EntityRecognizer }
 
 // ContextKeywords forwards the wrapped keywords (ZAPhoneRecognizer hides them on purpose).
@@ -203,8 +203,7 @@ func (g intlbGuarded) Analyze(ctx context.Context, text string, entities []strin
 			out = append(out, f)
 		}
 	}
-	links := intlbLinks{text: text, want: [2]bool{entityRequested(entities, "URL"), entityRequested(entities, "EMAIL_ADDRESS")}}
-	return widenFindings(out, links.widen), nil
+	return out, nil
 }
 
 // intlbEmbedded reports whether text[start:end] is only part of a longer token:
@@ -266,57 +265,6 @@ func intlbPhoneJoined(text string, start, end int) bool {
 
 func intlbPhoneByte(c byte) bool {
 	return intlbIsDigit(c) || intlbIsSpace(c) || c == '+' || c == '(' || c == ')' || c == '-' || c == '.'
-}
-
-// intlbLinkReach bounds the walk for "://", "@" or "www." around a span
-// before the whole text is scanned for URLs and e-mails.
-const intlbLinkReach = 256
-
-// intlbNearLinkMarker reports whether the span's whitespace-delimited token,
-// within intlbLinkReach bytes, contains "://", "@" or "www.".
-func intlbNearLinkMarker(text string, start, end int) bool {
-	ts, te := start, end
-	for ts > 0 && start-ts < intlbLinkReach && !intlbIsSpace(text[ts-1]) {
-		ts--
-	}
-	for te < len(text) && te-end < intlbLinkReach && !intlbIsSpace(text[te]) {
-		te++
-	}
-	tok := text[ts:te]
-	return strings.Contains(tok, "://") || strings.Contains(tok, "@") || strings.Contains(strings.ToLower(tok), "www.")
-}
-
-// intlbLinks holds the URL and e-mail spans of one text, found on first use, so
-// a document is scanned once per Analyze call and not once per finding.
-type intlbLinks struct {
-	text  string
-	want  [2]bool // URL, EMAIL_ADDRESS requested
-	found bool
-	spans [2][][]int // urlRE and emailRE matches, each in text order
-}
-
-// widen extends [s,e) over the URLs and e-mails it overlaps, each kind only
-// when the request includes its type.
-func (l *intlbLinks) widen(s, e int) (int, int) {
-	if !l.want[0] && !l.want[1] {
-		return s, e
-	}
-	if !l.found {
-		if !intlbNearLinkMarker(l.text, s, e) {
-			return s, e
-		}
-		l.found = true
-		if l.want[0] {
-			l.spans[0] = urlSpans(l.text)
-		}
-		if l.want[1] {
-			l.spans[1] = emailRE.FindAllStringIndex(l.text, -1)
-		}
-	}
-	for _, sp := range l.spans {
-		s, e = widenOver(sp, s, e)
-	}
-	return s, e
 }
 
 // intlbPLZTownTail reports whether the match ends in five digits, then a capitalised town

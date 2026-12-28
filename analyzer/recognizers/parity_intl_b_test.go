@@ -181,17 +181,17 @@ var intlbEmbeddedTexts = []string{
 	"SARS: +49 (0)3012345678",
 }
 
-// intlbLinkTexts put context words next to a URL or e-mail (link) whose digits a pattern
-// could match in part. An ID type there covers the whole link.
-var intlbLinkTexts = []struct{ text, link string }{
-	{"Verify your NIN at https://portal.example.ng/verify/12345678901", "https://portal.example.ng/verify/12345678901"},
-	{"VAT receipt: https://shop.example.com/orders/4501234567", "https://shop.example.com/orders/4501234567"},
-	{"SSS https://member.example.ph/u/002848290315", "https://member.example.ph/u/002848290315"},
-	{"사업자등록 https://biz.example.kr/company/1234567891", "https://biz.example.kr/company/1234567891"},
-	{"see https://records.example.org/people/jane-doe/830714-6231-080", "https://records.example.org/people/jane-doe/830714-6231-080"},
-	{"TIN 123456789@example.com", "123456789@example.com"},
+// intlbLinkTexts put context words next to an ID in a URL or e-mail. An ID type there
+// covers the ID alone; the rest of the link stays URL or EMAIL_ADDRESS.
+var intlbLinkTexts = []struct{ text, id string }{
+	{"Verify your NIN at https://portal.example.ng/verify/12345678901", "12345678901"},
+	{"VAT receipt: https://shop.example.com/orders/4501234567", "4501234567"},
+	{"SSS https://member.example.ph/u/002848290315", "002848290315"},
+	{"사업자등록 https://biz.example.kr/company/1234567891", "1234567891"},
+	{"see https://records.example.org/people/jane-doe/830714-6231-080", "830714-6231-080"},
+	{"TIN 123456789@example.com", "123456789"},
 	// urlRE runs to the end of the token.
-	{`{"website":"https://example.ph","tin":"123-456-789-000"}`, `https://example.ph","tin":"123-456-789-000`},
+	{`{"website":"https://example.ph","tin":"123-456-789-000"}`, "123-456-789-000"},
 }
 
 // intlbPLZTownTexts end in a German postal code and town, which DEPostalCodeRecognizer
@@ -244,8 +244,8 @@ func TestParityIntlB_EngineNegatives(t *testing.T) {
 		}
 		for _, c := range intlbLinkTexts {
 			for _, f := range intlbAnalyze(t, eng, lang, c.text) {
-				if intlbLaneEntities[f.EntityType] && c.text[f.Start:f.End] != c.link {
-					t.Errorf("%s %q: %s %q, want the whole link %q", lang, c.text, f.EntityType, c.text[f.Start:f.End], c.link)
+				if intlbLaneEntities[f.EntityType] && c.text[f.Start:f.End] != c.id {
+					t.Errorf("%s %q: %s %q, want the ID alone %q", lang, c.text, f.EntityType, c.text[f.Start:f.End], c.id)
 				}
 			}
 		}
