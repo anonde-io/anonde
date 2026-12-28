@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"math/rand"
 	"path/filepath"
@@ -8,6 +9,8 @@ import (
 	"testing"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/anonde-io/anonde/analyzer"
 )
 
 // utf16Bytes encodes s as UTF-16 with a BOM, as PowerShell 5.1 and Excel write files.
@@ -148,5 +151,40 @@ func BenchmarkLongLine(b *testing.B) {
 			li.position(offs[k])
 			li.endPosition(offs[k+1])
 		}
+	}
+}
+
+// TestInvalidUTF8KeepsContext: a Windows-1252 file must find what its UTF-8
+// form finds; the engine lower-cases invalid bytes to 3-byte U+FFFD, which
+// shifted every context window after them.
+func TestInvalidUTF8KeepsContext(t *testing.T) {
+	const tail = "Checking account 123456789012 for payroll.\n"
+	cp1252 := strings.Repeat("\x93ok\x94 ", 30) + "\n" + tail
+	dir := t.TempDir()
+	f := filepath.Join(dir, "note.txt")
+	writeFile(t, f, cp1252)
+	code, stdout, _ := runCLI(t, "", "--format", "json", "--show-values", "--entities", "US_BANK_NUMBER", f)
+	r := decodeJSON(t, stdout)
+	at := strings.Index(cp1252, "123456789012")
+	if code != exitFindings || len(r.Findings) != 1 || r.Findings[0].StartByte != at || *r.Findings[0].Value != "123456789012" {
+		t.Fatalf("exit %d, findings %+v", code, r.Findings)
+	}
+}
+
+// TestInvalidUTF8ValueFromFile: values are printed from the file's bytes, not
+// from the text the engine saw.
+func TestInvalidUTF8ValueFromFile(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "a.txt")
+	writeFile(t, f, "\xe4bc def\n")
+	reg := analyzer.NewRecognizerRegistry()
+	reg.Add(spanRecognizer{})
+	opts, err := parseArgs([]string{"--show-values", f})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := newScanner(analyzer.NewAnalyzerEngine(reg), opts, nil).scan(context.Background(), opts.paths)
+	if len(rep.findings) != 1 || rep.findings[0].Value != "\xe4bc" || rep.findings[0].EndColumn != 4 {
+		t.Fatalf("findings %+v, errs %+v", rep.findings, rep.errs)
 	}
 }

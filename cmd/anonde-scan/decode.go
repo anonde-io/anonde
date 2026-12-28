@@ -8,10 +8,12 @@ import (
 	"unicode/utf8"
 )
 
-// source is the text a file is analyzed as: the file itself for UTF-8, or the
-// UTF-8 transcoding of a BOM-marked UTF-16 file.
+// source is the text a file is analyzed as: the file itself for UTF-8 (each
+// invalid byte replaced, see sanitizeUTF8), or the UTF-8 transcoding of a
+// BOM-marked UTF-16 file.
 type source struct {
 	text     string
+	raw      string // UTF-8 input only: the file, for printed values
 	encoding string // "utf-8", "utf-16le" or "utf-16be"
 	// Transcoded input only: rune i starts at runeStarts[i] in text and
 	// fileStarts[i] in the file, so reported byte offsets point into the file.
@@ -48,7 +50,35 @@ func decodeSource(data []byte) (src source, ok bool) {
 	if isBinary(data) {
 		return source{}, false
 	}
-	return source{text: string(data), encoding: "utf-8", fileLen: len(data)}, true
+	return source{text: sanitizeUTF8(data), raw: string(data), encoding: "utf-8", fileLen: len(data)}, true
+}
+
+// value returns text[start:end] as it is in the file.
+func (s source) value(start, end int) string {
+	if s.raw != "" {
+		return s.raw[start:end]
+	}
+	return s.text[start:end]
+}
+
+// sanitizeUTF8 replaces each byte of invalid UTF-8 with '?', keeping every
+// offset. The engine lower-cases text to match context words, which turns an
+// invalid byte into the 3-byte U+FFFD and shifts every window after it.
+func sanitizeUTF8(data []byte) string {
+	if utf8.Valid(data) {
+		return string(data)
+	}
+	b := make([]byte, 0, len(data))
+	for i := 0; i < len(data); {
+		r, size := utf8.DecodeRune(data[i:])
+		if r == utf8.RuneError && size == 1 {
+			b = append(b, '?')
+		} else {
+			b = append(b, data[i:i+size]...)
+		}
+		i += size
+	}
+	return string(b)
 }
 
 // decodeUTF16 transcodes UTF-16 to UTF-8, keeping the BOM. Unpaired surrogates

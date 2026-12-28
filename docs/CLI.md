@@ -72,7 +72,7 @@ is read as a path and not as a flag.
 | `--language LIST` | `en` | Recognizer language(s), comma-separated. Region suffixes are dropped (`en-US` and `en_US` mean `en`). With several, the engine runs once per language and the results are merged, with overlaps resolved once. A language with no language-specific recognizer is a warning: only the language-independent recognizers run for it. Many national ID types are registered under `en` only, so for German text use `--language en,de`, not `de` alone (compare the two `--list-entities` outputs). |
 | `--threshold SCORE` | `0.3` | Minimum score, from 0 to 1. The default is the anonde server's default score floor. |
 | `--allow VALUE` | none | Never report a match equal to `VALUE` (case-insensitive, surrounding spaces ignored). Repeatable, one value per flag, so values may contain commas. |
-| `--exclude GLOB` | none | Skip files and directories whose base name or slash-separated path matches `GLOB` ([`path/filepath.Match`](https://pkg.go.dev/path/filepath#Match) syntax; no `**`). Repeatable. A matching directory is not entered, and a file named on the command line is skipped when one of the parent directories in its path matches. |
+| `--exclude GLOB` | none | Skip files and directories whose base name or slash-separated path matches `GLOB` ([`path/filepath.Match`](https://pkg.go.dev/path/filepath#Match) syntax; no `**`). Repeatable. A matching directory is not entered, and a file named on the command line is skipped when one of its parent directories below the working directory matches. |
 | `--max-file-bytes N` | `10485760` | Do not read text files larger than `N` bytes. Such a file makes the scan incomplete (exit 3): raise `N` or `--exclude` the file. The default is the server's default request cap (`MAX_CONTENT_BYTES`, 10 MiB). |
 | `--fail-on N` | `1` | Exit 1 when there are at least `N` findings. `0` never fails on findings (report only). |
 | `--show-values` | off | Print matched values in clear text, in every format. |
@@ -87,7 +87,7 @@ is read as a path and not as a flag.
 | `0` | The scan completed, and there were no findings, or fewer than `--fail-on`, or `--fail-on 0`. |
 | `1` | The scan completed with at least `--fail-on` findings. |
 | `2` | Invalid flags or arguments (unknown flag, bad value, unknown entity type, no paths). Nothing was scanned. |
-| `3` | The scan is incomplete: at least one path could not be read or analyzed, a text file was over `--max-file-bytes`, or the report could not be written. `3` wins over `1`. Findings from the files that were scanned are still reported. |
+| `3` | The scan is incomplete: at least one path could not be read or analyzed (a recognizer failed on it, for example), a text file was over `--max-file-bytes`, or the report could not be written. `3` wins over `1`. Findings from the files that were scanned are still reported. |
 
 A text file that was not scanned may hold PII, so it never lets the gate
 pass. Binary files and the symlinks, devices and pipes met while walking
@@ -102,11 +102,13 @@ are skipped without changing the exit code.
   are not entered while walking. A file inside them named on the command
   line is still scanned.
 - **Excludes.** `--exclude` applies to everything found while walking, and
-  to files named on the command line together with the parent directories
-  in their path as given, so `--exclude testdata` also drops
-  `testdata/sub/a.txt` passed by `xargs`. It never applies to a directory
-  named on the command line, so `--exclude '.*' .` skips dot-files and still
-  scans `.`.
+  to files named on the command line together with their parent directories
+  below the working directory, so `--exclude testdata` also drops
+  `testdata/sub/a.txt` passed by `xargs`. The working directory and the
+  directories above it never match, so where the repository is checked out
+  cannot exclude a file named by its absolute path. It never applies to a
+  directory named on the command line, so `--exclude '.*' .` skips dot-files
+  and still scans `.`.
 - **Symbolic links** found while walking are not followed (they can point
   outside the tree, or loop) and are reported as skipped `not_regular`, as
   are devices, sockets and pipes. A link named on the command line, to a
@@ -125,7 +127,9 @@ are skipped without changing the exit code.
   `start_byte` and `end_byte` still point into the UTF-16 file. UTF-16
   without a byte order mark, and UTF-32, are skipped as binary: convert them
   to UTF-8 first. A leading byte order mark does not count as a column.
-  Invalid UTF-8 bytes are scanned as they are and count as one column each.
+  Each invalid UTF-8 byte (in a Latin-1 or Windows-1252 file, say) is
+  analyzed as `?`, so context words stay aligned with the text, and counts
+  as one column; `--show-values` prints the file's own bytes.
 - **Whole-file analysis.** Each file is analyzed as one text, so context
   words on a neighbouring line still boost a score. (`presidio-cli`
   analyzes each line on its own.)

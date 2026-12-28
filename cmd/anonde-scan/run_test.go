@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -662,5 +664,91 @@ func TestJSONCompleteness(t *testing.T) {
 	r := decodeJSON(t, stdout)
 	if code != exitError || r.Summary.Complete || r.Summary.Unscanned != 1 || r.Summary.Errors != 0 {
 		t.Fatalf("exit %d, summary %+v", code, r.Summary)
+	}
+}
+
+// spanRecognizer reports text[0:3] as EMAIL_ADDRESS.
+type spanRecognizer struct{}
+
+func (spanRecognizer) Name() string                 { return "SpanRecognizer" }
+func (spanRecognizer) SupportedEntities() []string  { return []string{"EMAIL_ADDRESS"} }
+func (spanRecognizer) SupportedLanguages() []string { return []string{"*"} }
+func (spanRecognizer) Analyze(_ context.Context, text string, _ []string, _ string) ([]analyzer.RecognizerResult, error) {
+	return []analyzer.RecognizerResult{{Start: 0, End: 3, Score: 1, EntityType: "EMAIL_ADDRESS", RecognizerName: "SpanRecognizer"}}, nil
+}
+
+type panicRecognizer struct{}
+
+func (panicRecognizer) Name() string                 { return "PanicRecognizer" }
+func (panicRecognizer) SupportedEntities() []string  { return []string{"EMAIL_ADDRESS"} }
+func (panicRecognizer) SupportedLanguages() []string { return []string{"*"} }
+func (panicRecognizer) Analyze(_ context.Context, text string, _ []string, _ string) ([]analyzer.RecognizerResult, error) {
+	var none []int
+	_ = none[len(text)]
+	return nil, nil
+}
+
+type errRecognizer struct{}
+
+func (errRecognizer) Name() string                 { return "ErrRecognizer" }
+func (errRecognizer) SupportedEntities() []string  { return []string{"EMAIL_ADDRESS"} }
+func (errRecognizer) SupportedLanguages() []string { return []string{"*"} }
+func (errRecognizer) Analyze(context.Context, string, []string, string) ([]analyzer.RecognizerResult, error) {
+	return nil, errors.New("pass failed")
+}
+
+// TestRecognizerFailureFailsTheFile: the engine tolerates a recognizer's panic or
+// error, but the file was not fully scanned, so it is an error (exit 3).
+func TestRecognizerFailureFailsTheFile(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "a.txt")
+	writeFile(t, f, "hello\n")
+	for _, bad := range []analyzer.EntityRecognizer{panicRecognizer{}, errRecognizer{}} {
+		reg := analyzer.NewRecognizerRegistry()
+		reg.Add(spanRecognizer{}, bad)
+		opts, err := parseArgs([]string{f})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rep := newScanner(analyzer.NewAnalyzerEngine(reg), opts, nil).scan(context.Background(), opts.paths)
+		if rep.exitCode() != exitError || rep.filesScanned != 0 || len(rep.errs) != 1 || !strings.Contains(rep.errs[0].Err.Error(), bad.Name()) {
+			t.Fatalf("%s: exit %d, scanned %d, errs %+v", bad.Name(), rep.exitCode(), rep.filesScanned, rep.errs)
+		}
+	}
+}
+
+// TestGuardKeepsContextKeywords: wrapping must not hide ContextProvider from the engine.
+func TestGuardKeepsContextKeywords(t *testing.T) {
+	eng := engine()
+	want := analyzer.CollectContextKeywords(eng.Registry.All())
+	got := analyzer.CollectContextKeywords(guardEngine(eng).Registry.All())
+	if len(want) == 0 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("context keywords changed: %d entity types before, %d after", len(want), len(got))
+	}
+}
+
+// TestExcludeStopsAtWorkingDirectory: directories at or above the working directory
+// never exclude a file named by absolute path.
+func TestExcludeStopsAtWorkingDirectory(t *testing.T) {
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(parent, "testkit")
+	inside := filepath.Join(work, "src", "a.txt")
+	excluded := filepath.Join(work, "testdata", "b.txt")
+	outside := filepath.Join(parent, "tmp", "c.txt")
+	for _, p := range []string{inside, excluded, outside} {
+		writeFile(t, p, "mail "+email1+"\n")
+	}
+	t.Chdir(work)
+	code, stdout, _ := runCLI(t, "", "--format", "json", "--entities", "EMAIL_ADDRESS", "--exclude", "t*", "--", inside, excluded, outside)
+	r := decodeJSON(t, stdout)
+	var got []string
+	for _, f := range r.Findings {
+		got = append(got, f.Path)
+	}
+	if code != exitFindings || !reflect.DeepEqual(got, []string{inside, outside}) {
+		t.Fatalf("exit %d, findings in %v", code, got)
 	}
 }

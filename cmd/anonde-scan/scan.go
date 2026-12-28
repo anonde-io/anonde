@@ -123,10 +123,12 @@ type scanner struct {
 	stdin     io.Reader
 	entitySet map[string]bool // nil means every entity
 	allowSet  map[string]bool // trimmed, lower-cased --allow values
+	cwd       string          // working directory; empty if unknown
 }
 
 func newScanner(engine *analyzer.AnalyzerEngine, opts options, stdin io.Reader) *scanner {
-	s := &scanner{engine: engine, opts: opts, stdin: stdin, allowSet: map[string]bool{}}
+	s := &scanner{engine: guardEngine(engine), opts: opts, stdin: stdin, allowSet: map[string]bool{}}
+	s.cwd, _ = os.Getwd()
 	for _, a := range opts.allow {
 		s.allowSet[strings.ToLower(strings.TrimSpace(a))] = true
 	}
@@ -198,9 +200,9 @@ func (s *scanner) scan(ctx context.Context, paths []string) *report {
 // collect expands command-line paths into targets; walk problems land in rep.
 //
 // --exclude applies to everything found while walking, and to files named on the
-// command line plus their parent directories as given (xargs input). It never
-// applies to a directory named on the command line, so "--exclude '.*' ." still
-// scans ".". VCS directories are skipped only while walking.
+// command line plus their parent directories below the working directory (xargs
+// input). It never applies to a directory named on the command line, so
+// "--exclude '.*' ." still scans ".". VCS directories are skipped only while walking.
 func (s *scanner) collect(paths []string, rep *report) []target {
 	var targets []target
 	seen := map[string]bool{}
@@ -299,21 +301,29 @@ func (s *scanner) excluded(p string) bool {
 	return false
 }
 
-// excludedFile reports whether a command-line file or any parent directory in its
-// path matches an --exclude pattern. "." and ".." never match.
+// excludedFile reports whether a command-line file, or a parent directory of it
+// below the working directory, matches an --exclude pattern. The working
+// directory and the ones above it never match, so where a repository is checked
+// out cannot exclude its files; a file outside the working directory is matched
+// by itself only.
 func (s *scanner) excludedFile(p string) bool {
 	if s.excluded(p) {
 		return true
 	}
-	for dir := filepath.Dir(p); ; dir = filepath.Dir(dir) {
-		base := filepath.Base(dir)
-		if base == "." || base == ".." || base == string(filepath.Separator) || dir == filepath.VolumeName(dir)+string(filepath.Separator) {
-			return false
-		}
+	root := "."
+	if filepath.IsAbs(p) {
+		root = s.cwd
+	}
+	rel, err := filepath.Rel(root, p)
+	if root == "" || err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	for dir := filepath.Dir(p); dir != root && dir != "."; dir = filepath.Dir(dir) {
 		if s.excluded(dir) {
 			return true
 		}
 	}
+	return false
 }
 
 // scanTarget reads and analyzes one target, returning findings, a skip, or an error.
@@ -350,7 +360,7 @@ func (s *scanner) scanTarget(ctx context.Context, t target) ([]finding, *skipEnt
 			Recognizer: r.RecognizerName,
 		}
 		if s.opts.showValues {
-			f.Value = text[r.Start:r.End]
+			f.Value = src.value(r.Start, r.End)
 		}
 		out = append(out, f)
 	}
@@ -418,6 +428,8 @@ func (s *scanner) read(t target) ([]byte, *skipEntry, error) {
 // reportable one with it. --allow is applied here, not via AnalysisConfig.AllowList,
 // because the engine's allow pass silently drops out-of-range spans the span check must see.
 func (s *scanner) analyze(ctx context.Context, text string) ([]analyzer.RecognizerResult, error) {
+	fails := &recognizerFailures{}
+	ctx = context.WithValue(ctx, failuresKey{}, fails)
 	var all []analyzer.RecognizerResult
 	for _, lang := range s.opts.languages {
 		res, err := s.engine.Analyze(ctx, text, analyzer.AnalysisConfig{
@@ -431,6 +443,9 @@ func (s *scanner) analyze(ctx context.Context, text string) ([]analyzer.Recogniz
 			return nil, err
 		}
 		all = append(all, res...)
+	}
+	if err := fails.err(); err != nil {
+		return nil, err
 	}
 	kept := all[:0]
 	for _, r := range all {
