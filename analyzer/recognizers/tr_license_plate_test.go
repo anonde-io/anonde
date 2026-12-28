@@ -31,26 +31,38 @@ func TestTRLicensePlateRecognizer(t *testing.T) {
 		{"3 letters 4 digits is not a combination", "plaka 34 ABC 1234", ""},
 		{"1 letter 3 digits is not a combination", "plaka 34 A 123", ""},
 		{"gated: no keyword", "Room 34 ABC 123", ""},
-		{"tail of an Indian registration (en)", "license plate MH 12 AB 1234", ""},
+		{"tail of an Indian registration (en)", "license plate MH 12 AB 1234", "IN_VEHICLE_REGISTRATION MH 12 AB 1234"},
+		{"all-caps keyword with dotless i", "TAŞIT: 34 ABC 123", "34 ABC 123"},
 		{"window cut mid-word cannot fake a keyword", "des caractéristiques uniques, des permis de conduire tels que R7 FRA 67GK3206 3", ""},
 	})
 }
 
-// TestTRLicensePlateRecognizer_IndianTailOnlyUnderEnglish pins the Indian-tail
-// guard to language "en".
+// TestTRLicensePlateRecognizer_IndianTailOnlyUnderEnglish pins the Indian
+// registration around a plate to language "en", where
+// INVehicleRegistrationRecognizer runs, and to requests that want it.
 func TestTRLicensePlateRecognizer_IndianTailOnlyUnderEnglish(t *testing.T) {
 	rec := recognizers.NewTRLicensePlateRecognizer()
 	text := "PLAKA NO 34 AB 1234"
-	for lang, want := range map[string]int{"en": 0, "tr": 1, "de": 1} {
-		res, err := rec.Analyze(context.Background(), text, nil, lang)
+	for _, tc := range []struct {
+		lang     string
+		entities []string
+		want     string
+	}{
+		{"en", nil, "IN_VEHICLE_REGISTRATION NO 34 AB 1234"},
+		{"en", []string{"tr_license_plate", "in_vehicle_registration"}, "IN_VEHICLE_REGISTRATION NO 34 AB 1234"},
+		{"en", []string{"TR_LICENSE_PLATE"}, "TR_LICENSE_PLATE 34 AB 1234"},
+		{"tr", nil, "TR_LICENSE_PLATE 34 AB 1234"},
+		{"de", nil, "TR_LICENSE_PLATE 34 AB 1234"},
+	} {
+		res, err := rec.Analyze(context.Background(), text, tc.entities, tc.lang)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(res) != want {
-			t.Errorf("%s: %d findings, want %d", lang, len(res), want)
+		if len(res) != 1 {
+			t.Fatalf("%s %v: %d findings, want 1", tc.lang, tc.entities, len(res))
 		}
-		if len(res) == 1 && text[res[0].Start:res[0].End] != "34 AB 1234" {
-			t.Errorf("%s: span %q", lang, text[res[0].Start:res[0].End])
+		if got := res[0].EntityType + " " + text[res[0].Start:res[0].End]; got != tc.want || res[0].Score != 0.7 {
+			t.Errorf("%s %v: %q at %v, want %q at 0.7", tc.lang, tc.entities, got, res[0].Score, tc.want)
 		}
 	}
 }
